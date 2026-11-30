@@ -1,0 +1,250 @@
+import {message} from '../journal/message-schema.ts';
+import {DatabaseSync} from 'node:sqlite';
+import type { AddressInfo } from "node:net";
+import { controlWorkstream } from "../../application/control.ts";
+import { controlCommand, question as askRequest } from "./message-schema.ts";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { join, extname } from "node:path";
+import { ResultAsync } from "neverthrow";
+import { match } from "ts-pattern";
+import { z } from "zod";
+import { STALE_MS } from "./daemon.ts";
+
+const root = fileURLToPath(new URL("../../../dist/", import.meta.url));
+const allowedFile = /^\/(?:index\.html|assets\/[\w.-]+\.(?:js|css))$/;
+const mime = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html" };
+function brief(j, config, operatorPaused) {
+  const waiting = Object.keys(j.waiting ?? {}).length;
+  const stage = match(j)
+    .when(
+      (v) => !!v.terminal,
+      () => "closed",
+    )
+    .when(
+      () => operatorPaused,
+      () => "operator-paused",
+    )
+    .when(
+      (v) => !!v.errors,
+      () => "retrying",
+    )
+    .when(
+      (v) => !!v.paused,
+      () => "paused",
+    )
+    .when(
+      (v) => v.op?.phase === "approval" || waiting > 0,
+      () => "waiting",
+    )
+    .when(
+      (v) => !!v.op,
+      () => j.op.phase,
+    )
+    .when(
+      (v) => !!v.pr,
+      () => "review",
+    )
+    .otherwise(() => "queued");
+  return {
+    key: j.key,
+    summary: j.summary ?? j.key,
+    repo: j.repo,
+    stage,
+    issueUrl:
+      j.url ?? (config.tracker?.type === "jira" ? config.jiraUrl + "/browse/" + j.key : null),
+    pr: j.pr ? { number: j.pr, url: "https://github.com/" + j.repo + "/pull/" + j.pr } : null,
+  };
+}
+function health(store) {
+  const r = store.runtime();
+  if (!r) return { status: "offline", active: [], queued: [] };
+  return r.status !== "stopped" && Date.now() - r.heartbeatAt > STALE_MS
+    ? { ...r, status: "offline", active: [], queued: [] }
+    : r;
+}
+function detail(store, j, c) {
+  const events = store
+    .events(j.key, 80)
+    .reverse()
+    .map((e) => {
+      const d = JSON.parse(e.body);
+      return {
+        id: e.id,
+        at: e.at.replace(" ", "T") + "Z",
+        kind: e.kind,
+        command: e.kind === "command" ? d.command ?? "Command" : null,
+        exitCode: e.kind === "command" ? d.exitCode ?? null : null,
+        stdout: e.kind === "command" ? d.stdout ?? "" : null,
+        stderr: e.kind === "command" ? d.stderr ?? "" : null,
+        cwd: e.kind === "command" ? d.cwd ?? null : null,
+        detail:
+          {
+            error: d.message,
+            repair: d.failure,
+            question: d.body,
+            answer: d.body,
+            "self-review": d.report,
+            plan: d.report,
+            lesson: d.observation,
+            command: d.command,
+          }[e.kind] ??
+          d.text ??
+          null,
+      };
+    });
+  const control = store.control(j.key);
+  return {
+    ...brief(j, c, control.paused),
+    conversation: store.conversation(j.key).filter(t=>Number(t.id)>0),messages:store.messages(j.key),
+    agentRuns: store.runs(j.key),
+    runBudgets: { stageSeconds: c.stageBudgetSeconds, totalSeconds: c.runBudgetSeconds },
+    acceptanceEvidence: j.op?.checks?.evidence ?? [],
+    changedPaths: j.changedPaths ?? [],
+    latestLesson: store.latestLesson(j.key),
+    overlappingWorkstreams: store.overlapping(j.repo, j.base, j.key),
+    control,
+    checkpoint: j.op?.phase ?? null,
+    provider: c.projects[j.project]?.agentProvider ?? c.agentProvider,
+    branch: j.branch,
+    worktree: j.op?.w?.dir ?? null,
+    questions: Object.values(j.waiting ?? {}),
+    approval: j.op?.phase === "approval" ? j.op.plan?.report : null,
+    retryAt: j.errors ? j.retryAfter : null,
+    events,
+  };
+}
+export async function openDashboard({ store, c, askTicket }, port: number = c.dashboardPort) {
+  let busy = false,closed=false,draining:Promise<void>|undefined;
+  function pump(){
+    if(closed||draining||!store.nextQuestion())return;
+    draining=(async()=>{
+      const lock=new DatabaseSync(join(c.stateDir,'conversation-lock.sqlite'));
+      try{
+        try{lock.exec('BEGIN EXCLUSIVE');}catch{return;}
+        while(!closed){
+          const m=store.nextQuestion();if(!m)break;
+          store.db.prepare("UPDATE inbox SET status='processing' WHERE id=?").run(m.id);
+          try{const answer=await askTicket(m.ticket,m.text||'Explain the attached files.',Number(m.id));store.finishQuestion(m.id,answer,true);}
+          catch{store.finishQuestion(m.id,'Could not answer. Check the provider and Liam, then send again.',false);}
+        }
+      }finally{lock.close();}
+    })().catch(e=>console.error(e.message)).finally(()=>{draining=undefined;});
+  }
+  const server = createServer(async (req, res) => {
+    const send = (code, data, type = "application/json") => {
+      res.writeHead(code, {
+        "content-type": type + "; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+        "content-security-policy":
+          "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+      });
+      res.end(type === "application/json" ? JSON.stringify(data) : data);
+    };
+    try {
+      const host = req.headers.host,
+        p = (server.address() as AddressInfo).port;
+      if (!["127.0.0.1:" + p, "localhost:" + p].includes(host))
+        return send(403, { error: "Local access only" });
+      const url = new URL(req.url, "http://" + host);
+      if (req.method === "GET" && url.pathname === "/api/overview") {
+        return send(200, {
+          notifications: store.notifications(),
+          daemon: health(store),
+          tenant: c.tenant,
+          capacity: c.maxParallelWorkstreams,
+          tracker: c.tracker.type,
+          jobs: store.jobs().map((j) => brief(j, c, store.control(j.key).paused)),
+        });
+      }
+      const route = url.pathname.match(
+        /^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)(\/(?:ask|control|messages|lessons\/correction))?$/,
+      );
+      if (route) {
+        const j = store.job(route[1]);
+        if (!j) return send(404, { error: "Unknown ticket" });
+        if (req.method === "GET" && !route[2]) return send(200, detail(store, j, c));
+        if (req.method === "POST" && route[2]) {
+          if (
+            req.headers.origin !== "http://" + host ||
+            req.headers["content-type"]?.split(";")[0] !== "application/json"
+          )
+            return send(403, { error: "Same-origin JSON required" });
+          let body = "";
+          for await (const chunk of req) {
+            body += chunk;
+            if (body.length > (route[2]==="/messages"?12*1024*1024:12000)) return send(413, { error: "Question is too long" });
+          }
+          if(route[2]==='/messages'){
+            let m;try{m=message.parse(JSON.parse(body));}catch{return send(400,{error:'Invalid message or attachment limit exceeded'});}
+            try{store.enqueue(j.key,m);}catch(e){return send(409,{error:e.message});}
+            setImmediate(pump);return send(202,{token:m.token});
+          }
+          if (route[2] === "/control") {
+            let input;
+            try {
+              input = controlCommand.parse(JSON.parse(body));
+            } catch {
+              return send(400, { error: "Invalid workstream command" });
+            }
+            try {
+              return send(200, controlWorkstream(store, j.key, input));
+            } catch (error) {
+              return send(409, { error: error.message });
+            }
+          }
+          if(route[2]==="/lessons/correction"){
+            let correction;
+            try{correction=z.string().trim().min(1).max(4000).parse(JSON.parse(body).correction);}catch{return send(400,{error:"Enter a correction of up to 4000 characters"});}
+            store.recordOutcome(j.key,"correction",{correction,corrects:store.latestLesson(j.key)?.id??null,source:"operator",status:"corrected"});
+            return send(201,{saved:true});
+          }
+          let question;
+          try {
+            question = askRequest.parse(JSON.parse(body)).question;
+          } catch {
+            return send(400, { error: "Expected a question of 1 to 4000 characters" });
+          }
+          if (typeof question !== "string" || !question.trim() || question.length > 4000)
+            return send(400, { error: "Enter a question of up to 4000 characters" });
+          if (busy) return send(429, { error: "Another question is being answered" });
+          busy = true;
+          try {
+            const reply = await ResultAsync.fromPromise(
+              askTicket(j.key, question.trim()),
+              () =>
+                "Q&A is unavailable. Check the configured provider login, bundled skill files and Liam service.",
+            );
+            return reply.match(
+              (answer) => send(200, { answer }),
+              (error) => send(503, { error }),
+            );
+          } finally {
+            busy = false;
+          }
+        }
+        return send(405, { error: "Method not allowed" });
+      }
+      const path = url.pathname === "/" ? "/index.html" : url.pathname;
+      if (req.method !== "GET" || !allowedFile.test(path)) return send(404, { error: "Not found" });
+      try {
+        return send(200, await readFile(join(root, path)), mime[extname(path)]);
+      } catch {
+        return send(404, { error: "Dashboard assets are missing. Run bun run build." });
+      }
+    } catch (error) {
+      if (!res.headersSent) send(500, { error: "Dashboard request failed" });
+      console.error(error.message);
+    }
+  });
+  server.requestTimeout = 30000;
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+  const timer=setInterval(pump,1500);server.once("close",()=>{closed=true;clearInterval(timer);});
+  return Object.assign(server,{drainMessages:async()=>{await draining;}});
+}

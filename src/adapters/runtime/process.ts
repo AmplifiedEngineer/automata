@@ -1,0 +1,111 @@
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+export { digest, limited } from "../../domain/identity.ts";
+import { limited } from "../../domain/identity.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
+const commandTicket = new AsyncLocalStorage<{ ticket: string; record: (ticket: string, data: unknown) => void }>();
+export function withCommandTicket<T>(ticket: string, record: (ticket: string, data: unknown) => void, run: () => T): T {
+  return commandTicket.run({ ticket, record }, run);
+}
+// Cancel the whole subprocess group on timeout, including CLI grandchildren.
+const children = new Set<ChildProcess>();
+export function terminateCommands() {
+  for (const child of children) {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {}
+  }
+}
+export function command(
+  bin: string,
+  args: string[],
+  {
+    cwd,
+    input,
+    env = process.env,
+    timeout = 120000,
+    allow = [0],
+    max = 16 * 1024 * 1024,
+  }: {
+    cwd?: string;
+    input?: string;
+    env?: NodeJS.ProcessEnv;
+    timeout?: number;
+    allow?: number[];
+    max?: number;
+  } = {},
+): Promise<{ out: string; err: string; code: number }> {
+  return new Promise((ok, fail) => {
+    const child = spawn(bin, args, {
+      cwd,
+      env,
+      detached: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    children.add(child);
+    let stdout = "",
+      stderr = "",
+      problem;
+    const stop = (why) => {
+      problem = Error(why);
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {}
+    };
+    const timer = setTimeout(() => stop(bin + " timed out"), timeout);
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (d) => {
+      stdout += d;
+      if (stdout.length > max) stop(bin + " output limit");
+    });
+    child.stderr.on("data", (d) => {
+      stderr = limited(stderr + d);
+    });
+    child.once("error", (e) => {
+      children.delete(child);
+      clearTimeout(timer);
+      fail(e);
+    });
+    child.once("close", (code) => {
+      children.delete(child);
+      clearTimeout(timer);
+      const context = commandTicket.getStore();
+      context?.record(context.ticket, {
+        command: [bin, ...args].join(" "),
+        cwd: cwd ?? process.cwd(),
+        exitCode: code,
+        stdout: limited(stdout.trim(), 24000),
+        stderr: limited(stderr.trim(), 24000),
+        failed: !!problem || !allow.includes(code),
+      });
+      if (problem) fail(problem);
+      else if (!allow.includes(code))
+        fail(Error(bin + " exited " + code + "\n" + limited(stderr || stdout, 4000)));
+      else
+        ok({
+          out: stdout.trim(),
+          err: stderr.trim(),
+          code,
+        });
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+export function workerEnv(provider) {
+  return Object.fromEntries(
+    [
+      "HOME",
+      "PATH",
+      "LANG",
+      "LC_ALL",
+      "TMPDIR",
+      ...(provider === "claude"
+        ? ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]
+        : ["CODEX_HOME", "OPENAI_API_KEY"]),
+    ]
+      .filter((k) => process.env[k])
+      .map((k) => [k, process.env[k]]),
+  );
+}

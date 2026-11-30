@@ -1,0 +1,86 @@
+const msg = z.looseObject({ id: z.string(), body: z.string(), actor: z.string().nullish() });
+import { z } from "zod";
+export const text = z.string().min(1);
+export const key = z.string().regex(/^[A-Z][A-Z0-9_]*-[1-9]\d*$/);
+export const projectKey = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
+export const repo = z.string().regex(/^[\w.-]+\/[\w.-]+$/);
+export const tenantId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,47}$/);
+const origin = z.url({ protocol: /^https$/ }).refine((v) => {
+  const u = new URL(v);
+  return u.pathname === "/" && !u.username && !u.password && !u.search && !u.hash;
+}, "Expected an HTTPS site origin");
+export const trackerConfig = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("jira"), url: origin }),
+  z.strictObject({ type: z.literal("github") }),
+  z.strictObject({ type: z.literal("linear") }),
+]);
+const names = z.array(text);
+export const provider = z.enum(["codex", "claude"]);
+const stages=z.partialRecord(z.enum(["plan","implement","review","write","ask"]),z.strictObject({provider:provider.optional(),instructions:z.string().trim().max(8000).optional()})).optional();
+export const project = z.strictObject({
+  repo,
+  stages,
+  agentProvider: provider.optional(),
+  issueRepo: repo.optional(),
+  base: text.regex(/^[a-zA-Z0-9][\w./-]*$/),
+  image: text.regex(/^[^-]/),
+  checks: z.array(z.array(z.string()).min(1)).min(1),
+  planAuthority: z.enum(["exact", "standing"]),
+  reviewers: names.default([]),
+  jiraResponders: names.optional(),
+  issueResponders: names.optional(),
+  watchCI: z.boolean().default(false),
+});
+export const settings = z.strictObject({
+  tracker: trackerConfig,
+  stages,
+  agentProvider: provider.default("codex"),
+  status: text,
+  operatorGithubLogin: text.optional(),
+  maxParallelWorkstreams: z.int().positive().default(2),
+  intervalSeconds: z.int().positive().default(60),
+  repairAttempts: z.int().positive().default(3),
+  stageBudgetSeconds: z.partialRecord(z.enum(["plan", "implement", "review", "write", "ask"]), z.int().positive().max(7200)).default({ plan: 600, implement: 1200, review: 600, write: 180, ask: 300 }),
+  runBudgetSeconds: z.int().positive().max(28800).default(5400),
+  repeatedFailureLimit: z.int().positive().max(10).default(2),
+});
+export const spec = settings.extend({
+  projects: z
+    .record(projectKey, project)
+    .refine((v) => Object.keys(v).length > 0, "Configure at least one project"),
+});
+export const bootstrap = z.object({
+  tenant: tenantId.default("default"),
+  registryUrl: text
+    .refine((v) => {
+      if (v.startsWith("file:")) return v.length > 5;
+      try {
+        const u = new URL(v);
+        return (
+          ["libsql:", "https:"].includes(u.protocol) &&
+          !!u.hostname &&
+          !u.username &&
+          !u.password &&
+          !u.search &&
+          !u.hash
+        );
+      } catch {
+        return false;
+      }
+    }, "Expected a file database or Turso URL")
+    .default("file:./configuration.db"),
+  stateDir: text.default("./var"),
+  skillsCheckout: text.default("./vendor/skills"),
+  container: z.enum(["docker", "podman"]).default("podman"),
+  liamBinary: text.optional(),
+  dashboardPort: z.int().min(1).max(65535).default(4781),
+});
+export function parse<S extends z.ZodType>(schema: S, value: unknown, source: string): z.output<S> {
+  const result = schema.safeParse(value);
+  if (!result.success)
+    throw Error(
+      source + ": " + result.error.issues.map((e) => e.path.join(".") + " " + e.message).join(", "),
+    );
+  return result.data;
+}
+export type Config = z.infer<typeof bootstrap> & z.infer<typeof spec> & { jiraUrl?: string };

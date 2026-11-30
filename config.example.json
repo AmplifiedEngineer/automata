@@ -1,0 +1,7 @@
+{
+  "tenant": "default",
+  "registryUrl": "file:./configuration.db",
+  "stateDir": "./var",
+  "container": "podman",
+  "dashboardPort": 4781
+}

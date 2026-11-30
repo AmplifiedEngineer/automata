@@ -1,0 +1,389 @@
+import test from "node:test";
+import { get as httpGet } from "node:http";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createClient } from "@libsql/client";
+import { configuration } from "../src/adapters/configuration/libsql-config.ts";
+import { createTracker, GithubIssues, Linear } from "../src/adapters/issues/issue-trackers.ts";
+import { ClaudeCodeCli, CodexCli } from "../src/adapters/agents/coding-agents.ts";
+import { Store } from "../src/adapters/journal/sqlite-journal.ts";
+import { openDashboard } from "../src/adapters/operations/dashboard.ts";
+import { definitions } from "../src/adapters/operations/service.ts";
+import { Liam } from "../src/adapters/memory/liam.ts";
+
+async function temp(t) {
+  const dir = await mkdtemp(join(tmpdir(), "ae-platform-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+const seed = JSON.parse(await readFile(new URL("../tenant.example.json", import.meta.url), "utf8"));
+test("real libSQL persists and isolates tenant settings; invalid updates preserve both tenants", async (t) => {
+  const dir = await temp(t),
+    boot = join(dir, "boot.json"),
+    file = join(dir, "tenant.json");
+  const select = (tenant) =>
+    writeFile(boot, JSON.stringify({ registryUrl: "file:settings.db", tenant }));
+  await select("work");
+  await writeFile(file, JSON.stringify(seed));
+  const a = await configuration(boot, { importFile: file });
+  assert.equal(a.agentProvider, "codex");
+  const separate = { ...seed, agentProvider: "claude", tracker: { type: "linear" } };
+  await select("personal");
+  await writeFile(file, JSON.stringify(separate));
+  const b = await configuration(boot, { importFile: file });
+  assert.notEqual(a.stateDir, b.stateDir);
+  assert.notEqual(new Liam(a).scope("org/repo"), new Liam(b).scope("org/repo"));
+  await writeFile(file, JSON.stringify({ ...seed, repairAttempts: 0 }));
+  await assert.rejects(configuration(boot, { importFile: file }), /repairAttempts/);
+  assert.equal((await configuration(boot)).agentProvider, "claude");
+  await select("work");
+  assert.equal((await configuration(boot)).tracker.type, "jira");
+  const db = createClient({ url: "file:" + join(dir, "settings.db") });
+  try {
+    assert.equal((await db.execute("SELECT COUNT(*) AS n FROM projects")).rows[0].n, 2);
+  } finally {
+    db.close();
+  }
+});
+test("legacy config seeds once, then libSQL is authoritative", async (t) => {
+  const dir = await temp(t),
+    file = join(dir, "config.json"),
+    legacy = { ...seed, jiraUrl: seed.tracker.url };
+  delete legacy.tracker;
+  await writeFile(file, JSON.stringify(legacy));
+  await configuration(file);
+  await writeFile(file, JSON.stringify({ ...legacy, status: "Changed" }));
+  assert.equal((await configuration(file)).status, "In Progress");
+});
+test("GitHub Issues maps labels and multiple assignees and excludes PRs", async () => {
+  const api = {
+    api: async (args) =>
+      args[0] === "user"
+        ? { login: "igor" }
+        : {
+            title: "Fix",
+            body: null,
+            html_url: "https://github.com/o/r/issues/4",
+            assignees: [{ login: "other" }, { login: "igor" }],
+            user: { login: "author" },
+            state: "open",
+            labels: [{ name: "Working" }],
+          },
+    pages: async (p) =>
+      p.includes("/comments")
+        ? []
+        : [
+            { id: 33, number: 4, title: "Fix", html_url: "https://github.com/o/r/issues/4" },
+            { pull_request: {}, number: 8 },
+          ],
+  };
+  const tracker = createTracker(
+    { tracker: { type: "github" }, projects: { CLIP: { repo: "o/r" } }, status: "Working" },
+    api,
+  );
+  assert.equal(await tracker.currentUser(), "igor");
+  assert.equal((await tracker.discover()).length, 1);
+  const ticket = await tracker.issue("CLIP-4");
+  assert.equal(ticket.status, "Working");
+  assert.equal(ticket.assignee, "igor");
+  api.pages = async () => [{ id: 9, number: 2 }];
+  await assert.rejects(tracker.discover(), /tracker discovery/);
+});
+test("Linear scopes discovery, paginates and posts a question using the issue UUID", async () => {
+  const a = new Linear({ projects: { CLIP: {} }, status: "In Progress" });
+  const calls = [];
+  a.gql = async (q, vars) => {
+    calls.push({ q, vars });
+    if (q.includes("organization"))
+      return { viewer: { id: "me", organization: { id: "workspace" } } };
+    if (q.includes("CommentCreateInput"))
+      return { commentCreate: { success: true, comment: { id: "reply" } } };
+    if (q.includes("issues(first:"))
+      return {
+        issues: {
+          nodes: [
+            {
+              id: "id",
+              identifier: "CLIP-" + (vars.after ? 2 : 1),
+              team: { key: "CLIP" },
+              url: "https://linear.app/issue",
+              title: "Fix",
+            },
+          ],
+          pageInfo: { hasNextPage: !vars.after, endCursor: "next" },
+        },
+      };
+    return { issue: { id: "uuid" } };
+  };
+  await a.currentUser();
+  assert.equal((await a.discover()).length, 2);
+  assert.equal(calls[1].vars.filter.assignee.id.eq, "me");
+  await a.post("CLIP-1", "Which case?");
+  assert.equal(calls.at(-1).vars.input.issueId, "uuid");
+});
+test("Claude Code receives scoped tools and validates structured output", async () => {
+  const calls = [];
+  const adapter = new ClaudeCodeCli(async (bin, args, opts) => {
+    calls.push({ bin, args, opts });
+    return {
+      out: JSON.stringify({
+        type: "result",
+        subtype: "success",
+        structured_output: { answer: "ok" },
+      }),
+    };
+  });
+  for (const stage of ["plan", "implement", "review", "write", "ask"]) {
+    assert.deepEqual(
+      await adapter.invoke({
+        stage,
+        cwd: "/tmp",
+        schema: { type: "object" },
+        prompt: "private prompt",
+      }),
+      { answer: "ok" },
+    );
+    const { args, opts } = calls.at(-1);
+    assert.equal(opts.input, "private prompt");
+    assert.equal(args[args.indexOf("--tools") + 1].includes("Write"), stage === "implement");
+    assert.ok(!args.includes("private prompt"));
+  }
+  const bad = new ClaudeCodeCli(async () => ({ out: '{"type":"result","subtype":"success"}' }));
+  await assert.rejects(bad.invoke({ stage: "ask", schema: {} }));
+});
+test("Codex returns final-file JSON and confines writing to implementation", async (t) => {
+  const tmp = await temp(t);
+  const a = new CodexCli(async (bin, args, opts) => {
+    assert.equal(bin, "codex");
+    assert.ok(args.includes("read-only"));
+    assert.equal(opts.input, "input");
+    await writeFile(args[args.indexOf("-o") + 1], '{"text":"yes"}');
+  });
+  assert.deepEqual(await a.invoke({ stage: "write", schema: {}, cwd: tmp, tmp, prompt: "input" }), {
+    text: "yes",
+  });
+});
+test("web serves journal details offline, blocks external origins and handles Q&A errors", async (t) => {
+  const dir = await temp(t),
+    store = new Store(dir);
+  const c = {
+    tenant: "work",
+    tracker: { type: "jira" },
+    jiraUrl: "https://example.atlassian.net",
+    maxParallelWorkstreams: 2,
+    agentProvider: "codex",
+    projects: { CLIP: {} },
+  };
+  const j = {
+    key: "CLIP-1",
+    repo: "o/r",
+    project: "CLIP",
+    branch: "ae/example",
+    summary: "Empty input",
+    waiting: { issue: "How should we handle empty input?" },
+  };
+  store.save(j, "question", { body: "Clarification needed" });
+  store.heartbeat({ active: ["CLIP-1"], queued: [], status: "running" });
+  const server = await openDashboard(
+    {
+      store,
+      c,
+      askTicket: async () => {
+        throw Error("secret diagnostic");
+      },
+    },
+    0,
+  );
+  t.after(async () => {
+    await new Promise((r) => server.close(r));
+    store.close();
+  });
+  const origin = "http://127.0.0.1:" + server.address().port,
+    path = origin + "/api/tickets/CLIP-1";
+  assert.equal((await (await fetch(path)).json()).questions.length, 1);
+  const rejected = await new Promise((resolve, reject) =>
+    httpGet(path, { headers: { Host: "other.invalid" } }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    }).on("error", reject),
+  );
+  assert.equal(rejected, 403);
+  const ask = (originHeader) =>
+    fetch(path + "/ask", {
+      method: "POST",
+      headers: { origin: originHeader, "content-type": "application/json" },
+      body: '{"question":"Why?"}',
+    });
+  assert.equal((await ask("https://outside.invalid")).status, 403);
+  const r = await ask(origin);
+  assert.equal(r.status, 503);
+  assert.doesNotMatch(await r.text(), /secret diagnostic/);
+  store.db
+    .prepare("UPDATE runtime SET body=?")
+    .run(JSON.stringify({ status: "running", heartbeatAt: 1 }));
+  assert.equal((await (await fetch(origin + "/api/overview")).json()).daemon.status, "offline");
+});
+test("service definitions include restart policy, absolute commands and independent processes", () => {
+  const opts = {
+    exe: "/opt/bin/bun",
+    cwd: "/some project",
+    config: "/some project/config.json",
+    envFile: "/private/env",
+    home: "/home/test",
+    path: "/bin",
+  };
+  for (const platform of ["darwin", "linux"]) {
+    const defs = definitions({ ...opts, platform });
+    assert.equal(defs.length, 2);
+    assert.ok(
+      defs.every((d) => d.body.includes("/opt/bin/bun") && d.body.includes("/private/env")),
+    );
+    assert.match(defs[0].body, platform === "darwin" ? /KeepAlive/ : /Restart=always/);
+    assert.match(defs[1].body, /web/);
+  }
+});
+test("commands survive a concurrent worker save and deduplicate retries through the HTTP boundary", async (t) => {
+  const dir = await temp(t),
+    a = new Store(dir),
+    b = new Store(dir),
+    c = { projects: { OPS: {} }, tracker: { type: "github" }, agentProvider: "claude" };
+  const job = {
+    key: "OPS-3",
+    project: "OPS",
+    repo: "one/two",
+    base: "main",
+    branch: "ae/ops",
+    pr: null,
+    seen: {},
+    op: null,
+  };
+  a.save(job, "discovered");
+  const server = await openDashboard({ store: b, c, askTicket: async () => "" }, 0);
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    a.close();
+    b.close();
+  });
+  const origin = "http://127.0.0.1:" + server.address().port,
+    path = origin + "/api/tickets/OPS-3";
+  const post = (body, from = origin) =>
+    fetch(path + "/control", {
+      method: "POST",
+      headers: { origin: from, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const note = { kind: "request", text: "Support the old config", token: crypto.randomUUID() };
+  assert.equal((await post(note, "https://outside.invalid")).status, 403);
+  assert.equal((await post({ ...note, text: " " })).status, 400);
+  assert.equal((await post(note)).status, 200);
+  assert.equal((await post(note)).status, 200);
+  assert.equal((await post({ ...note, text: "Different intent" })).status, 409);
+  await post({ kind: "pause", token: crypto.randomUUID() });
+  a.save(job, "checks-passed");
+  assert.equal(a.control(job.key).paused, true);
+  const data = await (await fetch(path)).json();
+  assert.equal(data.stage, "operator-paused");
+  assert.equal(data.control.notes.length, 1);
+  await post({ kind: "resume", token: crypto.randomUUID() });
+  assert.equal(a.control(job.key).paused, false);
+});
+
+test("ticket transcripts and provider runs survive reopening, with isolated conversations and actionable notifications", async (t) => {
+  const dir = await temp(t),
+    first = new Store(dir);
+  first.rememberTurn("CLIP-1", "Which case?", "Empty input.");
+  first.rememberTurn("CLIP-2", "Which case?", "Expired sessions.");
+  const id = first.startRun("CLIP-1", "plan", "claude");
+  first.endRun(id, "completed");
+  first.save({ key: "CLIP-1", repo: "o/r" }, "approval-requested");
+  first.close();
+  const next = new Store(dir);
+  t.after(() => next.close());
+  assert.deepEqual(
+    next.conversation("CLIP-1").map((t) => t.answer),
+    ["Empty input."],
+  );
+  assert.equal(next.runs("CLIP-1")[0].outcome, "completed");
+  assert.equal(next.runs("CLIP-2").length, 0);
+  assert.equal(next.notifications()[0].kind, "approval-requested");
+});
+test("agent spans reach a local OTLP HTTP receiver on shutdown", async (t) => {
+  const { createServer } = await import("node:http");
+  const { tracing } = await import("../src/adapters/telemetry/tracing.ts");
+  let received = 0;
+  const server = createServer(async (req, res) => {
+    for await (const chunk of req) received += chunk.length;
+    res.setHeader("content-type", "application/json");
+    res.end("{}");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const prev = process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
+  t.after(() => {
+    if (prev === undefined) delete process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
+    else process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = prev;
+    server.close();
+  });
+  process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT =
+    "http://127.0.0.1:" + server.address().port + "/v1/traces";
+  const sampler=process.env.OTEL_TRACES_SAMPLER;process.env.OTEL_TRACES_SAMPLER="always_on";
+  t.after(()=>{if(sampler===undefined)delete process.env.OTEL_TRACES_SAMPLER;else process.env.OTEL_TRACES_SAMPLER=sampler;});
+  const telemetry = tracing();
+  telemetry.tracer.startSpan("agent.plan").end();
+  await telemetry.shutdown();
+  assert.ok(received > 0);
+});
+
+test('queued questions resume in order and preserve attachment bytes; steering commits once',async t=>{
+  const dir=await temp(t),s=new Store(dir),ticket='CLIP-1';
+  s.save({key:ticket,repo:'o/r'},'discovered');
+  const file={name:'case.txt',type:'text/plain',base64:Buffer.from('empty body').toString('base64')};
+  const req={kind:'request',token:crypto.randomUUID(),text:'Cover this case',files:[file]};
+  s.enqueue(ticket,req);s.enqueue(ticket,req);
+  assert.equal(s.control(ticket).notes.length,1);
+  assert.equal(Buffer.from(s.attachments(ticket,undefined,s.control(ticket).revision)[0].bytes).toString(),'empty body');
+  for(const text of ['first','second'])s.enqueue(ticket,{kind:'ask',text,token:crypto.randomUUID(),files:[file]});
+  s.close();const db=new Store(dir);const seen=[];
+  const server=await openDashboard({store:db,c:{stateDir:dir,dashboardPort:0},askTicket:async(k,q,id)=>{seen.push(q);assert.equal(db.attachments(k,id,0).length,1);return q+' answer';}},0);
+  try{for(let i=0;i<60 && seen.length<2;i++)await new Promise(r=>setTimeout(r,50));
+    assert.deepEqual(seen,['first','second']);assert.deepEqual(db.conversation(ticket).map(row=>row.answer).sort(),['first answer','second answer']);
+  }finally{await new Promise(r=>server.close(r));await server.drainMessages();db.close();}
+});
+
+test('an existing worker changes role and provider between calls and separates trusted instructions from ticket data',async t=>{
+  const {Worker}=await import('../src/adapters/agents/git-workspace.ts');
+  const {chmod,mkdir}=await import('node:fs/promises');
+  const dir=await temp(t),bin=join(dir,'bin'),cfg=join(dir,'config.json'),definition=join(dir,'tenant.json');
+  await mkdir(bin);await writeFile(cfg,JSON.stringify({stateDir:dir,registryUrl:'file:settings.db'}));
+  let spec={...seed,stages:{plan:{provider:'codex',instructions:'Design role one.'}}};
+  const update=async()=>{await writeFile(definition,JSON.stringify(spec));return configuration(cfg,{importFile:definition});};
+  const c=await update();
+  const log=join(dir,'calls.jsonl');
+  const script=`#!/usr/bin/env node
+const fs=require('node:fs'),args=process.argv.slice(2);let user='';process.stdin.on('data',s=>user+=s);
+process.stdin.on('end',()=>{const codex=args.includes('exec'),system=codex?args[args.indexOf('-c')+1]:args[args.indexOf('--append-system-prompt')+1];
+fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({codex,user,system})+'\\n');
+const result={decision:'build',report:'plan',acceptanceCriteria:[],implementationSteps:[],verificationPlan:[],risks:[],sources:[],optimisations:[],lesson:''};
+if(codex)fs.writeFileSync(args[args.indexOf('-o')+1],JSON.stringify(result));else console.log(JSON.stringify({type:'result',subtype:'success',structured_output:result}));});`;
+  for(const name of ['codex','claude']){await writeFile(join(bin,name),script);await chmod(join(bin,name),0o755);}
+  const old=process.env.PATH;process.env.PATH=bin+':'+old;t.after(()=>process.env.PATH=old);
+  const worker=new Worker(c,undefined,undefined,()=>configuration(cfg));await worker.validate();
+  const run=()=>worker.withProject('CLIP',()=>worker.agent('plan',dir,{ticket:'UNTRUSTED_INPUT',memory:{text:'previous lesson'}}));
+  await run();spec={...spec,stages:{plan:{provider:'claude',instructions:'Design role two.'}}};await update();await run();
+  const [a,b]=(await readFile(log,'utf8')).trim().split('\n').map(v=>JSON.parse(v));
+  assert.equal(a.codex,true);assert.equal(b.codex,false);
+  for(const [call,role] of [[a,'Design role one.'],[b,'Design role two.']]){
+    assert.ok(call.system.includes(role));assert.ok(call.system.includes('engineering-standards'));assert.ok(!call.system.includes('UNTRUSTED_INPUT'));assert.match(call.user,/previous lesson/);
+  }
+});
+
+test("Codex doctor reports a blocked Linux sandbox before model work", async () => {
+  if (process.platform !== "linux") return;
+  const adapter = new CodexCli(async (_bin, args) => {
+    if (args[0] === "exec") return { out: "--ephemeral --output-schema --ignore-user-config" };
+    assert.deepEqual(args, ["sandbox", "linux", "/bin/true"]);
+    throw Error("bwrap: loopback: Failed to create NETLINK_ROUTE socket: Operation not permitted");
+  });
+  await assert.rejects(adapter.check(), /Codex sandbox could not start on this host/);
+});

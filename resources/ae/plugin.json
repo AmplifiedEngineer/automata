@@ -1,0 +1,13 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "ae",
+  "version": "0.6.0",
+  "description": "Plan, implement, research, review, commit and pull-request skills, plus the writing-style and engineering-standards skills that other skills load, for Codex and Claude Code.",
+  "author": {
+    "name": "Igor Santos"
+  },
+  "license": "Apache-2.0",
+  "repository": "https://github.com/amplifiedengineer/skills",
+  "homepage": "https://github.com/amplifiedengineer/skills",
+  "skills": "./skills/"
+}

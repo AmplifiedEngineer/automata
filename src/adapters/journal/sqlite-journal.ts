@@ -1,0 +1,299 @@
+import type {Message} from './message-schema.ts';
+import {createHash} from 'node:crypto';
+import { z } from "zod";
+import { key as ticketKey, repo as repository } from "../configuration/schema.ts";
+import type { WorkstreamState } from "../../domain/model.ts";
+import type { OperatorCommand, ControlState } from "../../domain/direction.ts";
+type JournalEvent = { id: number; at: string; body: string; kind: string };
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+
+import { randomUUID } from "node:crypto";
+const direction = z.array(
+  z.object({ id: z.coerce.number().int(), kind: z.enum(["context", "request"]), body: z.string() }),
+);
+const snapshot = z.looseObject({
+  key: ticketKey,
+  repo: repository,
+  project: z.string().optional(),
+  base: z.string().optional(),
+  branch: z.string().optional(),
+  pr: z.number().int().positive().nullish(),
+  seen: z.record(z.string(), z.string()).default({}),
+  op: z
+    .looseObject({
+      phase: z.enum([
+        "plan",
+        "approval",
+        "build",
+        "checks",
+        "review",
+        "publish",
+        "receipt",
+        "message",
+      ]),
+      target: z.string(),
+      prior: z.string().nullable().default(null),
+      version: z.string(),
+      attempt: z.number().int().nonnegative().default(0),
+    })
+    .nullable()
+    .default(null),
+});
+function restore(body: unknown): WorkstreamState {
+  return snapshot.parse(JSON.parse(z.string().parse(body))) as WorkstreamState;
+}
+export class Store {
+  db: DatabaseSync;
+  memoryOrigin: string;
+  constructor(dir) {
+    this.db = new DatabaseSync(join(dir, "harness.sqlite"));
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+      CREATE TABLE IF NOT EXISTS tracker_binding (id INTEGER PRIMARY KEY CHECK(id=1), identity TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, ticket TEXT NOT NULL, token TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, UNIQUE(ticket,token));
+      CREATE INDEX IF NOT EXISTS commands_by_ticket ON commands(ticket,id);
+      CREATE TABLE IF NOT EXISTS inbox(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,token TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL,status TEXT NOT NULL,fingerprint TEXT NOT NULL,reply TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(ticket,token));
+      CREATE TABLE IF NOT EXISTS uploads(id INTEGER PRIMARY KEY,message INTEGER NOT NULL,name TEXT NOT NULL,type TEXT NOT NULL,bytes BLOB NOT NULL);
+      CREATE INDEX IF NOT EXISTS uploads_by_message ON uploads(message);
+      CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,question TEXT NOT NULL,answer TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP);
+      CREATE INDEX IF NOT EXISTS chat_by_ticket ON chat(ticket,id);
+      CREATE TABLE IF NOT EXISTS agent_runs(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,stage TEXT NOT NULL,provider TEXT NOT NULL,started INTEGER NOT NULL,ended INTEGER,outcome TEXT,manifest TEXT,budget_ms INTEGER);
+      CREATE INDEX IF NOT EXISTS runs_by_ticket ON agent_runs(ticket,id);
+      CREATE TABLE IF NOT EXISTS runtime (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS jobs (key TEXT PRIMARY KEY, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, key TEXT, repo TEXT, kind TEXT, body TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP);
+      CREATE TABLE IF NOT EXISTS liam_export (singleton INTEGER PRIMARY KEY CHECK(singleton=1), origin TEXT NOT NULL, last_id INTEGER NOT NULL);
+      CREATE UNIQUE INDEX IF NOT EXISTS distinct_lesson ON events(key,kind,body) WHERE kind='lesson';
+      CREATE INDEX IF NOT EXISTS events_by_ticket ON events(key,id);
+      CREATE INDEX IF NOT EXISTS events_by_kind ON events(key,kind,id);
+      DROP TRIGGER IF EXISTS index_event;`);
+    const runColumns=this.db.prepare("PRAGMA table_info(agent_runs)").all().map(c=>c.name);
+    if(!runColumns.includes("manifest"))this.db.exec("ALTER TABLE agent_runs ADD COLUMN manifest TEXT");
+    if(!runColumns.includes("budget_ms"))this.db.exec("ALTER TABLE agent_runs ADD COLUMN budget_ms INTEGER");
+    this.db.prepare("INSERT OR IGNORE INTO liam_export VALUES (1,?,0)").run(randomUUID());
+    this.memoryOrigin = String(this.db.prepare("SELECT origin FROM liam_export").get().origin);
+  }
+  bindTracker(tracker, c) {
+    const identity = JSON.stringify([tracker.type, tracker.namespace]);
+    const previous = this.db.prepare("SELECT identity FROM tracker_binding").get();
+    if (
+      !previous &&
+      tracker.type !== "jira" &&
+      this.db.prepare("SELECT key FROM jobs LIMIT 1").get()
+    )
+      throw Error("Use a separate stateDir for this tracker; existing work belongs to Jira");
+    this.db.prepare("INSERT OR IGNORE INTO tracker_binding VALUES(1,?)").run(identity);
+    const binding = JSON.parse(
+      String(this.db.prepare("SELECT identity FROM tracker_binding").get().identity),
+    );
+    if (JSON.stringify(binding.slice(0, 2)) !== identity)
+      throw Error("Use a separate stateDir for this tracker");
+    if (tracker.type === "github")
+      for (const j of this.jobs()) {
+        const p = c.projects[j.project];
+        if (
+          p &&
+          j.url &&
+          !j.url
+            .toLowerCase()
+            .startsWith("https://github.com/" + (p.issueRepo ?? p.repo).toLowerCase() + "/issues/")
+        )
+          throw Error("Issue repository changed for " + j.key);
+      }
+  }
+  control(key: string): ControlState {
+    const state = this.db
+      .prepare(
+        "SELECT kind FROM commands WHERE ticket=? AND kind IN ('pause','resume') ORDER BY id DESC LIMIT 1",
+      )
+      .get(key);
+    const notes = this.db
+      .prepare(
+        "SELECT id,kind,body FROM commands WHERE ticket=? AND kind IN ('context','request') ORDER BY id",
+      )
+      .all(key);
+    return {
+      paused: state?.kind === "pause",
+      revision: Number(notes.at(-1)?.id ?? 0),
+      notes: direction.parse(notes),
+    };
+  }
+  recordCommand(key: string, input: OperatorCommand, nested=false) {
+    const { kind, token } = input;
+    const text = "text" in input ? input.text : "";
+    if(!nested)this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const job = this.job(key);
+      if (!job) throw Error("Unknown ticket");
+      const previous = this.db
+        .prepare("SELECT kind,body FROM commands WHERE ticket=? AND token=?")
+        .get(key, token);
+      if (previous && (previous.kind !== kind || previous.body !== text))
+        throw Error("Command id already used");
+      if (!previous) {
+        if (job.terminal) throw Error("Workstream is closed");
+        this.db
+          .prepare("INSERT INTO commands(ticket,token,kind,body) VALUES(?,?,?,?)")
+          .run(key, token, kind, text);
+        this.db
+          .prepare("INSERT INTO events(key,repo,kind,body) VALUES(?,?,?,?)")
+          .run(key, job.repo, "operator-" + kind, JSON.stringify({ text }));
+      }
+      const state = this.control(key);
+      if(!nested)this.db.exec("COMMIT");
+      return state;
+    } catch (error) {
+      if(!nested)this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  enqueue(ticket:string,m:Message){
+    const fingerprint=createHash('sha256').update(JSON.stringify([m.kind,m.text,m.files])).digest('hex');
+    this.db.exec('BEGIN IMMEDIATE');
+    try{
+      if(!this.job(ticket))throw Error('Unknown ticket');
+      const old=this.db.prepare('SELECT id,fingerprint FROM inbox WHERE ticket=? AND token=?').get(ticket,m.token);
+      if(old && old.fingerprint!==fingerprint)throw Error('Message ID already used');
+      if(!old){
+        const id=this.db.prepare('INSERT INTO inbox(ticket,token,kind,text,status,fingerprint) VALUES(?,?,?,?,?,?)').run(ticket,m.token,m.kind,m.text,m.kind==='ask'?'queued':'recorded',fingerprint).lastInsertRowid;
+        for(const f of m.files)this.db.prepare('INSERT INTO uploads(message,name,type,bytes) VALUES(?,?,?,?)').run(id,f.name,f.type,Buffer.from(f.base64,'base64'));
+        if(m.kind!=='ask'){
+          const text=m.text||'See attached files.';
+          this.recordCommand(ticket,m.kind==='pause'||m.kind==='resume'?{kind:m.kind,token:m.token}:{kind:m.kind,token:m.token,text},true);
+        }
+      }
+      this.db.exec('COMMIT');
+    }catch(e){this.db.exec('ROLLBACK');throw e;}
+  }
+  messages(ticket:string){
+    return this.db.prepare('SELECT id,kind,text,status,reply,at FROM inbox WHERE ticket=? ORDER BY id DESC LIMIT 100').all(ticket).reverse().map(row=>({...row,files:this.db.prepare('SELECT name,type,length(bytes) AS size FROM uploads WHERE message=? ORDER BY id').all(row.id)}));
+  }
+  attachments(ticket:string,questionId:number|undefined,revision:number){
+    return this.db.prepare(`SELECT u.id,u.name,u.type,u.bytes FROM uploads u JOIN inbox i ON i.id=u.message
+      LEFT JOIN commands c ON c.ticket=i.ticket AND c.token=i.token
+      WHERE i.ticket=? AND (i.id=? OR (c.kind IN ('context','request') AND c.id<=?)) ORDER BY u.id`).all(ticket,questionId??0,revision);
+  }
+  nextQuestion(){return this.db.prepare("SELECT id,ticket,text FROM inbox WHERE kind='ask' AND status IN ('queued','processing') ORDER BY id LIMIT 1").get();}
+  finishQuestion(id:number,answer:string,ok:boolean){
+    this.db.prepare('UPDATE inbox SET status=?,reply=? WHERE id=?').run(ok?'answered':'failed',answer,id);
+  }
+  rememberTurn(ticket: string, question: string, answer: string) {
+    this.db
+      .prepare("INSERT INTO chat(ticket,question,answer) VALUES(?,?,?)")
+      .run(ticket, question, answer);
+  }
+  conversation(ticket: string, limit = 100) {
+    return this.db
+      .prepare("SELECT * FROM (SELECT id,at,question,answer FROM chat WHERE ticket=? UNION ALL SELECT -id,at,text AS question,reply AS answer FROM inbox WHERE ticket=? AND status='answered') ORDER BY at DESC,abs(id) DESC LIMIT ?")
+      .all(ticket,ticket, limit)
+      .reverse();
+  }
+  startRun(ticket: string, stage: string, provider: string, manifest?: unknown, budgetMs?: number) {
+    return Number(
+      this.db
+        .prepare("INSERT INTO agent_runs(ticket,stage,provider,started,manifest,budget_ms) VALUES(?,?,?,?,?,?)")
+        .run(ticket, stage, provider, Date.now(), manifest ? JSON.stringify(manifest) : null, budgetMs ?? null).lastInsertRowid,
+    );
+  }
+  endRun(id: number, outcome: string) {
+    this.db
+      .prepare("UPDATE agent_runs SET ended=?,outcome=? WHERE id=?")
+      .run(Date.now(), outcome, id);
+  }
+  runs(ticket: string) {
+    return this.db
+      .prepare(
+        "SELECT id,stage,provider,started,ended,outcome,manifest,budget_ms FROM agent_runs WHERE ticket=? ORDER BY id DESC LIMIT 100",
+      )
+      .all(ticket);
+  }
+  overlapping(repo: string, base: string, except: string) {
+    return this.jobs().filter(j=>j.key!==except && j.repo.toLowerCase()===repo.toLowerCase() && j.base===base && !!j.op && !j.terminal).map(j=>({key:j.key,phase:j.op!.phase,paths:j.changedPaths??[]}));
+  }
+  latestLesson(ticket: string) {
+    const row=this.db.prepare("SELECT id,body FROM events WHERE key=? AND kind IN ('lesson','correction') ORDER BY id DESC LIMIT 1").get(ticket);
+    return row ? { id: Number(row.id), ...JSON.parse(String(row.body)) } : null;
+  }
+  recordChangedPaths(ticket: string, paths: string[]) {
+    const job=this.job(ticket);
+    if(!job)return;
+    job.changedPaths=[...new Set(paths)];
+    this.db.prepare("UPDATE jobs SET body=? WHERE key=?").run(JSON.stringify(job),ticket);
+  }
+  recordOutcome(ticket: string, kind: "lesson" | "correction", data: unknown) {
+    const job=this.job(ticket);
+    this.db.prepare("INSERT INTO events(key,repo,kind,body) VALUES(?,?,?,?)").run(ticket,job?.repo??"",kind,JSON.stringify(data));
+  }
+  notifications() {
+    return this.db
+      .prepare(
+        "SELECT id,key,kind,at FROM events WHERE kind IN ('question','approval-requested','published','error') ORDER BY id DESC LIMIT 40",
+      )
+      .all();
+  }
+  heartbeat(state) {
+    this.db
+      .prepare("INSERT OR REPLACE INTO runtime VALUES (1,?)")
+      .run(JSON.stringify({ ...state, heartbeatAt: Date.now() }));
+  }
+  runtime() {
+    const row = this.db.prepare("SELECT body FROM runtime WHERE id=1").get();
+    return row ? JSON.parse(String(row.body)) : null;
+  }
+  job(key: string): WorkstreamState | null {
+    const row = this.db.prepare("SELECT body FROM jobs WHERE key=?").get(key);
+    return row ? restore(row.body) : null;
+  }
+  latestEvents(key, kind, n = 1) {
+    return this.db
+      .prepare("SELECT id,at,kind,body FROM events WHERE key=? AND kind=? ORDER BY id DESC LIMIT ?")
+      .all(key, kind, n);
+  }
+  memoryWatermark() {
+    return this.db.prepare("SELECT coalesce(max(id),0) AS n FROM events").get().n;
+  }
+  unexported(ceiling) {
+    return this.db
+      .prepare(`SELECT id,key,repo,kind,body,at FROM events
+      WHERE id > (SELECT last_id FROM liam_export) AND id <= ?
+      AND kind IN ('plan','repair','question','answer','lesson','completed-change','self-review')
+      ORDER BY id LIMIT 32`)
+      .all(ceiling);
+  }
+  markExported(id) {
+    this.db.prepare("UPDATE liam_export SET last_id=max(last_id,?)").run(id);
+  }
+  jobs(): WorkstreamState[] {
+    return this.db
+      .prepare("SELECT body FROM jobs ORDER BY key")
+      .all()
+      .map((row) => restore(row.body));
+  }
+  save(job, kind, data = {}) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("INSERT OR REPLACE INTO jobs VALUES (?,?)").run(job.key, JSON.stringify(job));
+      this.db
+        .prepare("INSERT OR IGNORE INTO events(key,repo,kind,body) VALUES (?,?,?,?)")
+        .run(job.key, job.repo, kind, JSON.stringify(data));
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  recordCommand(ticket: string, detail: unknown) {
+    const job = this.job(ticket);
+    this.db.prepare("INSERT INTO events(key,repo,kind,body) VALUES(?,?,?,?)")
+      .run(ticket, job?.repo ?? "", "command", JSON.stringify(detail));
+  }
+  events(key: string, n = 60): JournalEvent[] {
+    return this.db
+      .prepare("SELECT id,at,kind,body FROM events WHERE key=? ORDER BY id DESC LIMIT ?")
+      .all(key, n)
+      .reverse() as unknown as JournalEvent[];
+  }
+  close() {
+    this.db.close();
+  }
+}

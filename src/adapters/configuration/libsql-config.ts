@@ -1,0 +1,139 @@
+import type { Config } from "./schema.ts";
+import { createClient } from "@libsql/client";
+import { z } from "zod";
+import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
+import { dirname, resolve, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { randomUUID } from "node:crypto";
+import { bootstrap, spec, settings, project, parse } from "./schema.ts";
+
+const tables = [
+  "CREATE TABLE IF NOT EXISTS tenants(id TEXT PRIMARY KEY, settings TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS projects(tenant_id TEXT NOT NULL REFERENCES tenants(id), key TEXT NOT NULL, settings TEXT NOT NULL, PRIMARY KEY(tenant_id,key))",
+];
+const sql = (sql, ...args) => ({ sql, args });
+function legacy(raw) {
+  return parse(
+    spec,
+    Object.fromEntries(
+      Object.entries({ ...raw, tracker: raw.tracker ?? { type: "jira", url: raw.jiraUrl } }).filter(
+        ([k]) => k in spec.shape,
+      ),
+    ),
+    "tenant import",
+  );
+}
+export async function configuration(
+  path: string,
+  { importFile, readCache = false }: { importFile?: string; readCache?: boolean } = {},
+): Promise<Config> {
+  const base = dirname(resolve(path)),
+    raw = JSON.parse(await readFile(path, "utf8")),
+    boot = parse(bootstrap, raw, "bootstrap");
+  const stateRoot = resolve(base, boot.stateDir),
+    stateDir = boot.tenant === "default" ? stateRoot : join(stateRoot, "tenants", boot.tenant);
+  await mkdir(stateDir, { recursive: true, mode: 0o700 });
+  const cache = join(stateDir, "dashboard-settings.json");
+  let url = boot.registryUrl;
+  if (url.startsWith("file:")) {
+    const db = resolve(base, url.slice(5));
+    await mkdir(dirname(db), { recursive: true });
+    url = pathToFileURL(db).href;
+  }
+  const client = createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN });
+  let stored: z.infer<typeof spec>;
+  try {
+    let rows;
+    try {
+      if (importFile || (!raw.registryUrl && raw.projects)) await client.batch(tables, "write");
+      const reads = [
+        sql("SELECT settings FROM tenants WHERE id=?", boot.tenant),
+        sql("SELECT key,settings FROM projects WHERE tenant_id=? ORDER BY key", boot.tenant),
+      ];
+      rows = await client.batch(reads, "read");
+      if (importFile || (!rows[0].rows.length && raw.projects && !raw.registryUrl)) {
+        const seed = importFile
+          ? parse(spec, JSON.parse(await readFile(importFile, "utf8")), "tenant import")
+          : legacy(raw);
+        const { projects, ...tenant } = seed;
+        const tx = await client.transaction("write");
+        try {
+          const exists = (await tx.execute(reads[0])).rows.length;
+          if (importFile || !exists) {
+            await tx.execute(
+              sql(
+                "INSERT INTO tenants VALUES(?,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings",
+                boot.tenant,
+                JSON.stringify(tenant),
+              ),
+            );
+            await tx.execute(sql("DELETE FROM projects WHERE tenant_id=?", boot.tenant));
+            for (const [k, v] of Object.entries(projects))
+              await tx.execute(
+                sql("INSERT INTO projects VALUES(?,?,?)", boot.tenant, k, JSON.stringify(v)),
+              );
+          }
+          await tx.commit();
+        } finally {
+          tx.close();
+        }
+        rows = await client.batch(reads, "read");
+      }
+    } catch (e) {
+      if (/no such table: tenants/.test(e.message))
+        throw Error("Run config import with a tenant definition first.");
+      if (
+        !readCache ||
+        importFile ||
+        (!["SERVER_ERROR", "HTTP_SERVER_ERROR", "HRANA_WEBSOCKET_ERROR", "FETCH_ERROR"].includes(
+          e.code,
+        ) &&
+          !(e instanceof TypeError))
+      )
+        throw e;
+      const saved = JSON.parse(await readFile(cache, "utf8"));
+      if (saved.registry !== url || saved.tenant !== boot.tenant) throw e;
+      stored = parse(spec, saved.spec, "cached dashboard config");
+    }
+    if (!stored) {
+      if (!rows[0].rows.length)
+        throw Error(
+          "Tenant " +
+            boot.tenant +
+            " has no configuration. Run config import with a tenant definition.",
+        );
+      const tenant = parse(
+        settings,
+        JSON.parse(z.string().parse(rows[0].rows[0].settings)),
+        "tenant settings",
+      );
+      stored = parse(
+        spec,
+        {
+          ...tenant,
+          projects: Object.fromEntries(
+            rows[1].rows.map((r) => [
+              r.key,
+              parse(project, JSON.parse(z.string().parse(r.settings)), "project " + r.key),
+            ]),
+          ),
+        },
+        "configuration",
+      );
+      const tmp = cache + "." + randomUUID();
+      await writeFile(tmp, JSON.stringify({ registry: url, tenant: boot.tenant, spec: stored }), {
+        mode: 0o600,
+      });
+      await rename(tmp, cache);
+    }
+    return {
+      ...boot,
+      ...stored,
+      stateDir,
+      skillsCheckout: resolve(base, boot.skillsCheckout),
+      jiraUrl: stored.tracker.type === "jira" ? stored.tracker.url : undefined,
+    };
+  } finally {
+    client.close();
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "tracker": {
+    "type": "jira",
+    "url": "https://your-team.atlassian.net"
+  },
+  "status": "In Progress",
+  "projects": {
+    "CLIP": {
+      "repo": "YOUR-ORG/YOUR-REPO",
+      "base": "main",
+      "image": "node:24-bookworm",
+      "checks": [
+        [
+          "npm",
+          "test"
+        ]
+      ],
+      "reviewers": [],
+      "watchCI": true,
+      "planAuthority": "standing"
+    }
+  },
+  "maxParallelWorkstreams": 2,
+  "intervalSeconds": 60,
+  "repairAttempts": 3,
+  "stages": {
+    "plan": {
+      "provider": "codex",
+      "instructions": "Identify compatibility risks and write testable acceptance criteria."
+    },
+    "implement": {
+      "provider": "claude"
+    },
+    "review": {
+      "provider": "codex"
+    }
+  }
+}

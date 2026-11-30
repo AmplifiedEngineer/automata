@@ -1,0 +1,8 @@
+config.json
+credentials.env
+var/
+vendor/
+node_modules/
+dist/
+tenant.json
+configuration.db*

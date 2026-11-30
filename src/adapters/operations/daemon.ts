@@ -1,0 +1,111 @@
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { identity } from "../issues/issue-trackers.ts";
+import { Engine } from "../../application/workstreams.ts";
+import { terminateCommands } from "../runtime/process.ts";
+
+const HEARTBEAT_MS = 5000;
+export const STALE_MS = HEARTBEAT_MS * 4;
+const SHUTDOWN_MS = 30000;
+
+export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
+  const lock = new DatabaseSync(join(c.stateDir, "daemon-lock.sqlite"));
+  try {
+    lock.exec("BEGIN EXCLUSIVE");
+  } catch (error) {
+    lock.close();
+    throw Error("Another daemon or polling cycle owns this state directory", { cause: error });
+  }
+  const controller = new AbortController();
+  const state = {
+    pid: process.pid,
+    startedAt: Date.now(),
+    status: "starting",
+    lastPoll: null,
+    error: null,
+    retryAt: null,
+  };
+  let engine,
+    attempts = 0,
+    deadline;
+  const heartbeat = () =>
+    store.heartbeat({
+      ...state,
+      active: [...(engine?.active.keys() ?? [])],
+      queued: [...(engine?.queue.keys() ?? [])],
+    });
+  const stop = () => {
+    if (controller.signal.aborted) return;
+    state.status = "stopping";
+    heartbeat();
+    engine?.stopScheduling();
+    controller.abort();
+    deadline = setTimeout(() => {
+      // Verified work and external deliveries are already journalled before publication.
+      terminateCommands();
+      memory.close();
+      state.status = "stopped";
+      heartbeat();
+      process.exit(0);
+    }, SHUTDOWN_MS);
+  };
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+  const timer = setInterval(heartbeat, HEARTBEAT_MS);
+  try {
+    heartbeat();
+    while (!controller.signal.aborted) {
+      let wait = c.intervalSeconds * 1000;
+      try {
+        if (!engine) {
+          await worker.validate();
+          const [me] = await Promise.all([identity(tracker), gh.init()]);
+          if (controller.signal.aborted) break;
+          if (me.isErr()) throw me.error.cause;
+          store.bindTracker(tracker, c);
+          engine = new Engine(
+            c,
+            { journal: store, tracker, pullRequests: gh, workspace: worker, memory },
+            me.value,
+          );
+        }
+        await engine.tick({ background: true });
+        if (controller.signal.aborted) break;
+        if (engine.discoveryError) throw Error(engine.discoveryError);
+        attempts = 0;
+        state.status = "running";
+        state.error = null;
+        state.lastPoll = Date.now();
+      } catch (error) {
+        if (controller.signal.aborted) break;
+        state.status = "retrying";
+        state.error = error.message;
+        wait = Math.min(300000, 5000 * 2 ** Math.min(attempts++, 6));
+        console.error(state.error);
+      }
+      state.retryAt = Date.now() + wait;
+      heartbeat();
+      try {
+        await delay(wait, undefined, { signal: controller.signal });
+      } catch (error) {
+        if (error.name !== "AbortError") throw error;
+      }
+    }
+    engine?.stopScheduling();
+    await engine?.drain();
+    await engine?.flushingMemory;
+  } finally {
+    clearInterval(timer);
+    clearTimeout(deadline);
+    process.off("SIGTERM", stop);
+    process.off("SIGINT", stop);
+    state.status = "stopped";
+    state.retryAt = null;
+    try {
+      heartbeat();
+    } finally {
+      lock.close();
+    }
+  }
+}
