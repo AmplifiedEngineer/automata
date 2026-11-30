@@ -50,7 +50,8 @@ export class Engine {
   interrupted(j, allowNewDirection = false) {
     const control = this.journal.control(j.key);
     return (
-      control.paused || (!allowNewDirection && control.revision > (j.op?.directionRevision ?? 0))
+      this.journal.workMode() !== "running" || control.paused || control.stopped ||
+      (!allowNewDirection && control.revision > (j.op?.directionRevision ?? 0))
     );
   }
   save(j: WorkstreamState, k: string, d?: unknown) {
@@ -59,6 +60,12 @@ export class Engine {
   async snapshot(j: WorkstreamState) {
     const i = await this.tracker.issue(j.key);
     if (i.url) j.url = i.url;
+    const assignedToMe = i.assignee === this.me;
+    if (j.assignedToMe !== assignedToMe || j.trackedBy !== this.me) {
+      j.assignedToMe = assignedToMe;
+      j.trackedBy = this.me;
+      this.journal.save(j, "assignment-checked", { assignedToMe });
+    }
     if (!new Workstream(j).permits(i, this.me, this.c.status))
       return {
         paused: true,
@@ -287,7 +294,7 @@ export class Engine {
   async step(j) {
     await this.cleanup(j);
     const control = this.journal.control(j.key);
-    if (j.terminal || control.paused) return;
+    if (j.terminal || control.paused || control.stopped || this.journal.workMode() !== "running") return;
     const ss = await this.snapshot(j);
     if (ss.paused) {
       if (!j.paused) {
@@ -414,8 +421,11 @@ export class Engine {
     if (o.phase === "plan") {
       const runBudgetMs=(this.c.runBudgetSeconds??5400)*1000;
       if(Date.now()-(o.runStartedAt??Date.now())>=runBudgetMs){
-        this.setMessage(j,o,"The configured workstream time budget was reached. Review the saved checkpoint and increase the run budget or reduce the scope before retrying.","question");
-        this.save(j,"run-budget-exhausted",{elapsedMs:Date.now()-o.runStartedAt,budgetMs:runBudgetMs});
+        const elapsedMs=Date.now()-(o.runStartedAt??Date.now());
+        j.blocked=true;
+        j.blockedReason="The configured workstream time budget was reached. The checkpoint is preserved. Increase the run budget or reduce the scope, then use /retry to resume.";
+        j.retryThrough=this.journal.control(j.key).retryRevision;
+        this.save(j,"blocked",{category:"run-budget",elapsedMs,budgetMs:runBudgetMs,checkpoint:o.phase});
         return;
       }
       const loopKey =
@@ -739,25 +749,50 @@ export class Engine {
     }
     if (this.stopping) return;
     for (const issue of discoveries) {
-      if (jobs.has(issue.key)) continue;
       const project = issue.project,
         p = this.c.projects[project];
       if (!p || !/^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/.test(issue.key)) continue;
-      const j = Workstream.discover(issue, p, this.tracker.namespace).state;
-      jobs.set(j.key, j);
-      this.save(j, "discovered");
+      const j = jobs.get(issue.key);
+      if (j) {
+        if (j.assignedToMe === false || j.trackedBy !== this.me) {
+          j.assignedToMe = true;
+          j.trackedBy = this.me;
+          this.save(j, "assignment-checked", { assignedToMe: true });
+        }
+        continue;
+      }
+      const discovered = Workstream.discover(issue, p, this.tracker.namespace).state;
+      discovered.assignedToMe = true;
+      discovered.trackedBy = this.me;
+      discovered.queuePriority = this.journal.jobs().reduce((max, value) => Math.max(max, value.queuePriority ?? -1), -1) + 1;
+      jobs.set(discovered.key, discovered);
+      this.save(discovered, "discovered");
     }
+    const globalMode = this.journal.workMode();
     for (const j of jobs.values()) {
       const control = this.journal.control(j.key);
+      const oldBudgetQuestion = Object.entries(j.waiting ?? {}).find(([, body]) =>
+        /configured workstream time budget was reached/i.test(body),
+      );
+      if (oldBudgetQuestion && !j.blocked) {
+        delete j.waiting[oldBudgetQuestion[0]];
+        delete j.seen[oldBudgetQuestion[0]];
+        j.blocked = true;
+        j.blockedReason = "The configured workstream time budget was reached. This older run did not retain a resumable checkpoint. Increase the run budget or reduce the scope, then use /retry to restart planning.";
+        j.retryThrough = control.retryRevision;
+        this.save(j, "blocked", { category: "run-budget-migration", target: oldBudgetQuestion[0] });
+      }
       if (j.blocked && control.retryRevision > (j.retryThrough ?? 0)) {
+        const budgetRetry = /time budget was reached/i.test(j.blockedReason ?? "");
         j.blocked = false;
         j.blockedReason = undefined;
         j.errors = 0;
         j.retryAfter = 0;
         j.retryThrough = control.retryRevision;
-        this.save(j, "operator-retry", { retryRevision: control.retryRevision });
+        if (budgetRetry && j.op) j.op.runStartedAt = Date.now();
+        this.save(j, "operator-retry", { retryRevision: control.retryRevision, budgetRestarted: budgetRetry && !!j.op });
       }
-      if (j.blocked) continue;
+      if (j.blocked || j.assignedToMe === false || control.stopped || globalMode !== "running") continue;
       if ((j.terminal && !j.cleanup) || j.retryAfter > Date.now() || this.active.has(j.key))
         continue;
       this.queue.set(j.key, j);
@@ -778,6 +813,7 @@ export class Engine {
   dispatch() {
     while (
       !this.stopping &&
+      this.journal.workMode() === "running" &&
       this.queue.size &&
       this.active.size < (this.c.maxParallelWorkstreams ?? 2)
     ) {

@@ -112,6 +112,9 @@ export interface WorkstreamState {
   workingPaths?: string[];
   changedPaths?: string[];
   summary?: string;
+  assignedToMe?: boolean;
+  trackedBy?: string;
+  queuePriority?: number;
   url?: string;
   issueChannel?: string;
   seen: Record<string, string>;

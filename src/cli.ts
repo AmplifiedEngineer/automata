@@ -45,7 +45,7 @@ async function main() {
   process.umask(0o077);
   if (cmd === "help") {
     console.log(
-      "Commands: setup, service install|start|stop|restart|status|uninstall, config import FILE, runner serve|dispatch OWNER/REPO REF TASK, run, once, web, status, doctor, history TICKET, ask TICKET QUESTION, pause|resume|retry TICKET, context|request TICKET TEXT",
+      "Commands: setup, service install|start|stop|restart|status|uninstall, config import FILE, runner serve|dispatch OWNER/REPO REF TASK, run, once, web, status, doctor, history TICKET, ask TICKET QUESTION, start|pause|resume|stop|retry TICKET, context|request TICKET TEXT",
     );
     return;
   }
@@ -62,6 +62,8 @@ async function main() {
     "ask",
     "pause",
     "resume",
+    "start",
+    "stop",
     "context",
     "request",
     "retry",
@@ -84,7 +86,7 @@ async function main() {
   let c: Config;
   try {
     c = await configuration(path, {
-      readCache: ["web", "status", "history", "pause", "resume", "retry", "context", "request"].includes(cmd),
+      readCache: ["web", "status", "history", "start", "pause", "resume", "stop", "retry", "context", "request"].includes(cmd),
     });
   } catch (error) {
     if (cmd === "run" && /no configuration|no such table: tenants|Run config import with a tenant definition/i.test(error.message))
@@ -100,7 +102,7 @@ async function main() {
     tracker = createTracker(c, gh),
     deps = { store, c, memory, worker, gh, tracker };
   try {
-    if (["pause", "resume", "retry", "context", "request"].includes(cmd)) {
+    if (["start", "pause", "resume", "stop", "retry", "context", "request"].includes(cmd)) {
       const input = controlCommand.parse({
         kind: cmd,
         token: randomUUID(),
@@ -150,9 +152,11 @@ async function main() {
           key: j.key,
           repo: j.repo,
           pr: j.pr,
-          state: store.control(j.key).paused
-            ? "operator-paused"
-            : (j.blocked ? "blocked" : j.terminal ?? j.op?.phase ?? (j.errors ? "retrying" : j.pr ? "review" : "watching")),
+          state: store.control(j.key).stopped
+            ? "stopped"
+            : store.control(j.key).paused
+              ? "operator-paused"
+              : (j.blocked ? "blocked" : j.terminal ?? j.op?.phase ?? (j.errors ? "retrying" : j.pr ? "review" : "watching")),
         })),
       );
       return;
@@ -171,7 +175,7 @@ async function main() {
     else await worker.validate();
     const [me] = await Promise.all([identity(tracker), gh.init()]);
     if (me.isErr()) throw me.error.cause;
-    store.bindTracker(tracker, c);
+    store.bindTracker(tracker, c, me.value);
     if (cmd === "doctor") {
       await memory.recall(Object.values(c.projects)[0].repo, "doctor connectivity check");
       for (const p of Object.values(c.projects)) {

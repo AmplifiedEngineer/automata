@@ -15,7 +15,9 @@ import { STALE_MS } from "./daemon.ts";
 const root = fileURLToPath(new URL("../../../dist/", import.meta.url));
 const allowedFile = /^\/(?:index\.html|assets\/[\w.-]+\.(?:js|css))$/;
 const mime = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html" };
-function brief(j, config, operatorPaused) {
+const globalModeCommand = z.strictObject({ mode: z.enum(["running", "paused", "stopped"]) });
+const queueOrderCommand = z.strictObject({ keys: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/)).max(500) });
+function brief(j, config, operatorControl) {
   const waiting = Object.keys(j.waiting ?? {}).length;
   const stage = match(j)
     .when(
@@ -27,7 +29,11 @@ function brief(j, config, operatorPaused) {
       () => "blocked",
     )
     .when(
-      () => operatorPaused,
+      () => operatorControl.stopped,
+      () => "stopped",
+    )
+    .when(
+      () => operatorControl.paused,
       () => "operator-paused",
     )
     .when(
@@ -56,6 +62,11 @@ function brief(j, config, operatorPaused) {
     summary: j.summary ?? j.key,
     repo: j.repo,
     stage,
+    checkpoint: j.op?.phase ?? null,
+    assignedToMe: j.assignedToMe !== false,
+    queuePriority: j.queuePriority ?? null,
+    paused: operatorControl.paused,
+    stopped: operatorControl.stopped,
     issueUrl:
       j.url ?? (config.tracker?.type === "jira" ? config.jiraUrl + "/browse/" + j.key : null),
     pr: j.pr ? { number: j.pr, url: "https://" + config.githubHost + "/" + j.repo + "/pull/" + j.pr } : null,
@@ -101,7 +112,7 @@ function detail(store, j, c) {
     });
   const control = store.control(j.key);
   return {
-    ...brief(j, c, control.paused),
+    ...brief(j, c, control),
     conversation: store.conversation(j.key).filter(t=>Number(t.id)>0),messages:store.messages(j.key),
     agentRuns: store.runs(j.key),
     runBudgets: { stageSeconds: c.stageBudgetSeconds, totalSeconds: c.runBudgetSeconds },
@@ -157,6 +168,7 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
         return send(403, { error: "Local access only" });
       const url = new URL(req.url, "http://" + host);
       if (req.method === "GET" && url.pathname === "/api/overview") {
+        const trackerUser = store.trackerUser();
         return send(200, {
           notifications: store.notifications(),
           daemon: health(store),
@@ -164,15 +176,40 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
           capacity: c.maxParallelWorkstreams,
           checkCapacity: c.maxConcurrentChecks,
           tracker: c.tracker.type,
-          jobs: store.jobs().map((j) => brief(j, c, store.control(j.key).paused)),
+          globalMode: store.workMode(),
+          jobs: store.jobs().filter((j) => !!trackerUser && j.assignedToMe === true && j.trackedBy === trackerUser).map((j) => brief(j, c, store.control(j.key))),
         });
+      }
+      if (req.method === "POST" && ["/api/workstreams/control", "/api/queue/reorder"].includes(url.pathname)) {
+        if (req.headers.origin !== "http://" + host || req.headers["content-type"]?.split(";")[0] !== "application/json")
+          return send(403, { error: "Same-origin JSON required" });
+        let body = "";
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 64_000) return send(413, { error: "Request is too large" });
+        }
+        if (url.pathname === "/api/workstreams/control") {
+          try {
+            const input = globalModeCommand.parse(JSON.parse(body));
+            return send(200, { mode: store.setWorkMode(input.mode) });
+          } catch {
+            return send(400, { error: "Invalid workstream mode" });
+          }
+        }
+        try {
+          const input = queueOrderCommand.parse(JSON.parse(body));
+          store.reorderQueue(input.keys);
+          return send(200, { saved: true });
+        } catch (error) {
+          return send(400, { error: error.message ?? "Invalid queue order" });
+        }
       }
       const route = url.pathname.match(
         /^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)(\/(?:ask|control|messages|lessons\/correction))?$/,
       );
       if (route) {
         const j = store.job(route[1]);
-        if (!j) return send(404, { error: "Unknown ticket" });
+        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser()) return send(404, { error: "Unknown ticket" });
         if (req.method === "GET" && !route[2]) return send(200, detail(store, j, c));
         if (req.method === "POST" && route[2]) {
           if (

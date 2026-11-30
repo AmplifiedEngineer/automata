@@ -65,7 +65,7 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
           const [me] = await Promise.all([identity(tracker), gh.init()]);
           if (controller.signal.aborted) break;
           if (me.isErr()) throw me.error.cause;
-          store.bindTracker(tracker, c);
+          store.bindTracker(tracker, c, me.value);
           engine = new Engine(
             c,
             { journal: store, tracker, pullRequests: gh, workspace: worker, memory },

@@ -60,6 +60,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS agent_runs(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,stage TEXT NOT NULL,provider TEXT NOT NULL,started INTEGER NOT NULL,ended INTEGER,outcome TEXT,manifest TEXT,budget_ms INTEGER);
       CREATE INDEX IF NOT EXISTS runs_by_ticket ON agent_runs(ticket,id);
       CREATE TABLE IF NOT EXISTS runtime (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS work_control (id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL DEFAULT 'running');
+      INSERT OR IGNORE INTO work_control(id,mode) VALUES(1,'running');
       CREATE TABLE IF NOT EXISTS jobs (key TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, key TEXT, repo TEXT, kind TEXT, body TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP);
       CREATE TABLE IF NOT EXISTS liam_export (singleton INTEGER PRIMARY KEY CHECK(singleton=1), origin TEXT NOT NULL, last_id INTEGER NOT NULL);
@@ -73,7 +75,7 @@ export class Store {
     this.db.prepare("INSERT OR IGNORE INTO liam_export VALUES (1,?,0)").run(randomUUID());
     this.memoryOrigin = String(this.db.prepare("SELECT origin FROM liam_export").get().origin);
   }
-  bindTracker(tracker, c) {
+  bindTracker(tracker, c, operator?: string) {
     const identity = JSON.stringify([tracker.type, tracker.namespace]);
     const previous = this.db.prepare("SELECT identity FROM tracker_binding").get();
     if (
@@ -88,6 +90,7 @@ export class Store {
     );
     if (JSON.stringify(binding.slice(0, 2)) !== identity)
       throw Error("Use a separate stateDir for this tracker");
+    if (operator) this.db.prepare("UPDATE tracker_binding SET identity=? WHERE id=1").run(JSON.stringify([tracker.type, tracker.namespace, operator]));
     if (tracker.type === "github")
       for (const j of this.jobs()) {
         const p = c.projects[j.project];
@@ -101,10 +104,16 @@ export class Store {
           throw Error("Issue repository changed for " + j.key);
       }
   }
+  trackerUser(): string | null {
+    const row = this.db.prepare("SELECT identity FROM tracker_binding WHERE id=1").get();
+    if (!row) return null;
+    const parsed = z.array(z.string()).safeParse(JSON.parse(String(row.identity)));
+    return parsed.success ? parsed.data[2] ?? null : null;
+  }
   control(key: string): ControlState {
     const state = this.db
       .prepare(
-        "SELECT kind FROM commands WHERE ticket=? AND kind IN ('pause','resume') ORDER BY id DESC LIMIT 1",
+        "SELECT kind FROM commands WHERE ticket=? AND kind IN ('start','pause','resume','stop') ORDER BY id DESC LIMIT 1",
       )
       .get(key);
     const notes = this.db
@@ -116,11 +125,39 @@ export class Store {
       .prepare("SELECT id FROM commands WHERE ticket=? AND kind='retry' ORDER BY id DESC LIMIT 1")
       .get(key);
     return {
-      paused: state?.kind === "pause",
+      paused: state?.kind === "pause" || state?.kind === "stop",
+      stopped: state?.kind === "stop",
       revision: Number(notes.at(-1)?.id ?? 0),
       retryRevision: Number(retry?.id ?? 0),
       notes: direction.parse(notes),
     };
+  }
+  workMode(): "running" | "paused" | "stopped" {
+    return z.enum(["running", "paused", "stopped"]).parse(this.db.prepare("SELECT mode FROM work_control WHERE id=1").get()?.mode);
+  }
+  setWorkMode(mode: "running" | "paused" | "stopped") {
+    this.db.prepare("UPDATE work_control SET mode=? WHERE id=1").run(mode);
+    this.db.prepare("INSERT INTO events(key,repo,kind,body) VALUES(NULL,'','global-control',?)")
+      .run(JSON.stringify({ mode }));
+    return mode;
+  }
+  reorderQueue(keys: string[]) {
+    if (new Set(keys).size !== keys.length) throw Error("Queue order contains duplicate tickets");
+    const update = this.db.prepare("UPDATE jobs SET body=? WHERE key=?");
+    const trackerUser = this.trackerUser();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      keys.forEach((key, index) => {
+        const job = this.job(key);
+        if (!job || job.assignedToMe !== true || job.trackedBy !== trackerUser) throw Error("Unknown or unassigned ticket: " + key);
+        job.queuePriority = index;
+        update.run(JSON.stringify(job), key);
+      });
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
   recordOperatorCommand(key: string, input: OperatorCommand, nested=false) {
     const { kind, token } = input;
@@ -163,9 +200,9 @@ export class Store {
         for(const f of m.files)this.db.prepare('INSERT INTO uploads(message,name,type,bytes) VALUES(?,?,?,?)').run(id,f.name,f.type,Buffer.from(f.base64,'base64'));
         if(m.kind!=='ask'){
           const text=m.text||'See attached files.';
-          const input = m.kind === 'pause' || m.kind === 'resume' || m.kind === 'retry'
-            ? { kind: m.kind, token: m.token }
-            : { kind: m.kind, token: m.token, text };
+        const input: OperatorCommand = ['start','pause','resume','stop','retry'].includes(m.kind)
+          ? { kind: m.kind as "start" | "pause" | "resume" | "stop" | "retry", token: m.token }
+          : { kind: m.kind as "context" | "request", token: m.token, text };
           this.recordOperatorCommand(ticket,input,true);
         }
       }
@@ -274,7 +311,8 @@ export class Store {
     return this.db
       .prepare("SELECT body FROM jobs ORDER BY key")
       .all()
-      .map((row) => restore(row.body));
+      .map((row) => restore(row.body))
+      .sort((a,b) => (a.queuePriority ?? Number.MAX_SAFE_INTEGER) - (b.queuePriority ?? Number.MAX_SAFE_INTEGER) || a.key.localeCompare(b.key));
   }
   save(job, kind, data = {}) {
     this.db.exec("BEGIN IMMEDIATE");

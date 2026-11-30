@@ -33,7 +33,7 @@ bun src/cli.ts service install
 bun src/cli.ts service status
 ```
 
-`npm start` builds the web assets, starts the worker and dashboard together, prints the dashboard URL, and opens it in your default browser. Select a ticket to view its checkpoint, questions, worktree, PR and event history. **Controls** pauses or resumes one ticket and records direction. **Ask a question** queries journal evidence and long-term memory. The dashboard can display local state and accept control commands while the worker is stopped.
+`npm start` builds the web assets, starts the worker and dashboard together, prints the dashboard URL, and opens it in your default browser. The dashboard shows only tickets assigned to the authenticated tracker user in a kanban from queue through human review. Ticket cards show workflow progress, start/pause/stop actions and queue ordering; global controls apply to all workstreams. Selecting a card opens its checkpoint, conversation, worktree, PR and event history. Stop preserves the checkpoint. The dashboard can display local state and accept control commands while the worker is stopped.
 
 `service install` installs and starts two per-user launchd jobs on macOS, or two systemd user units on Linux. macOS user agents run while the account is logged in. Both supervisors restart failed processes. Use `service stop`, `start`, `restart` and `uninstall` for the pair. Installation captures the current executable, working directory, PATH, `.env` file path and optional LIAM_CONFIG. Set `AE_CONFIG` and `AE_ENV_FILE` to select different files. For a foreground worker without a dashboard, use `bun src/cli.ts run --worker-only`; `bun src/cli.ts web` runs only the dashboard. Bun loads `.env` automatically. `once` runs one live polling cycle.
 
@@ -55,12 +55,14 @@ Set `agentProvider` to `codex` (default) or `claude` at tenant level or for an i
 
 ```sh
 bun src/cli.ts pause CLIP-123
+bun src/cli.ts stop CLIP-123
+bun src/cli.ts start CLIP-123
 bun src/cli.ts context CLIP-123 "Mobile clients can still send an empty value."
 bun src/cli.ts request CLIP-123 "Add a regression case for those clients."
 bun src/cli.ts resume CLIP-123
 ```
 
-A pause takes effect at the next checkpoint. An in-flight CLI call, test or remote operation can finish. The worker checks the durable control record before it starts another stage or publishes further changes. Resuming without revised direction continues from the saved checkpoint. A verified candidate can proceed to publication without rebuilding. An interrupted implementation call is replayed from the last committed candidate in a private worktree.
+A pause or stop takes effect at the next safe checkpoint. An in-flight CLI call, test or remote operation can finish. Both preserve the current workstream checkpoint; Start resumes it. The dashboard also has global Start, Pause and Stop controls. Reordering queued cards changes the durable dispatch order. A verified candidate can proceed to publication without rebuilding. An interrupted implementation call is replayed from the last committed candidate in a private worktree.
 
 Context records a fact or constraint. A side request asks for a change to the ticket. Both survive a daemon or dashboard restart. New direction supersedes an unpublished plan, invalidates its approval and goes back through planning and verification. A change that was already pushed is reconciled first, then the new request is processed against the same PR. Completed actions and open questions remain in the history. Local Q&A is available without steering a workstream.
 
@@ -210,7 +212,7 @@ Export is opt-in. Each span records the coding stage, provider, duration and out
 
 ## Conversation-driven workstreams
 
-The inspector has two tabs. Activity combines workflow events and coding agent invocations in time order. Conversation accepts steering requests (default), additional context and questions. Send `/pause` or `/resume` as its own message. Steering is durably recorded immediately, including while paused. Questions are processed in submission order by the dashboard and survive restarts. Failed questions remain visible and can be sent again.
+Selecting a kanban card opens a detail drawer with Activity and Conversation tabs. Activity combines workflow events and coding agent invocations in time order. Conversation accepts steering requests (default), additional context and questions. Send `/start`, `/pause`, `/stop` or `/retry` as its own message. Steering is durably recorded immediately, including while paused. Questions are processed in submission order by the dashboard and survive restarts. Failed questions remain visible and can be sent again.
 
 Paste files or images into the message box, or use the multiple-file picker. Each message accepts up to eight files and 8 MiB combined. Files are stored with the local ticket and materialised for relevant provider calls. Attached material is shared with the configured model provider. Image and document interpretation depends on the selected CLI and file format.
 
