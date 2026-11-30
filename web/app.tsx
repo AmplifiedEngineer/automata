@@ -2,7 +2,7 @@ import {Button} from "./components/ui/button";
 import {Tabs,TabsList,TabsTrigger,TabsContent} from "./components/ui/tabs";
 import {Input} from "./components/ui/input";
 import {Textarea} from "./components/ui/textarea";
-import {Layers,Activity,ListTodo,CircleAlert,GitPullRequest,Bell,Search,X,ArrowUpRight,Play,Pause,Square,ChevronUp,ChevronDown} from "lucide-react";
+import {Activity,ListTodo,CircleAlert,CheckCircle2,Bell,Search,X,ArrowUpRight,Play,Pause,Square,ChevronUp,ChevronDown} from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
@@ -16,6 +16,9 @@ const job = z.object({
   summary: z.string(),
   repo: z.string(),
   stage: z.string(),
+  trackerStatus: z.string().nullable().optional(),
+  inQueue: z.boolean().optional(),
+  inBacklog: z.boolean().optional(),
   checkpoint: z.string().nullable().optional(),
   assignedToMe: z.boolean().optional(),
   queuePriority: z.number().nullable().optional(),
@@ -27,6 +30,7 @@ const job = z.object({
 const overview = z.object({
   tenant: z.string(),
   tracker: z.string(),
+  activeStatus: z.string(),
   capacity: z.number(),
   checkCapacity: z.number(),
   globalMode: z.enum(["running", "paused", "stopped"]),
@@ -55,6 +59,7 @@ const operatorState = z.object({
 const queuedMessage=z.object({id:z.number(),at:z.string(),kind:z.string(),text:z.string(),status:z.string(),reply:z.string().nullable(),files:z.array(z.object({name:z.string(),type:z.string(),size:z.number()}))});
 const detail = job.extend({messages:z.array(queuedMessage),
   blockedReason: z.string().nullable(),
+  runBudgets: z.object({ stageSeconds: z.record(z.string(), z.number()).optional(), totalSeconds: z.number(), extraSeconds: z.number() }),
   conversation: z.array(
     z.object({ id: z.number(), at: z.string(), question: z.string(), answer: z.string() }),
   ),
@@ -80,17 +85,8 @@ const detail = job.extend({messages:z.array(queuedMessage),
   ),
 });
 const attention = (j) => ["waiting", "retrying", "blocked", "paused", "operator-paused", "stopped"].includes(j.stage);
-const filterNames = ["All", "Active", "Attention", "In review", "Closed"];
-const columns = [
-  { id: "queued", label: "Queued", hint: "Waiting for a worker slot", accepts: (j) => j.stage === "queued" },
-  { id: "planning", label: "Planning", hint: "Understanding the ticket and shaping a plan", accepts: (j) => ["plan", "approval"].includes(j.checkpoint ?? j.stage) },
-  { id: "building", label: "Building", hint: "Implementing the approved work", accepts: (j) => (j.checkpoint ?? j.stage) === "build" },
-  { id: "verification", label: "Verifying", hint: "Running checks and reviewing the change", accepts: (j) => ["checks", "review"].includes(j.checkpoint ?? j.stage) && !(j.stage === "review" && !j.checkpoint) },
-  { id: "publishing", label: "Preparing PR", hint: "Publishing the verified result", accepts: (j) => ["publish", "receipt"].includes(j.checkpoint ?? j.stage) },
-  { id: "attention", label: "Needs attention", hint: "Waiting for an answer or operator action", accepts: attention },
-  { id: "review", label: "In review", hint: "PR is ready for human review", accepts: (j) => j.stage === "review" && !j.checkpoint },
-  { id: "closed", label: "Closed", hint: "Workstream finished", accepts: (j) => j.stage === "closed" },
-];
+const done = (j) => ["done", "closed"].includes(j.stage);
+const filterNames = ["All", "Active", "Attention", "Done"];
 function progressIndex(j) {
   const phase = j.checkpoint ?? (j.stage === "review" ? "receipt" : j.stage);
   return ({ plan: 0, approval: 0, build: 1, checks: 2, review: 2, publish: 3, receipt: 3, closed: 4 })[phase] ?? -1;
@@ -98,7 +94,7 @@ function progressIndex(j) {
 function WorkCard({ item, selected, onSelect, onControl, onMove }) {
   const progress = progressIndex(item);
   const current = attention(item) ? (item.checkpoint ? title(item.checkpoint) : title(item.stage)) : title(item.checkpoint ?? item.stage);
-  const isClosed = item.stage === "closed";
+  const isClosed = item.stage === "closed" || item.stage === "done";
   return <article className={"work-card" + (selected ? " selected" : "")}>
     <button className="card-select" onClick={onSelect} aria-label={item.key + ": " + item.summary + ", " + current} aria-pressed={selected}>
       <span className="card-top"><span className="mono key">{item.key}</span><Badge state={item.stage}/></span>
@@ -109,11 +105,11 @@ function WorkCard({ item, selected, onSelect, onControl, onMove }) {
       </span>
       <span className="card-bottom"><span>{current}</span>{item.pr && <span>PR #{item.pr.number} <ArrowUpRight size={12}/></span>}</span>
     </button>
-    {!isClosed && <div className="card-actions" aria-label={"Controls for " + item.key}>
+    {!isClosed && !item.inBacklog && <div className="card-actions" aria-label={"Controls for " + item.key}>
       <button title="Start or resume" aria-label="Start or resume workstream" disabled={!item.paused && !item.stopped && item.stage !== "blocked" && item.stage !== "queued"} onClick={() => onControl(item.stage === "blocked" ? "retry" : "start")}><Play size={13}/><span>Start</span></button>
       <button title="Pause at the next safe checkpoint" aria-label="Pause workstream" disabled={item.paused || item.stopped} onClick={() => onControl("pause")}><Pause size={13}/><span>Pause</span></button>
       <button title="Stop and preserve the checkpoint" aria-label="Stop workstream" disabled={item.stopped} onClick={() => onControl("stop")}><Square size={12}/><span>Stop</span></button>
-      {item.stage === "queued" && <span className="move-actions"><button title="Move earlier in queue" aria-label="Move ticket earlier in queue" onClick={() => onMove(-1)}><ChevronUp size={15}/></button><button title="Move later in queue" aria-label="Move ticket later in queue" onClick={() => onMove(1)}><ChevronDown size={15}/></button></span>}
+      {item.inQueue && <span className="move-actions"><button title="Move earlier in queue" aria-label="Move ticket earlier in queue" onClick={() => onMove(-1)}><ChevronUp size={15}/></button><button title="Move later in queue" aria-label="Move ticket later in queue" onClick={() => onMove(1)}><ChevronDown size={15}/></button></span>}
     </div>}
   </article>;
 }
@@ -237,7 +233,7 @@ function Inspector({ ticket }: { ticket: string }) {
           ))}
         </section>
       )}
-      {d.blockedReason && <section className="question blocked-notice"><h3>{d.blockedReason.includes("time budget was reached") ? "Run budget reached" : "Action required before retry"}</h3><p>{d.blockedReason}</p><p>{d.blockedReason.includes("older run did not retain") ? <>Increase the configured run budget or reduce the scope, then send <code>/retry</code> to restart planning.</> : d.blockedReason.includes("time budget was reached") ? <>Increase the configured run budget or reduce the scope, then send <code>/retry</code>. The saved checkpoint will resume.</> : <>Resolve the issue described above, then send <code>/retry</code> in Conversation.</>}</p></section>}
+      {d.blockedReason && <section className="question blocked-notice"><h3>{d.blockedReason.includes("time budget was reached") ? "Run budget reached" : "Action required before retry"}</h3><p>{d.blockedReason}</p>{d.blockedReason.includes("time budget was reached") ? <><p>Base budget: {Math.round(d.runBudgets.totalSeconds/60)} minutes. Added this run: {Math.round(d.runBudgets.extraSeconds/60)} minutes.</p><Button onClick={async()=>{const r=await fetch('/api/tickets/'+ticket+'/budget',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({seconds:1800})});if(r.ok)location.reload();}}>Add 30 minutes &amp; resume</Button>{d.blockedReason.includes("older run did not retain")&&<p>This earlier run has no saved checkpoint; resuming will restart planning.</p>}</> : <p>Resolve the issue described above, then send <code>/retry</code> in Conversation.</p>}</section>}
       <Tabs value={tab} onValueChange={setTab}><TabsList aria-label="Ticket views" className="ticket-tabs">
         {["Activity","Conversation"].map(t=><TabsTrigger key={t} value={t}>{t}</TabsTrigger>)}
       </TabsList><TabsContent key={tab} value={tab}>
@@ -266,12 +262,13 @@ function App() {
     [controlMessage, setControlMessage] = useState("");
   const jobs = data?.jobs ?? [],
     daemon = data?.daemon ?? { active: [], queued: [], status: "connecting" };
+  const isBacklog = (j) => !attention(j) && !done(j) && !j.pr && j.trackerStatus && j.trackerStatus !== data?.activeStatus;
+  const isOrdered = (j) => !attention(j) && !done(j) && !isBacklog(j);
   const list = jobs.filter((j) => {
     const matchesFilter = filter === "All" ||
-      (filter === "Active" && !attention(j) && !["queued", "review", "closed"].includes(j.stage)) ||
+      (filter === "Active" && isOrdered(j)) ||
       (filter === "Attention" && attention(j)) ||
-      (filter === "In review" && j.stage === "review" && !j.checkpoint) ||
-      (filter === "Closed" && j.stage === "closed");
+      (filter === "Done" && done(j));
     return matchesFilter && [j.key, j.repo, j.summary].join(" ").toLowerCase().includes(search.toLowerCase());
   });
   const selected = list.some((j) => j.key === selection) ? selection : null;
@@ -290,7 +287,7 @@ function App() {
     } catch (e) { setControlMessage(e.message); }
   }
   async function moveQueued(key: string, direction: number) {
-    const queued = jobs.filter((j) => j.stage === "queued");
+    const queued = jobs.filter((j) => isOrdered(j));
     const index = queued.findIndex((j) => j.key === key), target = Math.max(0, Math.min(queued.length - 1, index + direction));
     if (index < 0 || target === index) return;
     [queued[index], queued[target]] = [queued[target], queued[index]];
@@ -304,8 +301,8 @@ function App() {
     <>
       <header>
         <div className="brand">
-          <span className="mark"><Layers size={20} aria-hidden="true"/></span>
-          <strong>Workbench</strong>
+          <span className="mark">AE</span>
+          <strong>AMPLIFIED ENGINEER <span className="brand-sub">/ WORKBENCH</span></strong>
         </div>
         <div className="headright">
           <details className="alerts">
@@ -363,13 +360,13 @@ function App() {
         )}
         <div className="metrics">
           {[
-            ["Active slots", daemon.active.length, " / " + (data?.capacity ?? "—")],
-            ["Queued", daemon.queued.length, ""],
+            ["Backlog", jobs.filter(isBacklog).length, ""],
+            ["Ordered queue", jobs.filter(isOrdered).length, ""],
             ["Needs attention", jobs.filter(attention).length, ""],
-            ["In review", jobs.filter((j) => j.stage === "review").length, ""],
+            ["Done", jobs.filter(done).length, ""],
           ].map(([name, n, extra],index) => (
             <div key={name}>
-              <span className="metric-label">{React.createElement([Activity,ListTodo,CircleAlert,GitPullRequest][index],{size:16})}{name}</span>
+              <span className="metric-label">{React.createElement([ListTodo,Activity,CircleAlert,CheckCircle2][index],{size:16})}{name}</span>
               <strong>
                 {data ? n : "—"}
                 <small>{extra}</small>
@@ -380,7 +377,7 @@ function App() {
         <p className="capacity-note">Verification containers · {daemon.checks?.active ?? 0} active, {daemon.checks?.waiting ?? 0} waiting / {data?.checkCapacity ?? "—"} allowed</p>
         <section className="board-shell" aria-label="Workstream kanban board">
           <div className="board-toolbar">
-            <div className="section-heading"><div><h2>Ticket flow</h2><p>Only tickets assigned to you appear here. Move queued tickets to set their run order.</p></div><span className="count">{list.length} {list.length === 1 ? "ticket" : "tickets"}</span></div>
+            <div className="section-heading"><div><h2>Ticket flow</h2><p>Assigned tickets only. Tickets start when moved to {data?.activeStatus ?? "In Progress"} in the tracker; reorder the queue here.</p></div><span className="count">{list.length} {list.length === 1 ? "ticket" : "tickets"}</span></div>
             <div className="global-controls" aria-label="Workstream controls">
               <span className="global-label">All workstreams <Badge state={data?.globalMode ?? "offline"}/></span>
               <Button onClick={() => globalControl("running")} disabled={data?.globalMode === "running" && !jobs.some((j) => j.paused || j.stopped)}><Play size={14}/>Start all</Button>
@@ -407,11 +404,11 @@ function App() {
           {!jobs.length && <div className="board-empty"><h3>{data ? "No tickets yet" : "Loading workstreams…"}</h3><p>Assigned tickets appear here when the daemon detects them.</p></div>}
           {jobs.length > 0 && !list.length && <div className="board-empty"><h3>No matching tickets</h3><p>Adjust your search or status filter.</p></div>}
           <div className="kanban-scroll"><div className="kanban-board">
-            {columns.map((column) => {
-              const items = list.filter(column.accepts);
+            {[{id:"backlog",label:"Backlog",hint:"Assigned to you, not yet in progress",accepts:isBacklog},{id:"queue",label:"Ordered queue",hint:"In progress, sorted by your priority",accepts:isOrdered},{id:"attention",label:"Needs attention",hint:"Waiting on you or an action",accepts:attention},{id:"done",label:"Done",hint:"Already satisfied or completed",accepts:done}].map((column) => {
+              const items = list.filter(column.accepts).sort((a,b) => (a.queuePriority ?? 999999)-(b.queuePriority ?? 999999));
               return <section className="kanban-column" key={column.id} aria-label={column.label}>
                 <div className="column-heading"><div><h3>{column.label}</h3><p>{column.hint}</p></div><span className="count">{items.length}</span></div>
-                <div className="column-cards">{items.map((item) => <WorkCard key={item.key} item={item} selected={item.key === selection} onSelect={() => { select(item.key); setInspectorOpen(true); }} onControl={async (kind) => { if (kind === "start" && item.stage === "queued") await moveQueued(item.key, -9999); if (kind === "retry" && item.stopped) await ticketControl(item.key, "start"); await ticketControl(item.key, kind); }} onMove={(direction) => moveQueued(item.key, direction)}/>)}</div>
+                <div className="column-cards">{items.map((item) => <WorkCard key={item.key} item={{...item,inQueue:column.id==="queue",inBacklog:column.id==="backlog"}} selected={item.key === selection} onSelect={() => { select(item.key); setInspectorOpen(true); }} onControl={async (kind) => { if (kind === "start" && item.stage === "queued") await moveQueued(item.key, -9999); if (kind === "retry" && item.stopped) await ticketControl(item.key, "start"); await ticketControl(item.key, kind); }} onMove={(direction) => moveQueued(item.key, direction)}/>)}</div>
               </section>;
             })}
           </div></div>

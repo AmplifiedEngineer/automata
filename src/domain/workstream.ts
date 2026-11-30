@@ -11,13 +11,14 @@ export class Workstream {
     this.state = snapshot;
   }
   static discover(
-    issue: { id: string; key: string; summary: string; url: string; project: string },
+    issue: { id: string; key: string; summary: string; url: string; project: string; status?: string | null },
     route: Pick<Project, "repo" | "base">,
     namespace: string,
   ) {
     return new Workstream({
       key: issue.key,
       summary: issue.summary,
+      trackerStatus: issue.status ?? undefined,
       url: issue.url,
       issueChannel: "issue",
       project: issue.project,

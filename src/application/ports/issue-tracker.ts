@@ -4,6 +4,7 @@ export interface DiscoveredIssue {
   project: string;
   summary: string;
   url: string;
+  status?: string | null;
 }
 export interface TrackerIssue extends Omit<DiscoveredIssue, "id"> {
   description: string;

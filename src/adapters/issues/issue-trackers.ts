@@ -60,6 +60,7 @@ class JiraTracker {
       project: i.fields.project.key,
       summary: i.fields.summary,
       url: this.url(i.key),
+      status: i.fields.status.name,
     }));
   }
   url(key) {
@@ -105,7 +106,6 @@ export class GithubIssues {
       const repo = p.issueRepo ?? p.repo,
         params = new URLSearchParams({
           assignee: this.login,
-          labels: this.c.status,
           state: "open",
           per_page: "100",
         });
@@ -117,6 +117,7 @@ export class GithubIssues {
           project,
           summary: i.title,
           url: i.html_url,
+          status: i.labels.some((l) => l.name === this.c.status) ? this.c.status : "Backlog",
         });
     }
     return issues;
@@ -137,8 +138,7 @@ export class GithubIssues {
       url: i.html_url,
       reporter: i.user.login,
       assignee: i.assignees.some((u) => u.login === this.login) ? this.login : null,
-      status:
-        i.state === "open" && i.labels.some((l) => l.name === this.c.status) ? this.c.status : null,
+      status: i.state === "open" ? (i.labels.some((l) => l.name === this.c.status) ? this.c.status : "Backlog") : "Done",
       comments: rows.map((v) => ({ id: String(v.id), actor: v.user.login, body: v.body })),
     };
   }
@@ -182,13 +182,12 @@ export class Linear {
     let after = null;
     do {
       const { issues: page } = await this.gql(
-        "query($filter:IssueFilter!,$after:String){issues(first:100,after:$after,filter:$filter){nodes{id identifier title url team{key}} pageInfo{hasNextPage endCursor}}}",
+        "query($filter:IssueFilter!,$after:String){issues(first:100,after:$after,filter:$filter){nodes{id identifier title url state{name} team{key}} pageInfo{hasNextPage endCursor}}}",
         {
           after,
           filter: {
             assignee: { id: { eq: this.user } },
             team: { key: { in: Object.keys(this.c.projects) } },
-            state: { name: { eq: this.c.status } },
           },
         },
       );
@@ -199,6 +198,7 @@ export class Linear {
           summary: i.title,
           url: i.url,
           project: i.team.key,
+          status: i.state?.name,
         })),
       );
       after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;

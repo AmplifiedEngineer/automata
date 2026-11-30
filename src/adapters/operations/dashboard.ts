@@ -24,6 +24,7 @@ function brief(j, config, operatorControl) {
       (v) => !!v.terminal,
       () => "closed",
     )
+    .when((v) => !!v.completed, () => "done")
     .when(
       (v) => !!v.blocked,
       () => "blocked",
@@ -62,6 +63,7 @@ function brief(j, config, operatorControl) {
     summary: j.summary ?? j.key,
     repo: j.repo,
     stage,
+    trackerStatus: j.trackerStatus ?? null,
     checkpoint: j.op?.phase ?? null,
     assignedToMe: j.assignedToMe !== false,
     queuePriority: j.queuePriority ?? null,
@@ -115,7 +117,7 @@ function detail(store, j, c) {
     ...brief(j, c, control),
     conversation: store.conversation(j.key).filter(t=>Number(t.id)>0),messages:store.messages(j.key),
     agentRuns: store.runs(j.key),
-    runBudgets: { stageSeconds: c.stageBudgetSeconds, totalSeconds: c.runBudgetSeconds },
+    runBudgets: { stageSeconds: c.stageBudgetSeconds, totalSeconds: c.runBudgetSeconds, extraSeconds: j.runBudgetExtensionSeconds ?? j.op?.runBudgetExtensionSeconds ?? 0 },
     acceptanceEvidence: j.op?.checks?.evidence ?? [],
     changedPaths: j.changedPaths ?? [],
     latestLesson: store.latestLesson(j.key),
@@ -176,6 +178,7 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
           capacity: c.maxParallelWorkstreams,
           checkCapacity: c.maxConcurrentChecks,
           tracker: c.tracker.type,
+          activeStatus: c.status,
           globalMode: store.workMode(),
           jobs: store.jobs().filter((j) => !!trackerUser && j.assignedToMe === true && j.trackedBy === trackerUser).map((j) => brief(j, c, store.control(j.key))),
         });
@@ -203,6 +206,20 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
         } catch (error) {
           return send(400, { error: error.message ?? "Invalid queue order" });
         }
+      }
+      const budgetRoute = url.pathname.match(/^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)\/budget$/);
+      if (req.method === "POST" && budgetRoute) {
+        const j = store.job(budgetRoute[1]);
+        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser()) return send(404, { error: "Unknown ticket" });
+        if (req.headers.origin !== "http://" + host || req.headers["content-type"]?.split(";")[0] !== "application/json") return send(403, { error: "Same-origin JSON required" });
+        let body = ""; for await (const chunk of req) { body += chunk; if (body.length > 4000) return send(413, { error: "Request is too large" }); }
+        let seconds; try { seconds = z.object({ seconds: z.literal(1800) }).parse(JSON.parse(body)).seconds; } catch { return send(400, { error: "Budget extension must be 30 minutes" }); }
+        j.runBudgetExtensionSeconds = (j.runBudgetExtensionSeconds ?? 0) + seconds;
+        if (j.op) j.op.runBudgetExtensionSeconds = (j.op.runBudgetExtensionSeconds ?? 0) + seconds;
+        j.blocked = false; j.blockedReason = undefined; j.errors = 0; j.retryAfter = 0;
+        j.retryThrough = store.control(j.key).retryRevision;
+        store.save(j, "budget-extended", { addedSeconds: seconds, totalExtraSeconds: j.runBudgetExtensionSeconds });
+        return send(200, { saved: true, extraSeconds: j.runBudgetExtensionSeconds });
       }
       const route = url.pathname.match(
         /^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)(\/(?:ask|control|messages|lessons\/correction))?$/,

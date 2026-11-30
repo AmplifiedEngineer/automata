@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { text, key, projectKey } from "../configuration/schema.ts";
-export const discovered = z.array(z.object({ key, project: projectKey, id: text, summary: z.string(), url: z.url({ protocol: /^https$/ }) }));
+export const discovered = z.array(z.object({ key, project: projectKey, id: text, summary: z.string(), url: z.url({ protocol: /^https$/ }), status: z.string().nullish() }));
 export const issue = z.object({ key, project: projectKey, summary: z.string(), description: z.string(), url: z.url({ protocol: /^https$/ }), status: z.string().nullable(), assignee: text.nullish(), reporter: text.nullish(), comments: z.array(z.object({ id: text, actor: text.nullish(), body: z.string() })) });
 const msg = z.looseObject({ id: z.string(), body: z.string(), actor: z.string().nullish() });
 export const pull = z.discriminatedUnion("state", [

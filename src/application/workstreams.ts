@@ -345,6 +345,7 @@ export class Engine {
         (ss.events.find((v) => v.target === channel) ?? ss.events.find((v) => v.target === "pr"));
       const input = e || followUp;
       if (!input) return;
+      if (j.completed) { j.completed = false; this.save(j, "work-reopened", { reason: "New tracker activity" }); }
       const begun = new Workstream(j).begin(input, control.revision);
       if (begun.isErr()) return;
       o = begun.value;
@@ -419,11 +420,11 @@ export class Engine {
       context.memory = o.memory;
     }
     if (o.phase === "plan") {
-      const runBudgetMs=(this.c.runBudgetSeconds??5400)*1000;
+      const runBudgetMs=((this.c.runBudgetSeconds??5400)+(j.runBudgetExtensionSeconds??o.runBudgetExtensionSeconds??0))*1000;
       if(Date.now()-(o.runStartedAt??Date.now())>=runBudgetMs){
         const elapsedMs=Date.now()-(o.runStartedAt??Date.now());
         j.blocked=true;
-        j.blockedReason="The configured workstream time budget was reached. The checkpoint is preserved. Increase the run budget or reduce the scope, then use /retry to resume.";
+        j.blockedReason="The workstream reached its configured time budget. Its checkpoint is saved; add 30 minutes for this ticket to resume, or reduce the scope.";
         j.retryThrough=this.journal.control(j.key).retryRevision;
         this.save(j,"blocked",{category:"run-budget",elapsedMs,budgetMs:runBudgetMs,checkpoint:o.phase});
         return;
@@ -734,6 +735,10 @@ export class Engine {
         body: o.body,
         optimisations: o.plan?.optimisations,
       });
+      if (o.kind === "answer" && o.target !== "pr" && !j.pr) {
+        j.completed = true;
+        this.save(j, "work-satisfied", { reason: "Issue already satisfied; no code change required" });
+      }
     }
   }
   async tick({ background = false } = {}) {
@@ -754,10 +759,26 @@ export class Engine {
       if (!p || !/^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/.test(issue.key)) continue;
       const j = jobs.get(issue.key);
       if (j) {
+        if (!j.completed && !j.op && !j.pr) {
+          const recentAnswer = this.journal.events(j.key, 80).filter((entry) => entry.kind === "answer").at(-1);
+          if (recentAnswer) {
+            try {
+              const answer = String(JSON.parse(recentAnswer.body).body ?? "");
+              if (/already (?:been )?implemented|no code change (?:is )?needed|already satisfied/i.test(answer)) {
+                j.completed = true;
+                this.save(j, "work-satisfied-migrated", { reason: "Existing agent answer confirms no code change is needed" });
+              }
+            } catch { /* Ignore malformed historical activity records. */ }
+          }
+        }
+        const statusChanged = j.trackerStatus !== (issue.status ?? j.trackerStatus);
+        j.trackerStatus = issue.status ?? j.trackerStatus;
         if (j.assignedToMe === false || j.trackedBy !== this.me) {
           j.assignedToMe = true;
           j.trackedBy = this.me;
           this.save(j, "assignment-checked", { assignedToMe: true });
+        } else if (statusChanged) {
+          this.save(j, "tracker-status", { status: j.trackerStatus });
         }
         continue;
       }
@@ -778,7 +799,7 @@ export class Engine {
         delete j.waiting[oldBudgetQuestion[0]];
         delete j.seen[oldBudgetQuestion[0]];
         j.blocked = true;
-        j.blockedReason = "The configured workstream time budget was reached. This older run did not retain a resumable checkpoint. Increase the run budget or reduce the scope, then use /retry to restart planning.";
+        j.blockedReason = "This older workstream reached its time budget and did not retain a resumable checkpoint. Add 30 minutes to resume planning, which will restart the plan.";
         j.retryThrough = control.retryRevision;
         this.save(j, "blocked", { category: "run-budget-migration", target: oldBudgetQuestion[0] });
       }
@@ -789,10 +810,16 @@ export class Engine {
         j.errors = 0;
         j.retryAfter = 0;
         j.retryThrough = control.retryRevision;
-        if (budgetRetry && j.op) j.op.runStartedAt = Date.now();
+        if (budgetRetry) {
+          j.runBudgetExtensionSeconds = (j.runBudgetExtensionSeconds ?? 0) + 1800;
+          if (j.op) j.op.runBudgetExtensionSeconds = (j.op.runBudgetExtensionSeconds ?? 0) + 1800;
+        }
         this.save(j, "operator-retry", { retryRevision: control.retryRevision, budgetRestarted: budgetRetry && !!j.op });
       }
-      if (j.blocked || j.assignedToMe === false || control.stopped || globalMode !== "running") continue;
+      const doneStatus = /^(done|closed|resolved|complete[sd]?)$/i.test(j.trackerStatus ?? "");
+      if (doneStatus && !j.completed) { j.completed = true; this.save(j, "tracker-completed", { status: j.trackerStatus }); }
+      if (j.blocked || j.assignedToMe === false || control.stopped || globalMode !== "running" || doneStatus) continue;
+      if (!j.pr && j.trackerStatus && j.trackerStatus !== this.c.status) continue;
       if ((j.terminal && !j.cleanup) || j.retryAfter > Date.now() || this.active.has(j.key))
         continue;
       this.queue.set(j.key, j);

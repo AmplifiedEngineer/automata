@@ -75,6 +75,7 @@ export interface Operation {
   memory?: Recollection;
   plan?: Plan;
   runStartedAt?: number;
+  runBudgetExtensionSeconds?: number;
   loopKey?: string;
   feedback?: string;
   approval?: string;
@@ -115,6 +116,9 @@ export interface WorkstreamState {
   assignedToMe?: boolean;
   trackedBy?: string;
   queuePriority?: number;
+  trackerStatus?: string;
+  completed?: boolean;
+  runBudgetExtensionSeconds?: number;
   url?: string;
   issueChannel?: string;
   seen: Record<string, string>;

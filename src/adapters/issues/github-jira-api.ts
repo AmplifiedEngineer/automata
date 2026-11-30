@@ -101,8 +101,7 @@ export class Jira {
     };
   }
   async discover() {
-    const status = JSON.stringify(this.c.status);
-    const jql = "project in (" + Object.keys(this.c.projects).join(",") + ") AND assignee = currentUser() AND status = " + status + " ORDER BY key";
+    const jql = "project in (" + Object.keys(this.c.projects).join(",") + ") AND assignee = currentUser() ORDER BY key";
     const { value } = await this.invoke(
       ["jira", "workitem", "query", "--jql", jql, "--fields", fields.join(","), "--limit", "100"],
       ["jira", "workitem", "search", "--jql", jql, "--fields", fields.join(","), "--limit", "100", "--json"],
