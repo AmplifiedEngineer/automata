@@ -131,9 +131,13 @@ export class Worker implements Workspace {
     );
     await Promise.all([...providers].map((provider) => agentProvider(provider).check()));
     await command(this.c.container, ["info"], { timeout: 15000 });
-    await Promise.all([...new Set(Object.values(policy.projects).map((project) => project.image))].map((image) =>
-      command(this.c.container, ["image", "inspect", image], { timeout: 15000 }),
-    ));
+    await Promise.all([...new Set(Object.values(policy.projects).map((project) => project.image))].map(async (image) => {
+      try {
+        await command(this.c.container, ["image", "inspect", image], { timeout: 15000 });
+      } catch {
+        await command(this.c.container, ["image", "pull", image], { timeout: 600000 });
+      }
+    }));
     await command("git", ["var", "GIT_AUTHOR_IDENT"]);
     const missing = await Promise.all(Object.entries(policy.projects).map(async ([key, project]) =>
       (await this.remote(project, project.base)) ? null : key + ":" + project.base,
