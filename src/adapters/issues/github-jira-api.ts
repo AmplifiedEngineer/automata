@@ -136,6 +136,18 @@ export class Jira {
       })),
     };
   }
+  async transition(key: string, status: string, expected: { assignee: string; source: string }) {
+    const issue = await this.issue(key);
+    if (issue.assignee !== expected.assignee || (issue.status !== expected.source && issue.status !== status))
+      throw Error("Jira ownership or status changed before transition");
+    if (issue.status === status) return;
+    await command("acli", ["jira", "workitem", "transition", "--jql",
+      "key = " + key + " AND assignee = " + JSON.stringify(expected.assignee) +
+      " AND status = " + JSON.stringify(expected.source), "--status", status, "--yes", "--json"], { timeout: 35000 });
+    const updated = await this.issue(key);
+    if (updated.assignee !== expected.assignee || updated.status !== status)
+      throw Error("Jira did not confirm transition to " + status);
+  }
   async post(key, body) {
     const { value } = await this.invoke(
       ["jira", "workitem", "comment", "create", "--issue-id", key, "--body", body],

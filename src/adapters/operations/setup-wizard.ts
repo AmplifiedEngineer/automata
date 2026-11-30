@@ -17,6 +17,9 @@ const wizardInput = z.strictObject({
   githubHost: z.string().trim().min(1).max(253).default("github.com"),
   githubOrg: z.string().trim().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/).optional(),
   status: z.string().trim().min(1).max(100),
+  jiraWorking: z.string().trim().max(100).optional(),
+  jiraInput: z.string().trim().max(100).optional(),
+  jiraReview: z.string().trim().max(100).optional(),
   projectKey,
   repo,
   issueRepo: repo.optional(),
@@ -28,7 +31,7 @@ const wizardInput = z.strictObject({
   reviewProvider: z.enum(["codex", "claude"]),
   writeProvider: z.enum(["codex", "claude"]),
   askProvider: z.enum(["codex", "claude"]),
-  maxParallelWorkstreams: z.coerce.number().int().min(1).max(32),
+  maxParallelWorkstreams: z.coerce.number().int().min(1).max(32).optional(),
   maxConcurrentChecks: z.coerce.number().int().min(1).max(32).default(1),
 });
 
@@ -64,6 +67,7 @@ function definitions(input: z.infer<typeof wizardInput>) {
   };
   if (input.githubOrg && input.repo.split("/")[0].toLowerCase() !== input.githubOrg.toLowerCase())
     throw Error("The repository owner must match the GitHub organisation.");
+  const jiraWorkflow = input.tracker === "jira" ? { trigger: input.status, working: input.jiraWorking || "In Progress", input: input.jiraInput || "Blocked", review: input.jiraReview || "Peer Review" } : undefined;
   const tenant = parse(spec, {
     tracker,
     githubHost: input.githubHost,
@@ -71,11 +75,12 @@ function definitions(input: z.infer<typeof wizardInput>) {
     status: input.status,
     agentProvider: input.implementProvider,
     stages: Object.fromEntries(Object.entries(providers).map(([stage, provider]) => [stage, { provider }])),
-    maxParallelWorkstreams: input.maxParallelWorkstreams,
+    maxParallelWorkstreams: 1,
     maxConcurrentChecks: input.maxConcurrentChecks,
     projects: {
       [input.projectKey]: {
         repo: input.repo,
+        ...(jiraWorkflow ? { jiraWorkflow } : {}),
         ...(input.issueRepo ? { issueRepo: input.issueRepo } : {}),
         base: input.base,
         image: input.image,
@@ -183,7 +188,10 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
       ...(config.tracker.type === "jira" ? { trackerUrl: config.tracker.url } : {}),
       githubHost: config.githubHost,
       ...(config.githubOrg ? { githubOrg: config.githubOrg } : {}),
-      status: config.status,
+      status: project?.jiraWorkflow?.trigger ?? config.status,
+      jiraWorking: project?.jiraWorkflow?.working,
+      jiraInput: project?.jiraWorkflow?.input,
+      jiraReview: project?.jiraWorkflow?.review,
       ...(projectKey ? { projectKey } : {}),
       ...(project ? {
         repo: project.repo,

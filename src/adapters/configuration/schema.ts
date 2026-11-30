@@ -19,6 +19,7 @@ export const provider = z.enum(["codex", "claude"]);
 const stages=z.partialRecord(z.enum(["plan","implement","review","write","ask"]),z.strictObject({provider:provider.optional(),instructions:z.string().trim().max(8000).optional()})).optional();
 export const project = z.strictObject({
   repo,
+  jiraWorkflow: z.strictObject({ trigger: text, working: text, input: text, review: text }).refine(({trigger, working, input, review}) => input !== review && ![trigger, working].includes(input) && ![trigger, working].includes(review), "Input and review must have separate statuses").optional(),
   stages,
   agentProvider: provider.optional(),
   issueRepo: repo.optional(),

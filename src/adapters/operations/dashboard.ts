@@ -17,9 +17,11 @@ const allowedFile = /^\/(?:index\.html|assets\/[\w.-]+\.(?:js|css))$/;
 const mime = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html" };
 const globalModeCommand = z.strictObject({ mode: z.enum(["running", "paused", "stopped"]) });
 const queueOrderCommand = z.strictObject({ keys: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/)).max(500) });
-function brief(j, config, operatorControl, runtime = { queued: [] }) {
+function brief(j, config, operatorControl, runtime = { queued: [], active: [] }) {
   const waiting = Object.keys(j.waiting ?? {}).length;
+  const workflow = config.projects[j.project]?.jiraWorkflow;
   const stage = match(j)
+    .when((v) => v.handedOff && v.trackerStatus !== workflow?.trigger, () => "done")
     .when(
       (v) => !!v.terminal,
       () => "closed",
@@ -57,8 +59,8 @@ function brief(j, config, operatorControl, runtime = { queued: [] }) {
       (v) => !!v.pr,
       () => "review",
     )
-    .when((v) => v.trackerStatus === config.status && runtime.queued?.includes(v.key), () => "queued")
-    .when((v) => v.trackerStatus === config.status, () => "running")
+    .when((v) => runtime.queued?.includes(v.key), () => "queued")
+    .when((v) => runtime.active?.includes(v.key) || v.claimed, () => "running")
     .otherwise(() => "queued");
   return {
     key: j.key,
@@ -66,6 +68,7 @@ function brief(j, config, operatorControl, runtime = { queued: [] }) {
     repo: j.repo,
     stage,
     trackerStatus: j.trackerStatus ?? null,
+    trackerEligible: workflow ? [workflow.trigger, workflow.working, workflow.input].includes(j.trackerStatus) : undefined,
     checkpoint: j.op?.phase ?? null,
     assignedToMe: j.assignedToMe !== false,
     queuePriority: j.queuePriority ?? null,
@@ -177,7 +180,7 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
           notifications: store.notifications(),
           daemon: health(store),
           tenant: c.tenant,
-          capacity: c.maxParallelWorkstreams,
+          capacity: 1,
           checkCapacity: c.maxConcurrentChecks,
           tracker: c.tracker.type,
           activeStatus: c.status,

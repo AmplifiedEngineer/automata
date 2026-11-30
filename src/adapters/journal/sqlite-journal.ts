@@ -287,7 +287,7 @@ export class Store {
   notifications() {
     return this.db
       .prepare(
-        "SELECT id,key,kind,at FROM events WHERE kind IN ('question','approval-requested','published','error','blocked') ORDER BY id DESC LIMIT 40",
+        "SELECT id,key,kind,at FROM events WHERE kind IN ('question','approval-requested','completed-change','error','blocked') ORDER BY id DESC LIMIT 40",
       )
       .all();
   }

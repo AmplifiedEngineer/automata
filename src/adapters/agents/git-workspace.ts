@@ -435,6 +435,9 @@ export class Worker implements Workspace {
     )
       throw Error("Invalid conventional commit header for " + job.key);
     checkProse(title, "title", [w.head, w.base]);
+    // Keep repair attempts in a single candidate commit before the first PR.
+    if (!job.pr && !merge && w.head !== w.base)
+      await git(w.dir, ["reset", "--soft", w.base]);
     await git(w.dir, ["commit", "--signoff", "-F", "-"], {
       input: title + "\n",
     });

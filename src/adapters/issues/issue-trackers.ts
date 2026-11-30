@@ -22,6 +22,7 @@ export function createTracker(c: Config, github: Github): IssueTracker {
       return adapter.namespace;
     },
     currentUser: async () => parse(text, await adapter.currentUser(), "tracker identity"),
+    ...(adapter instanceof JiraTracker ? { transition: adapter.transition.bind(adapter) } : {}),
     discover: async () => parse(discovered, await adapter.discover(), "tracker discovery"),
     issue: async (key) => parse(issue, await adapter.issue(key), "tracker issue"),
     post: async (key, body) => {
@@ -62,6 +63,9 @@ class JiraTracker {
       url: this.url(i.key),
       status: i.fields.status.name,
     }));
+  }
+  async transition(key: string, status: string, expected: { assignee: string; source: string }) {
+    await this.api.transition(key, status, expected);
   }
   url(key) {
     return this.namespace + "/browse/" + key;

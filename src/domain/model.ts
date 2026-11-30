@@ -1,6 +1,7 @@
 import type { Phase } from "./workflow-state.ts";
 export type ProviderName = "codex" | "claude";
 export interface Project {
+  jiraWorkflow?: { trigger: string; working: string; input: string; review: string };
   repo: string;
   base: string;
   checks: string[][];
@@ -117,6 +118,9 @@ export interface WorkstreamState {
   trackedBy?: string;
   queuePriority?: number;
   trackerStatus?: string;
+  claimPending?: boolean;
+  claimed?: boolean;
+  handedOff?: boolean;
   completed?: boolean;
   runBudgetExtensionSeconds?: number;
   url?: string;

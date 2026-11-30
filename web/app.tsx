@@ -18,6 +18,7 @@ const job = z.object({
   repo: z.string(),
   stage: z.string(),
   trackerStatus: z.string().nullable().optional(),
+  trackerEligible: z.boolean().optional(),
   inQueue: z.boolean().optional(),
   inBacklog: z.boolean().optional(),
   checkpoint: z.string().nullable().optional(),
@@ -271,7 +272,8 @@ function App() {
     [controlMessage, setControlMessage] = useState("");
   const jobs = data?.jobs ?? [],
     daemon = data?.daemon ?? { active: [], queued: [], status: "connecting" };
-  const isBacklog = (j) => !done(j) && !j.pr && j.trackerStatus && j.trackerStatus !== data?.activeStatus;
+  const isBacklog = (j) => !done(j) && !j.pr &&
+    (j.trackerEligible === undefined ? !!j.trackerStatus && j.trackerStatus !== data?.activeStatus : !j.trackerEligible);
   const isOrdered = (j) => !done(j) && !isBacklog(j) && j.stage === "queued";
   const isInProgress = (j) => !done(j) && !isBacklog(j) && !isOrdered(j);
   const list = jobs.filter((j) => {
@@ -339,6 +341,7 @@ function App() {
                       question: "Needs your input",
                       "approval-requested": "Plan approval needed",
                       published: "PR updated",
+                      "completed-change": "PR ready for review",
                       error: "Workstream failed",
                       blocked: "Operator action required",
                     }[n.kind]
