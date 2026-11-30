@@ -29,6 +29,7 @@ const wizardInput = z.strictObject({
   writeProvider: z.enum(["codex", "claude"]),
   askProvider: z.enum(["codex", "claude"]),
   maxParallelWorkstreams: z.coerce.number().int().min(1).max(32),
+  maxConcurrentChecks: z.coerce.number().int().min(1).max(32).default(1),
 });
 
 function tokenize(command: string): string[] {
@@ -71,6 +72,7 @@ function definitions(input: z.infer<typeof wizardInput>) {
     agentProvider: input.implementProvider,
     stages: Object.fromEntries(Object.entries(providers).map(([stage, provider]) => [stage, { provider }])),
     maxParallelWorkstreams: input.maxParallelWorkstreams,
+    maxConcurrentChecks: input.maxConcurrentChecks,
     projects: {
       [input.projectKey]: {
         repo: input.repo,
@@ -100,6 +102,14 @@ async function exists(path: string) {
   catch (error) { if (error.code === "ENOENT") return false; throw error; }
 }
 
+export function recommendSetup(tools: Record<string, string | null>) {
+  return {
+    recommendedTracker: tools.twg || tools.acli ? "jira" : tools.gh ? "github" : "jira",
+    recommendedContainer: tools.podman ? "podman" : tools.docker ? "docker" : "podman",
+    recommendedProvider: tools.codex && !tools.claude ? "codex" : tools.claude && !tools.codex ? "claude" : null,
+  };
+}
+
 async function detectLocalTools(host = "github.com") {
   const bun = globalThis as typeof globalThis & { Bun?: { which?(name: string): string | null } };
   const which = (name: string) => bun.Bun?.which?.(name) ?? null;
@@ -117,9 +127,7 @@ async function detectLocalTools(host = "github.com") {
   return {
     tools: { twg, acli, liamd, gh, codex, claude, podman, docker },
     githubAuthenticated,
-    recommendedTracker: twg || acli ? "jira" : gh ? "github" : "jira",
-    recommendedContainer: podman ? "podman" : docker ? "docker" : "podman",
-    recommendedProvider: codex && !claude ? "codex" : claude && !codex ? "claude" : null,
+    ...recommendSetup({ twg, acli, gh, codex, claude, podman, docker }),
   };
 }
 
@@ -185,6 +193,7 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
       writeProvider: provider("write"),
       askProvider: provider("ask"),
       maxParallelWorkstreams: config.maxParallelWorkstreams,
+      maxConcurrentChecks: config.maxConcurrentChecks,
       tenantConfig: {
         tracker: config.tracker,
         githubHost: config.githubHost,
@@ -194,6 +203,7 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
         status: config.status,
         ...(config.operatorGithubLogin ? { operatorGithubLogin: config.operatorGithubLogin } : {}),
         maxParallelWorkstreams: config.maxParallelWorkstreams,
+        maxConcurrentChecks: config.maxConcurrentChecks,
         intervalSeconds: config.intervalSeconds,
         repairAttempts: config.repairAttempts,
         stageBudgetSeconds: config.stageBudgetSeconds,

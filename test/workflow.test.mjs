@@ -31,6 +31,29 @@ test("a failed executable check is debugged before publication and retained as a
   await f.tick();
   assert.equal(f.gh.openCount, 1);
 });
+test("operator-blocking failures stop automatic retries and resume from the checkpoint on retry", async (t) => {
+  const f = await fixture(t);
+  const agent = f.w.agent;
+  let first = true;
+  f.w.agent = async (...args) => {
+    if (args[0] === "plan" && first) {
+      first = false;
+      throw Error("spawn codex ENOENT");
+    }
+    return agent(...args);
+  };
+  await f.tick();
+  assert.equal(f.job().blocked, true);
+  assert.match(f.job().blockedReason, /ENOENT/);
+  const attempts = f.w.calls.length;
+  await f.tick();
+  assert.equal(f.w.calls.length, attempts);
+  f.control("retry");
+  await f.tick();
+  assert.equal(f.job().blocked, false);
+  assert.equal(f.job().pr, 7);
+  assert.ok(f.events().some((e) => e.kind === "operator-retry"));
+});
 test("inline question sleeps and resumes in the same thread; merged PR stops work", async (t) => {
   const f = await fixture(t);
   await f.tick();

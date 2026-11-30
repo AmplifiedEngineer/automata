@@ -517,6 +517,19 @@ main {
   background: #fff0ce;
   color: #875410;
 }
+.blocked,
+.needs-attention {
+  background: #fff0ce;
+  color: #875410;
+}
+.blocked-notice {
+  border-left-color: #d27b28;
+}
+.capacity-note {
+  margin: -10px 0 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
 .inspector section > p {
   margin-block: 12px;
 }

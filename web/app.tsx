@@ -23,12 +23,14 @@ const overview = z.object({
   tenant: z.string(),
   tracker: z.string(),
   capacity: z.number(),
+  checkCapacity: z.number(),
   daemon: z.object({
     status: z.string(),
     error: z.string().nullish(),
     lastPoll: z.number().nullish(),
     active: z.array(z.string()),
     queued: z.array(z.string()),
+    checks: z.object({ active: z.number(), waiting: z.number(), capacity: z.number() }).optional(),
   }),
   notifications: z.array(
     z.object({ id: z.number(), key: z.string(), kind: z.string(), at: z.string() }),
@@ -38,12 +40,14 @@ const overview = z.object({
 const operatorState = z.object({
   paused: z.boolean(),
   revision: z.number(),
+  retryRevision: z.number(),
   notes: z.array(
     z.object({ id: z.number(), kind: z.enum(["context", "request"]), body: z.string() }),
   ),
 });
 const queuedMessage=z.object({id:z.number(),at:z.string(),kind:z.string(),text:z.string(),status:z.string(),reply:z.string().nullable(),files:z.array(z.object({name:z.string(),type:z.string(),size:z.number()}))});
 const detail = job.extend({messages:z.array(queuedMessage),
+  blockedReason: z.string().nullable(),
   conversation: z.array(
     z.object({ id: z.number(), at: z.string(), question: z.string(), answer: z.string() }),
   ),
@@ -68,7 +72,7 @@ const detail = job.extend({messages:z.array(queuedMessage),
     z.object({ at: z.string(), kind: z.string(), id: z.number(), detail: z.string().nullish(), command:z.string().nullish(), exitCode:z.number().nullable().nullish(), stdout:z.string().nullable().nullish(), stderr:z.string().nullable().nullish(), cwd:z.string().nullable().nullish() }),
   ),
 });
-const attention = (j) => ["waiting", "retrying", "paused", "operator-paused"].includes(j.stage);
+const attention = (j) => ["waiting", "retrying", "blocked", "paused", "operator-paused"].includes(j.stage);
 const group = (j) =>
   attention(j) ? "Attention" : ["closed", "review"].includes(j.stage) ? title(j.stage) : "Working";
 const filterNames = ["All", "Working", "Attention", "Review", "Closed"];
@@ -126,17 +130,17 @@ function Composer({ticket,closed}:{ticket:string;closed:boolean}){
   function change(){token.current=crypto.randomUUID();setFeedback('');}
   function attach(incoming:File[]){const all=[...files,...incoming];if(all.length>8||all.reduce((n,f)=>n+f.size,0)>8*1024*1024){setFeedback('Attach up to eight files totalling 8 MiB.');return;}change();setFiles(all);}
   async function send(e){e.preventDefault();if(busy)return;
-    const command=text.trim().match(/^\/(pause|resume)$/)?.[1]??kind;
-    const control=['pause','resume'].includes(command);
+    const command=text.trim().match(/^\/(pause|resume|retry)$/)?.[1]??kind;
+    const control=['pause','resume','retry'].includes(command);
     if(control&&files.length){setFeedback('Remove attachments before pausing or resuming.');return;}
     setBusy(true);try{
       const uploads=await Promise.all(files.map(async f=>({name:f.name,type:f.type,base64:await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('Could not read '+f.name));reader.readAsDataURL(f);})})));
       const r=await fetch('/api/tickets/'+ticket+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token.current,kind:command,text:control?'':text,files:uploads})});
-      if(!r.ok)throw Error((await r.json()).error);change();setText('');setFiles([]);setFeedback(command==='ask'?'Question queued.':'Direction recorded.');
+      if(!r.ok)throw Error((await r.json()).error);change();setText('');setFiles([]);setFeedback(command==='ask'?'Question queued.':command==='retry'?'Retry requested.':control?'Control recorded.':'Direction recorded.');
     }catch(err){setFeedback(err.message);}finally{setBusy(false);}
   }
   return <form onSubmit={send}><fieldset disabled={busy}><label>Message intent <select value={kind} onChange={e=>{change();setKind(e.target.value);}}>{!closed&&<><option value="request">Steer the work</option><option value="context">Add context</option></>}<option value="ask">Ask a question</option></select></label>
-    <Textarea aria-label="Message" placeholder="Write a message, paste a file, or type /pause or /resume…" value={text} maxLength={4000} onChange={e=>{change();setText(e.target.value);}} onPaste={e=>{const items=Array.from(e.clipboardData.files);if(items.length){e.preventDefault();attach(items);}}}/>
+    <Textarea aria-label="Message" placeholder="Write a message, paste a file, or type /pause, /resume or /retry…" value={text} maxLength={4000} onChange={e=>{change();setText(e.target.value);}} onPaste={e=>{const items=Array.from(e.clipboardData.files);if(items.length){e.preventDefault();attach(items);}}}/>
     <label>Attach files <input type="file" multiple onChange={e=>{attach(Array.from(e.target.files??[]));e.target.value='';}}/></label>
     {files.map((f,i)=><button type="button" key={i} onClick={()=>{change();setFiles(files.filter((_,n)=>n!==i));}}>{f.name} ×</button>)}
     <Button disabled={busy||(!text.trim()&&!files.length)}>Send message</Button></fieldset>
@@ -192,6 +196,7 @@ function Inspector({ ticket }: { ticket: string }) {
           ))}
         </section>
       )}
+      {d.blockedReason && <section className="question blocked-notice"><h3>Action required before retry</h3><p>{d.blockedReason}</p><p>Fix the missing setup, credentials or permission, then send <code>/retry</code> in Conversation.</p></section>}
       <Tabs value={tab} onValueChange={setTab}><TabsList aria-label="Ticket views" className="ticket-tabs">
         {["Activity","Conversation"].map(t=><TabsTrigger key={t} value={t}>{t}</TabsTrigger>)}
       </TabsList><TabsContent key={tab} value={tab}>
@@ -255,6 +260,7 @@ function App() {
                       "approval-requested": "Plan approval needed",
                       published: "PR updated",
                       error: "Workstream failed",
+                      blocked: "Operator action required",
                     }[n.kind]
                   }
                   <small>{n.at} UTC</small>
@@ -278,7 +284,7 @@ function App() {
             </p>
           </div>
         </div>
-        {(error || daemon.status === "retrying") && (
+        {(error || daemon.status === "retrying" || daemon.status === "needs-attention") && (
           <div role="alert" className="notice">
             {error ?? daemon.error ?? "Retrying connection to the issue tracker."}
           </div>
@@ -299,6 +305,7 @@ function App() {
             </div>
           ))}
         </div>
+        <p className="capacity-note">Verification containers · {daemon.checks?.active ?? 0} active, {daemon.checks?.waiting ?? 0} waiting / {data?.checkCapacity ?? "—"} allowed</p>
         <div className="columns">
           <section className="panel tickets">
             <div className="section-heading">

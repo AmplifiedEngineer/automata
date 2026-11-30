@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { identity } from "../issues/issue-trackers.ts";
 import { Engine } from "../../application/workstreams.ts";
 import { terminateCommands } from "../runtime/process.ts";
+import { needsOperatorAction, retryDelayMs } from "../../domain/retry-policy.ts";
 
 const HEARTBEAT_MS = 5000;
 export const STALE_MS = HEARTBEAT_MS * 4;
@@ -34,6 +35,7 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
       ...state,
       active: [...(engine?.active.keys() ?? [])],
       queued: [...(engine?.queue.keys() ?? [])],
+      checks: worker.checkCapacity,
     });
   const stop = () => {
     if (controller.signal.aborted) return;
@@ -59,7 +61,7 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
       let wait = c.intervalSeconds * 1000;
       try {
         if (!engine) {
-          await worker.validate();
+          await worker.preflight();
           const [me] = await Promise.all([identity(tracker), gh.init()]);
           if (controller.signal.aborted) break;
           if (me.isErr()) throw me.error.cause;
@@ -79,9 +81,10 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
         state.lastPoll = Date.now();
       } catch (error) {
         if (controller.signal.aborted) break;
-        state.status = "retrying";
+        const operatorAction = needsOperatorAction(error);
+        state.status = operatorAction ? "needs-attention" : "retrying";
         state.error = error.message;
-        wait = Math.min(300000, 5000 * 2 ** Math.min(attempts++, 6));
+        wait = operatorAction ? 60_000 : Math.min(300000, retryDelayMs(++attempts));
         console.error(state.error);
       }
       state.retryAt = Date.now() + wait;

@@ -20,6 +20,7 @@ export interface Policy {
   operatorGithubLogin?: string;
   repairAttempts: number;
   maxParallelWorkstreams: number;
+  maxConcurrentChecks: number;
   stageBudgetSeconds: Partial<Record<"plan" | "implement" | "review" | "write" | "ask", number>>;
   runBudgetSeconds: number;
   repeatedFailureLimit: number;
@@ -127,6 +128,9 @@ export interface WorkstreamState {
   retryAfter?: number;
   cleanup?: Checkout;
   mergedObserved?: boolean;
+  blocked?: boolean;
+  blockedReason?: string;
+  retryThrough?: number;
 }
 export interface Comment {
   id: string;

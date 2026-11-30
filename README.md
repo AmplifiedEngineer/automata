@@ -23,6 +23,8 @@ On first run, `npm start` opens a local browser wizard. It detects TWG, ACLI, `l
 
 Stop the worker and dashboard before reconfiguring. Run `npm run setup` to replace the bootstrap and selected tenant/project configuration; the wizard pre-fills the current settings and preserves existing `.env` values. Changing trackers selects a separate state directory so each tracker keeps its own journal and worktrees. Restart the worker and dashboard after setup. The screen follows your system appearance by default; choose light or dark in the wizard to override it.
 
+The setup wizard also lets you limit parallel verification containers independently of agent workstreams. Checks each use a container capped at 4 GiB; leave the limit at one on smaller hosts.
+
 Set a Git author name and email, and pull the verification image selected in the wizard. Then run `npm start` again. Jira uses the authenticated TWG CLI first and falls back to authenticated ACLI when TWG is unavailable or unauthenticated; Jira API credentials are not stored by the harness. For Linear, `.env` needs `LINEAR_API_KEY`. Authenticate each configured agent CLI before starting live work. Then install and check the supervisors:
 
 ```sh
@@ -34,6 +36,8 @@ bun src/cli.ts service status
 Open **http://127.0.0.1:4781**. Select a ticket to view its checkpoint, questions, worktree, PR and event history. **Controls** pauses or resumes one ticket and records direction. **Ask a question** queries journal evidence and long-term memory. The dashboard can display local state and accept control commands while the worker is stopped.
 
 `service install` installs and starts two per-user launchd jobs on macOS, or two systemd user units on Linux. macOS user agents run while the account is logged in. Both supervisors restart failed processes. Use `service stop`, `start`, `restart` and `uninstall` for the pair. Installation captures the current executable, working directory, PATH, `.env` file path and optional LIAM_CONFIG. Set `AE_CONFIG` and `AE_ENV_FILE` to select different files. For a foreground session, use `bun src/cli.ts run` and `bun src/cli.ts web` in separate terminals; Bun loads `.env` automatically. `once` runs one live polling cycle.
+
+At service startup the worker preflights the bundled skills, each configured agent CLI, the container runtime and configured images, and the Git author identity. It does not pick up tickets while preflight is failing. Tracker identity and GitHub API access are checked before work starts; use `doctor` to check repository access and configured base branches as well.
 
 ## Configuration and credentials
 
@@ -156,11 +160,19 @@ Each coding CLI invocation loads the pinned writing-style and engineering-standa
 
 
 
+## Retry and operator recovery
+
+Transient workstream errors retry with jittered exponential backoff, capped at 15 minutes, and honour a supplied `Retry-After` value. Errors that usually need a human change (missing executables, credentials, permissions, images or invalid project routing) put that workstream in **blocked** state instead of retrying on a loop. Fix the cause, then send `/retry` in Conversation or run `bun src/cli.ts retry CLIP-123`; the saved checkpoint is retried. Unknown errors continue with backoff. Startup preflight failures show `needs-attention` and are retried periodically so a corrected local setup can recover without restarting the service.
+
+The dashboard shows blocked jobs, their recorded reason, daemon health, queued work and verification container use. `maxConcurrentChecks` limits simultaneous test containers independently of `maxParallelWorkstreams`; it defaults to one because each test container is capped at 4 GiB.
+
 ## Restart behaviour
 
 A separate SQLite lock permits one writer for the state directory. The daemon journals a candidate before its first push. On retry it compares the remote SHA, looks up a PR by its head and base, and reconciles the authored comment ID or prepared text against the pre-send conversation before posting again. If the service rejects a non-fast-forward push, it fetches a fresh snapshot on a later cycle. It rechecks assignment, discussion, head and base before publication. Provider outages use bounded backoff. Remote services cannot participate in a single transaction, so a human closing, retargeting or editing a PR during publication can still race the final remote call. Inspect `history` for the exact outcome.
 
 Finished operations remove their linked worktree and temporary local branch. Older journalled operations can finish in their original clone. Preserve the complete state directory during an upgrade or restart. It holds the common Git object store, active worktrees and SQLite journal. A hard kill between worktree creation and journal persistence can leave an orphan. With the daemon stopped, compare `git worktree list` on the managed bare repository with the active operation paths before removing an orphan worktree.
+
+See [docs/backup-restore.md](docs/backup-restore.md) for a consistent backup and restore procedure.
 
 
 ## Development and verification

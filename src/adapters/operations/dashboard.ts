@@ -23,6 +23,10 @@ function brief(j, config, operatorPaused) {
       () => "closed",
     )
     .when(
+      (v) => !!v.blocked,
+      () => "blocked",
+    )
+    .when(
       () => operatorPaused,
       () => "operator-paused",
     )
@@ -82,6 +86,7 @@ function detail(store, j, c) {
         detail:
           {
             error: d.message,
+            blocked: d.message,
             repair: d.failure,
             question: d.body,
             answer: d.body,
@@ -112,6 +117,7 @@ function detail(store, j, c) {
     questions: Object.values(j.waiting ?? {}),
     approval: j.op?.phase === "approval" ? j.op.plan?.report : null,
     retryAt: j.errors ? j.retryAfter : null,
+    blockedReason: j.blockedReason ?? null,
     events,
   };
 }
@@ -156,6 +162,7 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
           daemon: health(store),
           tenant: c.tenant,
           capacity: c.maxParallelWorkstreams,
+          checkCapacity: c.maxConcurrentChecks,
           tracker: c.tracker.type,
           jobs: store.jobs().map((j) => brief(j, c, store.control(j.key).paused)),
         });

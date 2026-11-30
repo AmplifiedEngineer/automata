@@ -40,6 +40,7 @@ export const settings = z.strictObject({
   status: text,
   operatorGithubLogin: text.optional(),
   maxParallelWorkstreams: z.int().positive().default(2),
+  maxConcurrentChecks: z.int().min(1).max(32).default(1),
   intervalSeconds: z.int().positive().default(60),
   repairAttempts: z.int().positive().default(3),
   stageBudgetSeconds: z.partialRecord(z.enum(["plan", "implement", "review", "write", "ask"]), z.int().positive().max(7200)).default({ plan: 600, implement: 1200, review: 600, write: 180, ask: 300 }),

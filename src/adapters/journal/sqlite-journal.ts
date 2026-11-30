@@ -112,9 +112,13 @@ export class Store {
         "SELECT id,kind,body FROM commands WHERE ticket=? AND kind IN ('context','request') ORDER BY id",
       )
       .all(key);
+    const retry = this.db
+      .prepare("SELECT id FROM commands WHERE ticket=? AND kind='retry' ORDER BY id DESC LIMIT 1")
+      .get(key);
     return {
       paused: state?.kind === "pause",
       revision: Number(notes.at(-1)?.id ?? 0),
+      retryRevision: Number(retry?.id ?? 0),
       notes: direction.parse(notes),
     };
   }
@@ -159,7 +163,10 @@ export class Store {
         for(const f of m.files)this.db.prepare('INSERT INTO uploads(message,name,type,bytes) VALUES(?,?,?,?)').run(id,f.name,f.type,Buffer.from(f.base64,'base64'));
         if(m.kind!=='ask'){
           const text=m.text||'See attached files.';
-          this.recordOperatorCommand(ticket,m.kind==='pause'||m.kind==='resume'?{kind:m.kind,token:m.token}:{kind:m.kind,token:m.token,text},true);
+          const input = m.kind === 'pause' || m.kind === 'resume' || m.kind === 'retry'
+            ? { kind: m.kind, token: m.token }
+            : { kind: m.kind, token: m.token, text };
+          this.recordOperatorCommand(ticket,input,true);
         }
       }
       this.db.exec('COMMIT');
@@ -227,7 +234,7 @@ export class Store {
   notifications() {
     return this.db
       .prepare(
-        "SELECT id,key,kind,at FROM events WHERE kind IN ('question','approval-requested','published','error') ORDER BY id DESC LIMIT 40",
+        "SELECT id,key,kind,at FROM events WHERE kind IN ('question','approval-requested','published','error','blocked') ORDER BY id DESC LIMIT 40",
       )
       .all();
   }

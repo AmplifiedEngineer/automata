@@ -1,4 +1,3 @@
-import {resolveRole,roleSkills} from './adapters/agents/roles.ts';
 import { tracing } from "./adapters/telemetry/tracing.ts";
 import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
@@ -21,18 +20,16 @@ import { ask } from "./application/ask.ts";
 import { runDaemon } from "./adapters/operations/daemon.ts";
 import { service } from "./adapters/operations/service.ts";
 import { openDashboard } from "./adapters/operations/dashboard.ts";
-import { agentProvider } from "./adapters/agents/coding-agents.ts";
-import { command } from "./adapters/runtime/process.ts";
 import { runRunnerCommand } from "./adapters/github-actions/sidecar.ts";
 import { runSetupWizard } from "./adapters/operations/setup-wizard.ts";
-import { access } from "node:fs/promises";
+import { access, mkdir } from "node:fs/promises";
 
 async function main() {
   const [cmd = "help", key, ...words] = process.argv.slice(2);
   process.umask(0o077);
   if (cmd === "help") {
     console.log(
-      "Commands: setup, service install|start|stop|restart|status|uninstall, config import FILE, runner serve|dispatch OWNER/REPO REF TASK, run, once, web, status, doctor, history TICKET, ask TICKET QUESTION, pause|resume TICKET, context|request TICKET TEXT",
+      "Commands: setup, service install|start|stop|restart|status|uninstall, config import FILE, runner serve|dispatch OWNER/REPO REF TASK, run, once, web, status, doctor, history TICKET, ask TICKET QUESTION, pause|resume|retry TICKET, context|request TICKET TEXT",
     );
     return;
   }
@@ -51,6 +48,7 @@ async function main() {
     "resume",
     "context",
     "request",
+    "retry",
     "runner",
   ]).parse(cmd);
   const path = process.env.AE_CONFIG ?? "config.json";
@@ -70,13 +68,14 @@ async function main() {
   let c: Config;
   try {
     c = await configuration(path, {
-      readCache: ["web", "status", "history", "pause", "resume", "context", "request"].includes(cmd),
+      readCache: ["web", "status", "history", "pause", "resume", "retry", "context", "request"].includes(cmd),
     });
   } catch (error) {
     if (cmd === "run" && /no configuration|no such table: tenants|Run config import with a tenant definition/i.test(error.message))
       return runSetupWizard(path);
     throw error;
   }
+  await mkdir(c.stateDir, { recursive: true, mode: 0o700 });
   const store = new Store(c.stateDir),
     memory = new ResilientMemory(new Liam(c), new LocalJournalMemory(store));
   const telemetry = tracing();
@@ -85,7 +84,7 @@ async function main() {
     tracker = createTracker(c, gh),
     deps = { store, c, memory, worker, gh, tracker };
   try {
-    if (["pause", "resume", "context", "request"].includes(cmd)) {
+    if (["pause", "resume", "retry", "context", "request"].includes(cmd)) {
       const input = controlCommand.parse({
         kind: cmd,
         token: randomUUID(),
@@ -116,7 +115,7 @@ async function main() {
           pr: j.pr,
           state: store.control(j.key).paused
             ? "operator-paused"
-            : (j.terminal ?? j.op?.phase ?? (j.errors ? "retrying" : j.pr ? "review" : "watching")),
+            : (j.blocked ? "blocked" : j.terminal ?? j.op?.phase ?? (j.errors ? "retrying" : j.pr ? "review" : "watching")),
         })),
       );
       return;
@@ -131,20 +130,14 @@ async function main() {
       console.log(JSON.stringify(store.events(key, 1000), null, 2));
       return;
     }
-    await worker.validate();
+    if (cmd === "doctor" || cmd === "once") await worker.preflight();
+    else await worker.validate();
     const [me] = await Promise.all([identity(tracker), gh.init()]);
     if (me.isErr()) throw me.error.cause;
     store.bindTracker(tracker, c);
     if (cmd === "doctor") {
       await memory.recall(Object.values(c.projects)[0].repo, "doctor connectivity check");
-      for (const provider of new Set(
-        Object.keys(c.projects).flatMap(key=>(Object.keys(roleSkills) as (keyof typeof roleSkills)[]).map(stage=>resolveRole(c,key,stage).provider)),
-      ))
-        await agentProvider(provider).check();
-      await command("git", ["var", "GIT_AUTHOR_IDENT"]);
       for (const p of Object.values(c.projects)) {
-        if (!(await worker.remote(p, p.base))) throw Error("Missing remote base " + p.base);
-        await command(c.container, ["image", "inspect", p.image]);
         await gh.api(["repos/" + p.repo]);
       }
       console.log(

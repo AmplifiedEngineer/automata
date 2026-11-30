@@ -1,4 +1,4 @@
-import {resolveRole,roleText,skillsRoot} from './roles.ts';
+import {resolveRole,roleText,roleSkills,skillsRoot} from './roles.ts';
 import type { Store } from "../journal/sqlite-journal.ts";
 import type { tracing } from "../telemetry/tracing.ts";
 import type { Config } from "../configuration/schema.ts";
@@ -10,6 +10,7 @@ import { cp, mkdtemp, realpath, mkdir, writeFile, readFile, rm, chmod, rename } 
 import { join, basename } from "node:path";
 import { checkProse } from "../../domain/public-text.ts";
 import { command, digest, limited, withCommandTicket } from "../runtime/process.ts";
+import { Semaphore } from "../runtime/semaphore.ts";
 
 const skills = [
   "plan",
@@ -93,11 +94,13 @@ export class Worker implements Workspace {
   ticket = new AsyncLocalStorage<string>();
   history?: Store;
   telemetry?: ReturnType<typeof tracing>;
+  checkSlots: Semaphore;
   loadPolicy:()=>Promise<Config>;
   constructor(c, history?: Store, telemetry?: ReturnType<typeof tracing>, loadPolicy:()=>Promise<Config>=async()=>c) {
     this.history = history;
     this.telemetry = telemetry;
     this.c = c;this.loadPolicy=loadPolicy;
+    this.checkSlots = new Semaphore(c.maxConcurrentChecks ?? 1);
     this.repoLocks = new Map();
     this.project = new AsyncLocalStorage();
   }
@@ -117,6 +120,29 @@ export class Worker implements Workspace {
   }
   async validate() {
     await Promise.all(skills.map(s=>readFile(join(skillsRoot,s,'SKILL.md'),'utf8')));
+  }
+  async preflight() {
+    await this.validate();
+    const policy = await this.loadPolicy();
+    const providers = new Set(
+      Object.keys(policy.projects).flatMap((project) =>
+        (Object.keys(roleSkills) as (keyof typeof roleSkills)[]).map((stage) => resolveRole(policy, project, stage).provider),
+      ),
+    );
+    await Promise.all([...providers].map((provider) => agentProvider(provider).check()));
+    await command(this.c.container, ["info"], { timeout: 15000 });
+    await Promise.all([...new Set(Object.values(policy.projects).map((project) => project.image))].map((image) =>
+      command(this.c.container, ["image", "inspect", image], { timeout: 15000 }),
+    ));
+    await command("git", ["var", "GIT_AUTHOR_IDENT"]);
+    const missing = await Promise.all(Object.entries(policy.projects).map(async ([key, project]) =>
+      (await this.remote(project, project.base)) ? null : key + ":" + project.base,
+    ));
+    const missingBase = missing.find(Boolean);
+    if (missingBase) throw Error("Missing remote base " + missingBase);
+  }
+  get checkCapacity() {
+    return { active: this.checkSlots.activeCount, waiting: this.checkSlots.waitingCount, capacity: this.checkSlots.capacity };
   }
   async agent<S extends keyof Stages>(
     stage: S,
@@ -399,6 +425,9 @@ export class Worker implements Workspace {
     return (await git(w.dir, ["rev-parse", "HEAD"])).out;
   }
   async checks(job, w, sha) {
+    return this.checkSlots.run(() => this.executeChecks(job, w, sha));
+  }
+  async executeChecks(job, w, sha) {
     const p = this.c.projects[job.project];
     const tmp = await mkdtemp(join(this.c.stateDir, "check-"));
     const archive = join(tmp, "source.tar");

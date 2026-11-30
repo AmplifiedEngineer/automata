@@ -237,7 +237,7 @@ export async function fixture(t, authority = "standing") {
     jira,
     memory,
     control(kind, text) {
-      return store.recordCommand(key, {
+      return store.recordOperatorCommand(key, {
         kind,
         ...(text === undefined ? {} : { text }),
         token: crypto.randomUUID(),

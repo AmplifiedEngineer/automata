@@ -6,6 +6,7 @@ import { Workstream } from "../domain/workstream.ts";
 import { checkProse } from "../domain/public-text.ts";
 import { digest, limited } from "../domain/identity.ts";
 import { inputs, event } from "../domain/discussion.ts";
+import { needsOperatorAction, retryAfterMs, retryDelayMs } from "../domain/retry-policy.ts";
 
 const approvalLine = /^approve plan (?:[a-f0-9]{16}|[1-9]\d*)$/i;
 const isIssue = (target) => target === "issue" || target === "jira"; // Existing Jira journals use the earlier channel.
@@ -747,6 +748,16 @@ export class Engine {
       this.save(j, "discovered");
     }
     for (const j of jobs.values()) {
+      const control = this.journal.control(j.key);
+      if (j.blocked && control.retryRevision > (j.retryThrough ?? 0)) {
+        j.blocked = false;
+        j.blockedReason = undefined;
+        j.errors = 0;
+        j.retryAfter = 0;
+        j.retryThrough = control.retryRevision;
+        this.save(j, "operator-retry", { retryRevision: control.retryRevision });
+      }
+      if (j.blocked) continue;
       if ((j.terminal && !j.cleanup) || j.retryAfter > Date.now() || this.active.has(j.key))
         continue;
       this.queue.set(j.key, j);
@@ -801,12 +812,21 @@ export class Engine {
       }
     } catch (err) {
       j.errors = (j.errors ?? 0) + 1;
-      j.retryAfter = Date.now() + Math.min(900000, 5000 * 2 ** Math.min(j.errors, 8));
-      this.save(j, "error", {
-        message: limited(err.message, 3000),
+      const message = limited(err.message, 3000);
+      const blocked = needsOperatorAction(err);
+      const control = this.journal.control(j.key);
+      const delay = retryAfterMs(err) ?? retryDelayMs(j.errors);
+      j.blocked = blocked;
+      j.blockedReason = blocked ? message : undefined;
+      j.retryThrough = blocked ? control.retryRevision : j.retryThrough;
+      j.retryAfter = blocked ? 0 : Date.now() + delay;
+      this.save(j, blocked ? "blocked" : "error", {
+        message,
+        category: blocked ? "operator-action" : "transient",
+        delayMs: blocked ? null : delay,
         retryAfter: j.retryAfter,
       });
-      console.error(j.key + ": " + err.message);
+      console.error(j.key + ": " + message + (blocked ? " (operator action required; use /retry after fixing it)" : " (retry scheduled)"));
     }
   }
 }

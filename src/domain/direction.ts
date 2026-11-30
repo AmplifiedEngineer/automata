@@ -1,5 +1,5 @@
 export type OperatorCommand =
-  | { kind: "pause" | "resume"; token: string }
+  | { kind: "pause" | "resume" | "retry"; token: string }
   | { kind: "context" | "request"; token: string; text: string };
 export interface Direction {
   id: number;
@@ -9,6 +9,7 @@ export interface Direction {
 export interface ControlState {
   paused: boolean;
   revision: number;
+  retryRevision: number;
   notes: Direction[];
 }
 export interface CommandJournal {
