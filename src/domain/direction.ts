@@ -12,6 +12,6 @@ export interface ControlState {
   notes: Direction[];
 }
 export interface CommandJournal {
-  recordCommand(key: string, input: OperatorCommand): ControlState;
+  recordOperatorCommand(key: string, input: OperatorCommand): ControlState;
   control(key: string): ControlState;
 }

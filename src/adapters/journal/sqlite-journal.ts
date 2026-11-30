@@ -118,7 +118,7 @@ export class Store {
       notes: direction.parse(notes),
     };
   }
-  recordCommand(key: string, input: OperatorCommand, nested=false) {
+  recordOperatorCommand(key: string, input: OperatorCommand, nested=false) {
     const { kind, token } = input;
     const text = "text" in input ? input.text : "";
     if(!nested)this.db.exec("BEGIN IMMEDIATE");
