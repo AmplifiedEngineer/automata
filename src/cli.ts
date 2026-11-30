@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { z } from "zod";
 import { configuration } from "./adapters/configuration/libsql-config.ts";
+import type { Config } from "./adapters/configuration/schema.ts";
 import { Github } from "./adapters/issues/github-jira-api.ts";
 import { createTracker, identity } from "./adapters/issues/issue-trackers.ts";
 import { Engine } from "./application/workstreams.ts";
@@ -22,18 +23,21 @@ import { openDashboard } from "./adapters/operations/dashboard.ts";
 import { agentProvider } from "./adapters/agents/coding-agents.ts";
 import { command } from "./adapters/runtime/process.ts";
 import { runRunnerCommand } from "./adapters/github-actions/sidecar.ts";
+import { runSetupWizard } from "./adapters/operations/setup-wizard.ts";
+import { access } from "node:fs/promises";
 
 async function main() {
   const [cmd = "help", key, ...words] = process.argv.slice(2);
   process.umask(0o077);
   if (cmd === "help") {
     console.log(
-      "Commands: service install|start|stop|restart|status|uninstall, config import FILE, runner serve|dispatch OWNER/REPO REF TASK, run, once, web, status, doctor, history TICKET, ask TICKET QUESTION, pause|resume TICKET, context|request TICKET TEXT",
+      "Commands: setup, service install|start|stop|restart|status|uninstall, config import FILE, runner serve|dispatch OWNER/REPO REF TASK, run, once, web, status, doctor, history TICKET, ask TICKET QUESTION, pause|resume TICKET, context|request TICKET TEXT",
     );
     return;
   }
   z.enum([
     "service",
+    "setup",
     "config",
     "run",
     "once",
@@ -48,21 +52,31 @@ async function main() {
     "request",
     "runner",
   ]).parse(cmd);
+  const path = process.env.AE_CONFIG ?? "config.json";
+  const configExists = async () => { try { await access(path); return true; } catch (error) { if (error.code === "ENOENT") return false; throw error; } };
+  if (cmd === "setup") return runSetupWizard(path);
+  if (cmd === "run" && !(await configExists())) return runSetupWizard(path);
+  if (cmd !== "runner" && !(await configExists()))
+    throw Error("No config.json was found. Run `npm start` or `npm run setup` to open the first-run setup wizard.");
   if (cmd === "service") return service(key);
   if (cmd === "runner") return runRunnerCommand(key, ...words);
-  const path = process.env.AE_CONFIG ?? "config.json";
   if (cmd === "config") {
     if (key !== "import" || words.length !== 1) throw Error("Use config import TENANT.json");
     const c = await configuration(path, { importFile: words[0] });
     console.log("Saved settings for " + c.tenant);
     return;
   }
-  const c = await configuration(path, {
-      readCache: ["web", "status", "history", "pause", "resume", "context", "request"].includes(
-        cmd,
-      ),
-    }),
-    store = new Store(c.stateDir),
+  let c: Config;
+  try {
+    c = await configuration(path, {
+      readCache: ["web", "status", "history", "pause", "resume", "context", "request"].includes(cmd),
+    });
+  } catch (error) {
+    if (cmd === "run" && /no configuration|no such table: tenants|Run config import with a tenant definition/i.test(error.message))
+      return runSetupWizard(path);
+    throw error;
+  }
+  const store = new Store(c.stateDir),
     memory = new Liam(c);
   const telemetry = tracing();
   const worker = new Worker(c, store, telemetry,()=>configuration(path)),

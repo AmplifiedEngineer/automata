@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Set up AE Workbench</title>
+  <style>
+    :root{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#17212f;background:#f5f7fa;font-synthesis:none;text-rendering:optimizeLegibility;--ink:#17212f;--muted:#687789;--line:#e1e7ee;--blue:#345be8;--blue-dark:#2448cf;--soft:#edf2ff;--green:#147a56;--shadow:0 24px 70px #1b2e4a12}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:36px 18px;background:radial-gradient(ellipse at 50% -20%,#dce7ff 0,transparent 55%),#f5f7fa}.shell{width:min(760px,100%);background:#fff;border:1px solid #e7ebf1;border-radius:22px;box-shadow:var(--shadow);overflow:hidden}.top{padding:30px 38px 0}.brand{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:700;letter-spacing:.02em}.mark{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:#182842;color:#fff;font-size:13px}.eyebrow{margin:27px 0 8px;color:var(--blue);font-size:11px;font-weight:750;letter-spacing:.14em;text-transform:uppercase}h1{margin:0;font-size:28px;letter-spacing:-.035em;line-height:1.2}header p{max-width:590px;margin:10px 0 0;color:var(--muted);font-size:14px;line-height:1.6}.steps{display:flex;gap:7px;margin:25px 0 0}.step{flex:1;height:4px;background:#e8edf4;border-radius:8px}.step.on{background:var(--blue)}.step-label{display:flex;justify-content:space-between;margin-top:9px;color:#8591a0;font-size:11px}.step-label b{color:#3d4c5e;font-weight:650}.content{padding:28px 38px 34px}.pane{display:none}.pane.active{display:block}.section-title{margin:0 0 5px;font-size:17px;letter-spacing:-.02em}.section-note{margin:0 0 22px;color:var(--muted);font-size:13px;line-height:1.5}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.field{display:flex;flex-direction:column;gap:7px;margin-bottom:16px}.field.full{grid-column:1/-1}.field label{font-size:12px;font-weight:650;color:#334155}.field small{font-size:11px;line-height:1.45;color:#788698}.field input,.field select{width:100%;height:42px;padding:0 12px;border:1px solid #dce3eb;border-radius:9px;background:white;color:var(--ink);font:inherit;font-size:13px;outline:0}.field input:focus,.field select:focus{border-color:#6f8af0;box-shadow:0 0 0 3px #345be81a}.hidden{display:none!important}.advanced{margin:2px 0 17px;border:1px solid var(--line);border-radius:11px;padding:0 14px}.advanced summary{padding:13px 0;cursor:pointer;font-size:12px;font-weight:650;color:#435164}.advanced .grid{padding-top:4px}.callout{display:flex;gap:10px;margin:6px 0 20px;padding:12px 14px;border-radius:10px;background:#f4f7fb;color:#56667a;font-size:12px;line-height:1.5}.callout .dot{color:var(--blue);font-size:16px}.actions{display:flex;align-items:center;justify-content:space-between;margin-top:24px;padding-top:18px;border-top:1px solid #edf0f4}.actions .right{display:flex;gap:9px}.button{height:40px;padding:0 16px;border:1px solid #dce3eb;border-radius:9px;background:#fff;color:#334155;font:inherit;font-size:13px;font-weight:650;cursor:pointer}.button:hover{background:#f8fafc}.button.primary{border-color:var(--blue);background:var(--blue);color:#fff}.button.primary:hover{background:var(--blue-dark)}.button:disabled{opacity:.55;cursor:wait}.notice{min-height:20px;margin:12px 0 0;color:#b42318;font-size:12px}.done{display:none;padding:24px 0 6px}.done.show{display:block}.done h2{margin:0 0 10px;color:var(--green);font-size:21px}.done p{color:var(--muted);font-size:13px;line-height:1.65}.done pre{overflow:auto;padding:13px;border-radius:9px;background:#f4f6f9;color:#344256;font:12px/1.6 ui-monospace,SFMono-Regular,monospace}.footer{padding:14px 38px;border-top:1px solid #edf0f4;color:#8490a0;font-size:11px}
+    @media(max-width:600px){body{padding:12px}.shell{border-radius:16px}.top{padding:24px 22px 0}.content{padding:24px 22px}.footer{padding:13px 22px}.grid{grid-template-columns:1fr;gap:0}.field.full{grid-column:auto}h1{font-size:24px}.step-label span{max-width:80px}.actions{align-items:flex-end}}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <div class="top">
+      <div class="brand"><span class="mark">AE</span><span>AMPLIFIED ENGINEER <span style="color:#96a1ae;font-weight:500">/ WORKBENCH</span></span></div>
+      <header><div class="eyebrow">First-run setup</div><h1>Let’s get your workbench ready.</h1><p>Choose where tickets come from, connect a repository, and assign an agent to each stage. This wizard stores settings locally and never asks for access tokens.</p></header>
+      <div class="steps" aria-hidden="true"><span class="step on"></span><span class="step"></span><span class="step"></span></div>
+      <div class="step-label"><b id="stepLabel">1 · Issue tracker</b><span>About 2 minutes</span></div>
+    </div>
+    <div class="content">
+      <form id="setupForm">
+        <section class="pane active" data-pane="0">
+          <h2 class="section-title">Where do you track work?</h2><p class="section-note">Pick a tracker and the status or label that should start an autonomous workstream.</p>
+          <div class="grid">
+            <div class="field"><label for="tracker">Issue tracker</label><select id="tracker" name="tracker"><option value="jira">Jira Cloud</option><option value="linear">Linear</option><option value="github">GitHub Issues</option></select></div>
+            <div class="field" id="jiraUrlField"><label for="trackerUrl">Jira site URL</label><input id="trackerUrl" name="trackerUrl" type="url" placeholder="https://your-team.atlassian.net"><small>Use your site's base URL.</small></div>
+            <div class="field full"><label for="status">Status or GitHub label</label><input id="status" name="status" value="In Progress" required maxlength="100"><small>Tickets assigned to your authenticated account in this state or with this label are picked up.</small></div>
+          </div>
+          <div class="callout"><span class="dot">●</span><span>Credentials stay in your local <code>.env</code> file. GitHub authentication uses <code>gh auth</code>.</span></div>
+        </section>
+        <section class="pane" data-pane="1">
+          <h2 class="section-title">Which repository should it work on?</h2><p class="section-note">The project key identifies issues in the harness. For Jira, use the Jira project key; for Linear, use the team key.</p>
+          <div class="grid">
+            <div class="field"><label for="projectKey">Project or team key</label><input id="projectKey" name="projectKey" placeholder="CLIP" pattern="[A-Z][A-Z0-9_]*" required><small>Uppercase letters, numbers and underscores.</small></div>
+            <div class="field"><label for="repo">Code repository</label><input id="repo" name="repo" placeholder="your-org/your-repo" pattern="[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+" required></div>
+            <div class="field"><label for="issueRepo">Issue repository <span style="color:#8a96a5;font-weight:400">optional</span></label><input id="issueRepo" name="issueRepo" placeholder="Defaults to code repository" pattern="[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"></div>
+            <div class="field"><label for="base">Base branch</label><input id="base" name="base" value="main" required></div>
+            <div class="field"><label for="image">Verification container image</label><input id="image" name="image" value="oven/bun:1" required><small>Use the toolchain image your checks need.</small></div>
+            <div class="field"><label for="checkCommand">Test command</label><input id="checkCommand" name="checkCommand" value="bun test" required><small>Arguments are passed directly; no shell is used.</small></div>
+          </div>
+        </section>
+        <section class="pane" data-pane="2">
+          <h2 class="section-title">Choose the agent for each stage.</h2><p class="section-note">You can change these assignments later without restarting an active workstream.</p>
+          <div class="grid">
+            <div class="field"><label for="planProvider">Planner</label><select id="planProvider" name="planProvider"><option value="codex">Codex CLI</option><option value="claude">Claude Code CLI</option></select></div>
+            <div class="field"><label for="implementProvider">Implementer</label><select id="implementProvider" name="implementProvider"><option value="claude">Claude Code CLI</option><option value="codex">Codex CLI</option></select></div>
+            <div class="field"><label for="reviewProvider">Reviewer</label><select id="reviewProvider" name="reviewProvider"><option value="codex">Codex CLI</option><option value="claude">Claude Code CLI</option></select></div>
+            <div class="field"><label for="writeProvider">Writer</label><select id="writeProvider" name="writeProvider"><option value="claude">Claude Code CLI</option><option value="codex">Codex CLI</option></select></div>
+            <div class="field"><label for="askProvider">Q&amp;A agent</label><select id="askProvider" name="askProvider"><option value="codex">Codex CLI</option><option value="claude">Claude Code CLI</option></select></div>
+            <div class="field"><label for="container">Container runtime</label><select id="container" name="container"><option value="podman">Podman</option><option value="docker">Docker</option></select></div>
+            <div class="field"><label for="maxParallelWorkstreams">Parallel workstreams</label><input id="maxParallelWorkstreams" name="maxParallelWorkstreams" type="number" min="1" max="32" value="2" required></div>
+          </div>
+          <details class="advanced"><summary>Advanced storage settings</summary><div class="grid">
+            <div class="field"><label for="tenant">Tenant ID</label><input id="tenant" name="tenant" value="default" pattern="[a-z0-9][a-z0-9_-]{0,47}" required></div>
+            <div class="field"><label for="registryUrl">Configuration database</label><input id="registryUrl" name="registryUrl" value="file:./configuration.db" required><small>Use a local file or hosted Turso URL. For Turso, set TURSO_AUTH_TOKEN before opening this wizard.</small></div>
+            <div class="field"><label for="stateDir">Local state directory</label><input id="stateDir" name="stateDir" value="./var" required></div>
+            <div class="field"><label for="dashboardPort">Dashboard port</label><input id="dashboardPort" name="dashboardPort" type="number" min="1" max="65535" value="4781" required></div>
+          </div></details>
+          <div class="callout"><span class="dot">●</span><span>Plan and verification settings are validated before saving. You’ll get a short checklist for credentials and CLI logins after setup.</span></div>
+        </section>
+        <div class="actions"><button class="button" type="button" id="back" disabled>Back</button><div class="right"><button class="button primary" type="button" id="next">Continue</button><button class="button primary hidden" type="submit" id="finish">Save configuration</button></div></div>
+        <p class="notice" id="notice" role="status" aria-live="polite"></p>
+      </form>
+      <section class="done" id="done" aria-live="polite"><h2>Configuration saved.</h2><p>The local database and private <code>.env</code> file are ready. Finish authentication, then start the worker.</p><pre id="nextSteps"></pre></section>
+    </div>
+    <div class="footer">Runs on this computer only · Tokens are never submitted by this page</div>
+  </main>
+<script>
+(() => {
+  const form=document.querySelector('#setupForm'), panes=[...document.querySelectorAll('.pane')], bars=[...document.querySelectorAll('.step')], label=document.querySelector('#stepLabel'), notice=document.querySelector('#notice');
+  const labels=['1 · Issue tracker','2 · Repository','3 · Agents & settings'];let step=0;
+  function render(){panes.forEach((p,i)=>p.classList.toggle('active',i===step));bars.forEach((b,i)=>b.classList.toggle('on',i<=step));label.textContent=labels[step];document.querySelector('#back').disabled=step===0;document.querySelector('#next').classList.toggle('hidden',step===panes.length-1);document.querySelector('#finish').classList.toggle('hidden',step!==panes.length-1);notice.textContent='';}
+  document.querySelector('#tracker').addEventListener('change',e=>{const jira=e.target.value==='jira';document.querySelector('#jiraUrlField').classList.toggle('hidden',!jira);document.querySelector('#trackerUrl').required=jira;document.querySelector('#status').value=e.target.value==='github'?'In Progress':e.target.value==='linear'?'In Progress':'In Progress';});
+  document.querySelector('#next').addEventListener('click',()=>{const fields=[...panes[step].querySelectorAll('input,select')];for(const f of fields){if(f.closest('.hidden')||f.disabled)continue;if(!f.checkValidity()){f.reportValidity();return;}}step=Math.min(step+1,panes.length-1);render();});
+  document.querySelector('#back').addEventListener('click',()=>{step=Math.max(step-1,0);render();});
+  form.addEventListener('submit',async e=>{e.preventDefault();notice.textContent='';const button=document.querySelector('#finish');button.disabled=true;button.textContent='Saving…';const data=Object.fromEntries(new FormData(form));for(const n of ['maxParallelWorkstreams','dashboardPort'])data[n]=Number(data[n]);if(!data.issueRepo)delete data.issueRepo;try{const res=await fetch('/api/setup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});const result=await res.json();if(!res.ok)throw Error(result.error||'Could not save setup.');form.classList.add('hidden');document.querySelector('#done').classList.add('show');const lines=[];if(data.tracker==='jira')lines.push('Add JIRA_EMAIL and JIRA_API_TOKEN to .env');if(data.tracker==='linear')lines.push('Add LINEAR_API_KEY to .env');if(data.tracker==='github')lines.push('Run: gh auth login');lines.push('Authenticate the selected agent CLIs (codex login / claude auth login)');lines.push('Run: npm start');document.querySelector('#nextSteps').textContent=lines.join('\n');}catch(err){notice.textContent=err.message;button.disabled=false;button.textContent='Save configuration';}});
+})();
+</script>
+</body>
+</html>

@@ -97,7 +97,7 @@ export async function service(action) {
     throw Error("Supported supervisors are launchd and systemd user services");
   const cwd = process.cwd(),
     config = resolve(process.env.AE_CONFIG ?? "config.json"),
-    envFile = resolve(process.env.AE_ENV_FILE ?? "credentials.env");
+    envFile = resolve(process.env.AE_ENV_FILE ?? ".env");
   const { tenant } = bootstrap.parse(JSON.parse(await readFile(config, "utf8")));
   const jobs = definitions({
     tenant,

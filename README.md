@@ -4,36 +4,36 @@ A local TypeScript service that delivers an assigned issue to a GitHub pull requ
 
 ## Run it
 
-Bun is the required JavaScript runtime and package manager; `bun.lock` is committed, and `bun install --frozen-lockfile` installs the exact locked dependencies. The project pins Bun 1.4.5 in `mise.toml` and `package.json`. With mise, run `mise install`; use `mise exec -- bun …` or initialise mise in your shell so its shims precede Homebrew in `PATH`. Otherwise, `which bun` can continue to resolve to Homebrew. Also install Git, GitHub CLI, Podman or Docker, and your selected coding CLI. Start the container runtime. Use the commands below from the extracted project directory. Edit both example configurations before starting a live worker.
+Bun is the required JavaScript runtime and package manager; `bun.lock` is committed, and `bun install --frozen-lockfile` installs the locked dependencies. The project pins Bun 1.4.5 in `mise.toml` and `package.json`. With mise, run `mise install`; use `mise exec -- bun …` or initialise mise in your shell so its shims precede Homebrew in `PATH`. Otherwise, `which bun` can continue to resolve to Homebrew.
+
+Install Git, GitHub CLI, Podman or Docker, and the coding CLI(s) you plan to use. Start the container runtime, then run:
 
 ```sh
 bun install --frozen-lockfile
-cp config.example.json config.json
-cp tenant.example.json tenant.json
-touch credentials.env && chmod 600 credentials.env
 gh auth login
 gh auth setup-git
-# Choose the CLI enabled for your project
 codex login
 # or: claude auth login
+npm start
 ```
 
-Set a Git author name and email. Populate the credentials file for your tracker. Set the project repository, base branch, check commands and test image in `tenant.json`. Pull the image before starting the worker. Install Liam using the steps below, then run:
+On first run, `npm start` opens a local browser wizard. It creates `config.json`, initialises the project settings database, and writes a private `.env` template. The wizard asks for the tracker, project, verification command, container runtime, agent for each workflow stage, and concurrency. It binds to loopback only. You can also open it with `npm run setup`.
+
+Add the requested tracker credentials to `.env`, set a Git author name and email, and pull the verification image selected in the wizard. Then run `npm start` again. For a local Jira configuration, `.env` needs `JIRA_EMAIL` and `JIRA_API_TOKEN`; for Linear, it needs `LINEAR_API_KEY`. GitHub uses `gh auth`. Authenticate each configured agent CLI before starting live work. Then install and check the supervisors:
 
 ```sh
-bun --env-file=credentials.env src/cli.ts config import tenant.json
-bun --env-file=credentials.env src/cli.ts doctor
+bun src/cli.ts doctor
 bun src/cli.ts service install
 bun src/cli.ts service status
 ```
 
 Open **http://127.0.0.1:4781**. Select a ticket to view its checkpoint, questions, worktree, PR and event history. **Controls** pauses or resumes one ticket and records direction. **Ask a question** queries journal evidence and long-term memory. The dashboard can display local state and accept control commands while the worker is stopped.
 
-`service install` installs and starts two per-user launchd jobs on macOS, or two systemd user units on Linux. macOS user agents run while the account is logged in. Both supervisors restart failed processes. Use `service stop`, `start`, `restart` and `uninstall` for the pair. Installation captures the current executable, working directory, PATH, credential file path and optional LIAM_CONFIG. Set `AE_CONFIG` and `AE_ENV_FILE` to select different files. For a foreground session, use `bun --env-file=credentials.env src/cli.ts run` and `bun --env-file=credentials.env src/cli.ts web` in separate terminals. `once` runs one live polling cycle.
+`service install` installs and starts two per-user launchd jobs on macOS, or two systemd user units on Linux. macOS user agents run while the account is logged in. Both supervisors restart failed processes. Use `service stop`, `start`, `restart` and `uninstall` for the pair. Installation captures the current executable, working directory, PATH, `.env` file path and optional LIAM_CONFIG. Set `AE_CONFIG` and `AE_ENV_FILE` to select different files. For a foreground session, use `bun src/cli.ts run` and `bun src/cli.ts web` in separate terminals; Bun loads `.env` automatically. `once` runs one live polling cycle.
 
 ## Configuration and credentials
 
-The bootstrap file selects a tenant, state directory and configuration database. Project routes, plan authority, agent provider, concurrency and poll settings live in libSQL. The example uses `file:./configuration.db`. For hosted Turso set `registryUrl` to your `libsql://…turso.io` URL and supply `TURSO_AUTH_TOKEN` in the process environment. An import transaction replaces one tenant's project definitions. Stage provider and role instructions are loaded at each invocation. Restart the worker and dashboard for changes to other workflow settings. Use a distinct dashboard port per tenant on a shared host. A previous single-tenant Jira configuration seeds the default tenant once and can reuse its existing journal.
+The bootstrap file selects a tenant, state directory and configuration database. Project routes, plan authority, agent provider, concurrency and poll settings live in libSQL. The example uses `file:./configuration.db`. For hosted Turso set `registryUrl` to your `libsql://…turso.io` URL and supply `TURSO_AUTH_TOKEN` in the process environment before opening the setup wizard. An import transaction replaces one tenant's project definitions. Stage provider and role instructions are loaded at each invocation. Restart the worker and dashboard for changes to other workflow settings. Use a distinct dashboard port per tenant on a shared host. A previous single-tenant Jira configuration seeds the default tenant once and can reuse its existing journal.
 
 | Issue source | Tenant tracker setting | Selection and credentials |
 | --- | --- | --- |
@@ -201,6 +201,6 @@ The release bundles the eight Amplified Engineer skills, their workflows, templa
 
 Configure `stages` on a tenant or project in the import JSON. Allowed stage names are `plan`, `implement`, `review`, `write` and `ask`. Each accepts a `provider` and additional trusted `instructions`. Provider precedence is project stage, tenant stage, project default, then tenant default. Instructions combine tenant and project guidance with the built-in role.
 
-Edit the stage settings and run `bun --env-file=credentials.env src/cli.ts config import tenant.json` while a ticket is active. The next invocation reads the committed libSQL settings. An invocation already running finishes with the role and provider it started with. With a shared registry the update applies to all workers using that tenant and project. Use Conversation to steer the requirements of an individual ticket.
+Edit the stage settings and run `bun src/cli.ts config import tenant.json` while a ticket is active. The next invocation reads the committed libSQL settings. An invocation already running finishes with the role and provider it started with. With a shared registry the update applies to all workers using that tenant and project. Use Conversation to steer the requirements of an individual ticket.
 
 The harness passes trusted role instructions through Codex's developer-instruction configuration or Claude Code's appended system prompt. The user prompt carries ticket context, steering, the approved plan, available evidence and recalled Liam lessons. The plan is checkpointed locally before implementation. The reviewer receives the plan, candidate and verification evidence. The daemon retains authority over publication, retries and approvals.
