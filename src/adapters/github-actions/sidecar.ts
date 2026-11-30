@@ -1,5 +1,5 @@
 import { createPrivateKey, createPublicKey, createVerify, randomBytes, sign } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { Database as DatabaseSync } from "bun:sqlite";
 import { readFile, mkdir } from "node:fs/promises";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";

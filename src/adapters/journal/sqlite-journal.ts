@@ -5,7 +5,7 @@ import { key as ticketKey, repo as repository } from "../configuration/schema.ts
 import type { WorkstreamState } from "../../domain/model.ts";
 import type { OperatorCommand, ControlState } from "../../domain/direction.ts";
 type JournalEvent = { id: number; at: string; body: string; kind: string };
-import { DatabaseSync } from "node:sqlite";
+import { Database as DatabaseSync } from "bun:sqlite";
 import { join } from "node:path";
 
 import { randomUUID } from "node:crypto";
@@ -159,7 +159,7 @@ export class Store {
         for(const f of m.files)this.db.prepare('INSERT INTO uploads(message,name,type,bytes) VALUES(?,?,?,?)').run(id,f.name,f.type,Buffer.from(f.base64,'base64'));
         if(m.kind!=='ask'){
           const text=m.text||'See attached files.';
-          this.recordCommand(ticket,m.kind==='pause'||m.kind==='resume'?{kind:m.kind,token:m.token}:{kind:m.kind,token:m.token,text},true);
+          this.recordOperatorCommand(ticket,m.kind==='pause'||m.kind==='resume'?{kind:m.kind,token:m.token}:{kind:m.kind,token:m.token,text},true);
         }
       }
       this.db.exec('COMMIT');

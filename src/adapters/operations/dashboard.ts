@@ -1,5 +1,5 @@
 import {message} from '../journal/message-schema.ts';
-import {DatabaseSync} from 'node:sqlite';
+import {Database as DatabaseSync} from 'bun:sqlite';
 import type { AddressInfo } from "node:net";
 import { controlWorkstream } from "../../application/control.ts";
 import { controlCommand, question as askRequest } from "./message-schema.ts";

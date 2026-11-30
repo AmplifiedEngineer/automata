@@ -2,7 +2,7 @@ import { z } from "zod";
 import { rpc } from "./schema.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { DatabaseSync } from "node:sqlite";
+import { Database as DatabaseSync } from "bun:sqlite";
 import { join } from "node:path";
 import { digest } from "../runtime/process.ts";
 

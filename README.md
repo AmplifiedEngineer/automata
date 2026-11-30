@@ -4,7 +4,7 @@ A local TypeScript service that delivers an assigned issue to a GitHub pull requ
 
 ## Run it
 
-Bun is the required JavaScript runtime and package manager; `bun.lock` is committed, and `bun install --frozen-lockfile` installs the exact locked dependencies. Also install Git, GitHub CLI, Podman or Docker, and your selected coding CLI. Start the container runtime. Use the commands below from the extracted project directory. Edit both example configurations before starting a live worker.
+Bun is the required JavaScript runtime and package manager; `bun.lock` is committed, and `bun install --frozen-lockfile` installs the exact locked dependencies. The project pins Bun 1.4.5 in `mise.toml` and `package.json`. With mise, run `mise install`; use `mise exec -- bun …` or initialise mise in your shell so its shims precede Homebrew in `PATH`. Otherwise, `which bun` can continue to resolve to Homebrew. Also install Git, GitHub CLI, Podman or Docker, and your selected coding CLI. Start the container runtime. Use the commands below from the extracted project directory. Edit both example configurations before starting a live worker.
 
 ```sh
 bun install --frozen-lockfile
@@ -59,6 +59,8 @@ Context records a fact or constraint. A side request asks for a change to the ti
 ## Architecture and durable workflow
 
 The **Workstream** aggregate owns the lifecycle of one ticket. Its state machine covers planning, optional approval, implementation, checks, self-review, publication, and acknowledgement or clarification. A failed check or blocking self-review feeds the implementation repair loop. Operator pause is independent of the checkpoint, so pausing at review preserves the candidate and the passing checks.
+
+The harness runs on Bun and uses Bun’s native `bun:sqlite` driver for its local journals and locks. Remaining `node:` imports are compatibility APIs supported by Bun, retained where their established process, stream, filesystem or cryptographic semantics are useful.
 
 | Layer | Code | Responsibility |
 | --- | --- | --- |

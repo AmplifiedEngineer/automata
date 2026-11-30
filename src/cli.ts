@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
 import { controlWorkstream } from "./application/control.ts";
 import { controlCommand } from "./adapters/operations/message-schema.ts";
-import { DatabaseSync } from "node:sqlite";
+import { Database as DatabaseSync } from "bun:sqlite";
 import { join } from "node:path";
 import { once } from "node:events";
 import { z } from "zod";
