@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { digest } from "../runtime/process.ts";
 
 const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const RPC_TIMEOUT_MS = 45000;
+const RPC_TIMEOUT_MS = 12000;
 const MAX_CONTEXT = 16000;
 
 export function repoScope(repo) {

@@ -9,6 +9,7 @@ const wizardInput = z.strictObject({
   tenant: tenantId.default("default"),
   registryUrl: z.string().trim().min(6).default("file:./configuration.db"),
   stateDir: z.string().trim().min(1).default("./var/jira"),
+  liamBinary: z.string().trim().min(1).optional(),
   container: z.enum(["docker", "podman"]).default("podman"),
   dashboardPort: z.coerce.number().int().min(1).max(65535).default(4781),
   tracker: z.enum(["jira", "linear", "github"]),
@@ -87,6 +88,7 @@ function definitions(input: z.infer<typeof wizardInput>) {
     tenant: input.tenant,
     registryUrl: input.registryUrl,
     stateDir: input.stateDir,
+    ...(input.liamBinary ? { liamBinary: input.liamBinary } : {}),
     container: input.container,
     dashboardPort: input.dashboardPort,
   }, "bootstrap configuration");
@@ -96,6 +98,29 @@ function definitions(input: z.infer<typeof wizardInput>) {
 async function exists(path: string) {
   try { await access(path); return true; }
   catch (error) { if (error.code === "ENOENT") return false; throw error; }
+}
+
+async function detectLocalTools(host = "github.com") {
+  const bun = globalThis as typeof globalThis & { Bun?: { which?(name: string): string | null } };
+  const which = (name: string) => bun.Bun?.which?.(name) ?? null;
+  const [twg, acli, liamd, gh, codex, claude, podman, docker] = await Promise.all(
+    ["twg", "acli", "liamd", "gh", "codex", "claude", "podman", "docker"].map(which),
+  );
+  let githubAuthenticated = false;
+  if (gh) {
+    try {
+      const { command } = await import("../runtime/process.ts");
+      const result = await command(gh, ["auth", "status", "--hostname", host], { timeout: 3000, allow: [0, 1] });
+      githubAuthenticated = result.code === 0;
+    } catch { /* Authentication can be completed after setup. */ }
+  }
+  return {
+    tools: { twg, acli, liamd, gh, codex, claude, podman, docker },
+    githubAuthenticated,
+    recommendedTracker: twg || acli ? "jira" : gh ? "github" : "jira",
+    recommendedContainer: podman ? "podman" : docker ? "docker" : "podman",
+    recommendedProvider: codex && !claude ? "codex" : claude && !codex ? "claude" : null,
+  };
 }
 
 function setupEnv(tracker: string) {
@@ -138,6 +163,7 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
       tenant: boot.tenant,
       registryUrl: boot.registryUrl,
       stateDir: boot.stateDir,
+      ...(boot.liamBinary ? { liamBinary: boot.liamBinary } : {}),
       container: boot.container,
       dashboardPort: boot.dashboardPort,
       tracker: config.tracker.type,
@@ -247,8 +273,11 @@ export async function runSetupWizard(configPath: string) {
       const url = new URL(request.url);
       if (request.method === "GET" && ["/", "/setup"].includes(url.pathname))
         return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'" } });
-      if (request.method === "GET" && url.pathname === "/api/setup")
-        return Response.json(await previousSetup(absolute), { headers: { "cache-control": "no-store" } });
+      if (request.method === "GET" && url.pathname === "/api/setup") {
+        const saved = await previousSetup(absolute);
+        const detected = await detectLocalTools(String(saved.githubHost ?? "github.com"));
+        return Response.json({ saved, detected }, { headers: { "cache-control": "no-store" } });
+      }
       if (request.method === "POST" && url.pathname === "/api/setup") {
         if (request.headers.get("origin") !== `http://${host}` || request.headers.get("content-type")?.split(";")[0] !== "application/json")
           return Response.json({ error: "Same-origin JSON is required." }, { status: 403 });

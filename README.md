@@ -19,7 +19,7 @@ codex login
 npm start
 ```
 
-On first run, `npm start` opens a local browser wizard. It creates `config.json`, initialises the project settings database, and writes a private `.env` template. The wizard asks for the tracker, project, verification command, container runtime, agent for each workflow stage, and concurrency. It binds to loopback only. You can also open it with `npm run setup`.
+On first run, `npm start` opens a local browser wizard. It detects TWG, ACLI, `liamd`, `gh`, Codex, Claude Code, Podman and Docker, checks GitHub CLI authentication for the selected host, and preselects sensible local defaults. Detected tools are shown before saving; you still choose the tracker, organisation, repository and project details. It creates `config.json`, initialises the project settings database, and writes a private `.env` template. The wizard binds to loopback only. You can also open it with `npm run setup`.
 
 Stop the worker and dashboard before reconfiguring. Run `npm run setup` to replace the bootstrap and selected tenant/project configuration; the wizard pre-fills the current settings and preserves existing `.env` values. Changing trackers selects a separate state directory so each tracker keeps its own journal and worktrees. Restart the worker and dashboard after setup. The screen follows your system appearance by default; choose light or dark in the wizard to override it.
 
@@ -73,7 +73,7 @@ The harness runs on Bun and uses Bun’s native `bun:sqlite` driver for its loca
 | Issue adapters | `src/adapters/issues` | Jira, Linear, GitHub Issues and pull request integration |
 | Agent adapters | `src/adapters/agents` | Claude Code, Codex, role prompts and isolated Git worktrees |
 | Configuration | `src/adapters/configuration` | Zod contracts and Turso/libSQL tenant configuration |
-| Memory | `src/adapters/memory` | Liam process and MCP protocol |
+| Memory | `src/adapters/memory` | Liam MCP integration with local journal fallback |
 | Journal | `src/adapters/journal` | Durable SQLite workstream state, events and queued messages |
 | Operations | `src/adapters/operations` | Daemon, dashboard HTTP API, message validation and OS supervision |
 | Runtime and telemetry | `src/adapters/runtime`, `src/adapters/telemetry` | Managed subprocesses and OpenTelemetry |
@@ -81,7 +81,9 @@ The harness runs on Bun and uses Bun’s native `bun:sqlite` driver for its loca
 
 An SQLite transaction persists a ticket snapshot with its journal event. Operator commands use a separate transactional inbox, so a worker saving an older in-memory snapshot cannot overwrite newer direction. A repeat delivery with the same command ID is idempotent. An exclusive lock admits one worker per state directory. Liam handles scoped recall and learning. The local journal is authoritative for restart and delivery reconciliation. Back up the entire state directory, the registry and Liam's storage.
 
-### Install LIAM
+### Optional: install LIAM for shared semantic memory
+
+The workbench runs without LIAM using its local journal memory. Install LIAM when you want semantic recall and a shared memory store across separate harness state directories.
 
 Use the LIAM source revision in `pins.json`. Its workspace and daemon use Apache 2.0. The older `v0.1.1` daemon package declares AGPL-3.0-only. The instructions below build the pinned source using the upstream Rust toolchain. The daemon and CLI are separate programs from this project.
 
@@ -144,7 +146,7 @@ bun src/cli.ts ask YOUR-ORG/YOUR-REPO "Which review mistakes keep recurring?"
 
 Plans, failed checks, clarifications, self-reviews and verified corrections are exported to LIAM with `remember`. Each memory identifies its source ticket and journal event. Planning recalls related experience with `recall` and supplies it to implementation. Q&A also recalls from LIAM. Repository scopes separate unrelated projects. Ticket-specific Q&A includes recent journal evidence for the current operation. The writing and engineering standards take precedence over remembered observations.
 
-The export cursor advances only after LIAM acknowledges a write. Upgrading with the existing state directory backfills eligible historical events automatically. Each event has a stable subject for replay. An acknowledgement lost after a successful write can create another historical version of the same subject in LIAM. The current memory retains one subject identity. If LIAM is unavailable, unexported events remain queued and a plan that needs recall retries with backoff. The journal retains the full evidence for truncated memory excerpts. Back up the harness state and LIAM's event log and database.
+LIAM is optional at runtime. If `liamd` is missing or unavailable, the harness recalls relevant prior plans, repairs, completed changes and verified lessons from the local journal and continues the workstream. Unreviewed or pending lessons are excluded. The journal remains authoritative, and event exports stay queued; LIAM is retried with backoff and catches up after it returns. The `doctor` command reports `local-journal` when running in fallback mode. Back up the harness state directory for local memory and Liam's event log and database for the shared memory store.
 
 `bun run test:liam` runs an explicit live smoke test against the configured daemon. It records and recalls one diagnostic memory in a fresh diagnostics scope. `doctor` only negotiates tools and does not write a diagnostic memory.
 

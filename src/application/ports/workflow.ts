@@ -27,6 +27,7 @@ export interface Journal extends CommandJournal {
     key: string,
     limit?: number,
   ): Array<{ id: number; kind: string; at: string; body: string }>;
+  memoryEvents(repo: string, limit?: number): Array<{ id: number; key: string; kind: string; at: string; body: string }>;
 }
 export interface PullRequests {
   login: string;

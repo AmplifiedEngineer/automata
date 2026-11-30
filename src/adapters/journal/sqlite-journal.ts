@@ -293,6 +293,12 @@ export class Store {
       .all(key, n)
       .reverse() as unknown as JournalEvent[];
   }
+  memoryEvents(repo: string, n = 200) {
+    return this.db
+      .prepare("SELECT id,key,kind,at,body FROM events WHERE lower(repo)=lower(?) AND kind IN ('plan','repair','question','answer','lesson','completed-change','self-review','correction') ORDER BY id DESC LIMIT ?")
+      .all(repo, n)
+      .reverse() as Array<{ id: number; key: string; kind: string; at: string; body: string }>;
+  }
   close() {
     this.db.close();
   }

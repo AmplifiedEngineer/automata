@@ -16,6 +16,7 @@ import { Engine } from "./application/workstreams.ts";
 import { Worker } from "./adapters/agents/git-workspace.ts";
 import { Store } from "./adapters/journal/sqlite-journal.ts";
 import { Liam } from "./adapters/memory/liam.ts";
+import { LocalJournalMemory, ResilientMemory } from "./adapters/memory/resilient.ts";
 import { ask } from "./application/ask.ts";
 import { runDaemon } from "./adapters/operations/daemon.ts";
 import { service } from "./adapters/operations/service.ts";
@@ -77,7 +78,7 @@ async function main() {
     throw error;
   }
   const store = new Store(c.stateDir),
-    memory = new Liam(c);
+    memory = new ResilientMemory(new Liam(c), new LocalJournalMemory(store));
   const telemetry = tracing();
   const worker = new Worker(c, store, telemetry,()=>configuration(path)),
     gh = new Github(c.githubHost),
@@ -135,7 +136,7 @@ async function main() {
     if (me.isErr()) throw me.error.cause;
     store.bindTracker(tracker, c);
     if (cmd === "doctor") {
-      await memory.connect();
+      await memory.recall(Object.values(c.projects)[0].repo, "doctor connectivity check");
       for (const provider of new Set(
         Object.keys(c.projects).flatMap(key=>(Object.keys(roleSkills) as (keyof typeof roleSkills)[]).map(stage=>resolveRole(c,key,stage).provider)),
       ))
@@ -150,6 +151,7 @@ async function main() {
         JSON.stringify(
           {
             tracker: tracker.type,
+            memory: memory.mode,
             account: me.value,
             github: gh.login,
             eligible: (await tracker.discover()).map((i) => i.key),
