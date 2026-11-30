@@ -1,4 +1,4 @@
-import test from "node:test";
+import test from "bun:test";
 import { get as httpGet } from "node:http";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";

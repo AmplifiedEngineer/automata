@@ -3,19 +3,16 @@
   "version": "0.4.0",
   "private": true,
   "type": "module",
-  "engines": {
-    "node": ">=24.0.0"
-  },
   "scripts": {
     "start": "bun src/cli.ts run",
-    "test": "node --test",
-    "test:liam": "node src/check-liam.ts",
-    "build": "vp build",
-    "dev": "vp dev",
+    "test": "bun test",
+    "test:liam": "bun src/check-liam.ts",
+    "build": "bun run --bun vp build",
+    "dev": "bun run --bun vp dev",
     "web": "bun src/cli.ts web",
-    "bdd": "cucumber-js --import features/steps/workstream.mjs",
+    "bdd": "bun run --bun cucumber-js --import features/steps/workstream.mjs",
     "verify": "bun run typecheck && bun test && bun run bdd && bun run build",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.domain.json"
+    "typecheck": "bun run --bun tsc --noEmit && bun run --bun tsc -p tsconfig.domain.json"
   },
   "packageManager": "bun@1.4.5",
   "dependencies": {

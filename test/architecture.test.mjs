@@ -1,4 +1,4 @@
-import test from "node:test";
+import test from "bun:test";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";

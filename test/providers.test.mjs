@@ -1,4 +1,4 @@
-import test from "node:test";
+import test from "bun:test";
 import assert from "node:assert/strict";
 import { Jira, Github } from "../src/adapters/issues/github-jira-api.ts";
 import { inputs } from "../src/domain/discussion.ts";

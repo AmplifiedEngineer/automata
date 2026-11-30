@@ -8,10 +8,10 @@
     "CLIP": {
       "repo": "YOUR-ORG/YOUR-REPO",
       "base": "main",
-      "image": "node:24-bookworm",
+      "image": "oven/bun:1",
       "checks": [
         [
-          "npm",
+          "bun",
           "test"
         ]
       ],

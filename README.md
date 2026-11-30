@@ -4,7 +4,7 @@ A local TypeScript service that delivers an assigned issue to a GitHub pull requ
 
 ## Run it
 
-Install Bun, Node.js 24 (for development tooling), Git, GitHub CLI, Podman or Docker, and your selected coding CLI. Start the container runtime. Use the commands below from the extracted project directory. Edit both example configurations before starting a live worker.
+Bun is the required JavaScript runtime and package manager; `bun.lock` is committed, and `bun install --frozen-lockfile` installs the exact locked dependencies. Also install Git, GitHub CLI, Podman or Docker, and your selected coding CLI. Start the container runtime. Use the commands below from the extracted project directory. Edit both example configurations before starting a live worker.
 
 ```sh
 bun install --frozen-lockfile
@@ -81,7 +81,8 @@ Use the LIAM source revision in `pins.json`. Its workspace and daemon use Apache
 
 ```sh
 git clone https://github.com/protocortex/liam.git vendor/liam
-git -C vendor/liam checkout --detach "$(node -p "require('./pins.json').liam")"
+LIAM_REVISION="$(bun -e 'console.log((await Bun.file("pins.json").json()).liam)')"
+git -C vendor/liam checkout --detach "$LIAM_REVISION"
 (cd vendor/liam && cargo install --locked --path crates/daemon)
 mkdir -p ~/.liam
 test -f ~/.liam/liam.toml || cp vendor/liam/liam.toml ~/.liam/liam.toml
@@ -122,7 +123,7 @@ Using your personal GitHub login makes it the PR author. If you want to be the a
 
 The harness commits locally, archives the exact SHA and runs the configured command arrays in order inside one disposable container. The runner has a read-only root, a writable temporary working directory, no external network and no mounted Git, Jira or Codex credentials. The image must contain `sh`, `tar` and your build toolchain. Each check must return non-zero on failure. Changes to test files during execution are discarded with the container.
 
-For projects with package dependencies, pre-build an image with an offline package cache for the target lockfile. For example, bake an npm cache into `/opt/npm-cache`, copy it into a writable path as the first check, run `npm ci --offline --cache /tmp/npm-cache`, then run build, lint and test. Pin production verification images by digest and refresh the cache when dependencies change. For a Rust project, supply Rust, the locked crate dependencies and a suitable offline Cargo configuration. Tests that require network services need a project-specific runner extension.
+For projects with package dependencies, pre-build an image with the package manager and an offline cache for the target lockfile. For a Bun project, bake Bun and its cache into the image, install from the committed `bun.lock` in frozen mode, then run build, lint and test. Pin production verification images by digest and refresh the cache when dependencies change. For a Rust project, supply Rust, the locked crate dependencies and a suitable offline Cargo configuration. Tests that require network services need a project-specific runner extension.
 
 Codex uses workspace-write sandboxing for implementation and read-only sandboxing for planning, self-review and Q&A. Public documentation research uses the selected CLI’s search tools and instructs the worker to search only generic public API terms. Claude Code uses a stage-specific tool list. Implementation enables Read, Glob, Grep, Edit, Write, WebSearch and WebFetch. The harness supplies the diff for review and runs checks independently. The model provider receives task context including code and review data. Run under a dedicated OS account for the managed repositories. Local Codex read access and Git hooks or credential helpers follow the host environment. The verification container isolates check execution only.
 
@@ -139,7 +140,7 @@ Plans, failed checks, clarifications, self-reviews and verified corrections are 
 
 The export cursor advances only after LIAM acknowledges a write. Upgrading with the existing state directory backfills eligible historical events automatically. Each event has a stable subject for replay. An acknowledgement lost after a successful write can create another historical version of the same subject in LIAM. The current memory retains one subject identity. If LIAM is unavailable, unexported events remain queued and a plan that needs recall retries with backoff. The journal retains the full evidence for truncated memory excerpts. Back up the harness state and LIAM's event log and database.
 
-`npm run test:liam` runs an explicit live smoke test against the configured daemon. It records and recalls one diagnostic memory in a fresh diagnostics scope. `doctor` only negotiates tools and does not write a diagnostic memory.
+`bun run test:liam` runs an explicit live smoke test against the configured daemon. It records and recalls one diagnostic memory in a fresh diagnostics scope. `doctor` only negotiates tools and does not write a diagnostic memory.
 
 ## Public replies
 
