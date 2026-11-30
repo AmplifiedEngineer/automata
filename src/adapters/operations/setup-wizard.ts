@@ -109,10 +109,6 @@ function setupEnv(tracker: string) {
   ].join("\n");
 }
 
-function isUnconfigured(error: Error) {
-  return /no configuration|no such table: tenants|Run config import with a tenant definition/i.test(error.message);
-}
-
 async function saveSetup(path: string, raw: unknown) {
   const input = wizardInput.parse(raw);
   const { boot, tenant } = definitions(input);
@@ -121,25 +117,21 @@ async function saveSetup(path: string, raw: unknown) {
   const tenantTemp = join(base, ".ae-setup-" + suffix + ".json");
   const envPath = resolve(process.env.AE_ENV_FILE ?? ".env");
   const existed = await exists(absolute);
-  if (existed) {
-    try {
-      await configuration(absolute);
-      throw Error("This workspace is already configured. Use `config import TENANT.json` to change its settings.");
-    } catch (error) {
-      if (!isUnconfigured(error)) throw error;
-    }
-  }
   const previous = existed ? await readFile(absolute, "utf8") : null;
   await mkdir(base, { recursive: true });
   await writeFile(configTemp, JSON.stringify(boot, null, 2) + "\n", { mode: 0o600, flag: "wx" });
   await writeFile(tenantTemp, JSON.stringify(tenant, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+  let envCreated = false;
   try {
+    if (!(await exists(envPath))) {
+      try {
+        await writeFile(envPath, setupEnv(input.tracker), { mode: 0o600, flag: "wx" });
+        envCreated = true;
+      } catch (error) { if (error.code !== "EEXIST") throw error; }
+    }
     await rename(configTemp, absolute);
     await configuration(absolute, { importFile: tenantTemp });
-    if (!(await exists(envPath))) {
-      try { await writeFile(envPath, setupEnv(input.tracker), { mode: 0o600, flag: "wx" }); }
-      catch (error) { if (error.code !== "EEXIST") throw error; }
-    }
+    return existed;
   } catch (error) {
     if (previous === null) await rm(absolute, { force: true });
     else {
@@ -147,6 +139,7 @@ async function saveSetup(path: string, raw: unknown) {
       await writeFile(restore, previous, { mode: 0o600, flag: "wx" });
       await rename(restore, absolute);
     }
+    if (envCreated) await rm(envPath, { force: true });
     throw error;
   } finally {
     await rm(configTemp, { force: true });
@@ -156,14 +149,6 @@ async function saveSetup(path: string, raw: unknown) {
 
 export async function runSetupWizard(configPath: string) {
   const absolute = resolve(configPath);
-  if (await exists(absolute)) {
-    try {
-      await configuration(absolute);
-      throw Error("This workspace is already configured. Use `config import TENANT.json` to change its settings.");
-    } catch (error) {
-      if (!isUnconfigured(error)) throw error;
-    }
-  }
   const page = await readFile(new URL("../../../web/setup.html", import.meta.url), "utf8");
   const bun = (globalThis as typeof globalThis & { Bun?: { serve(options: unknown): { hostname: string; port: number; stop(force?: boolean): void } } }).Bun;
   if (!bun) throw Error("The setup wizard requires Bun. Run it with `npm start` or `bun run setup`.");
@@ -189,9 +174,9 @@ export async function runSetupWizard(configPath: string) {
         try { data = JSON.parse(new TextDecoder().decode(body)); }
         catch { return Response.json({ error: "The setup form contains invalid data." }, { status: 400 }); }
         try {
-          await saveSetup(absolute, data);
+          const updated = await saveSetup(absolute, data);
           setTimeout(complete, 150);
-          return Response.json({ ok: true });
+          return Response.json({ ok: true, updated });
         } catch (error) {
           return Response.json({ error: error.message }, { status: 400 });
         }
