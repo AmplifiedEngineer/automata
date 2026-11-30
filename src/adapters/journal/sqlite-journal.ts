@@ -136,10 +136,26 @@ export class Store {
     return z.enum(["running", "paused", "stopped"]).parse(this.db.prepare("SELECT mode FROM work_control WHERE id=1").get()?.mode);
   }
   setWorkMode(mode: "running" | "paused" | "stopped") {
-    this.db.prepare("UPDATE work_control SET mode=? WHERE id=1").run(mode);
-    this.db.prepare("INSERT INTO events(key,repo,kind,body) VALUES(NULL,'','global-control',?)")
-      .run(JSON.stringify({ mode }));
-    return mode;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (mode === "running") {
+        const operator = this.trackerUser();
+        for (const job of this.jobs()) {
+          if (job.assignedToMe !== true || job.trackedBy !== operator) continue;
+          const control = this.control(job.key);
+          if (control.paused || control.stopped)
+            this.recordOperatorCommand(job.key, { kind: "start", token: randomUUID() }, true);
+        }
+      }
+      this.db.prepare("UPDATE work_control SET mode=? WHERE id=1").run(mode);
+      this.db.prepare("INSERT INTO events(key,repo,kind,body) VALUES(NULL,'','global-control',?)")
+        .run(JSON.stringify({ mode }));
+      this.db.exec("COMMIT");
+      return mode;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
   reorderQueue(keys: string[]) {
     if (new Set(keys).size !== keys.length) throw Error("Queue order contains duplicate tickets");

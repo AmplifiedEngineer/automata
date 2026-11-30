@@ -383,7 +383,7 @@ function App() {
             <div className="section-heading"><div><h2>Ticket flow</h2><p>Only tickets assigned to you appear here. Move queued tickets to set their run order.</p></div><span className="count">{list.length} {list.length === 1 ? "ticket" : "tickets"}</span></div>
             <div className="global-controls" aria-label="Workstream controls">
               <span className="global-label">All workstreams <Badge state={data?.globalMode ?? "offline"}/></span>
-              <Button onClick={() => globalControl("running")} disabled={data?.globalMode === "running"}><Play size={14}/>Start all</Button>
+              <Button onClick={() => globalControl("running")} disabled={data?.globalMode === "running" && !jobs.some((j) => j.paused || j.stopped)}><Play size={14}/>Start all</Button>
               <Button onClick={() => globalControl("paused")} disabled={data?.globalMode === "paused"}><Pause size={14}/>Pause all</Button>
               <Button onClick={() => globalControl("stopped")} disabled={data?.globalMode === "stopped"}><Square size={13}/>Stop all</Button>
             </div>
@@ -411,7 +411,7 @@ function App() {
               const items = list.filter(column.accepts);
               return <section className="kanban-column" key={column.id} aria-label={column.label}>
                 <div className="column-heading"><div><h3>{column.label}</h3><p>{column.hint}</p></div><span className="count">{items.length}</span></div>
-                <div className="column-cards">{items.map((item) => <WorkCard key={item.key} item={item} selected={item.key === selection} onSelect={() => { select(item.key); setInspectorOpen(true); }} onControl={(kind) => { if (kind === "start" && item.stage === "queued") void moveQueued(item.key, -9999); void ticketControl(item.key, kind); }} onMove={(direction) => moveQueued(item.key, direction)}/>)}</div>
+                <div className="column-cards">{items.map((item) => <WorkCard key={item.key} item={item} selected={item.key === selection} onSelect={() => { select(item.key); setInspectorOpen(true); }} onControl={async (kind) => { if (kind === "start" && item.stage === "queued") await moveQueued(item.key, -9999); if (kind === "retry" && item.stopped) await ticketControl(item.key, "start"); await ticketControl(item.key, kind); }} onMove={(direction) => moveQueued(item.key, direction)}/>)}</div>
               </section>;
             })}
           </div></div>
