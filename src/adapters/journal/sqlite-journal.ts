@@ -96,7 +96,7 @@ export class Store {
           j.url &&
           !j.url
             .toLowerCase()
-            .startsWith("https://github.com/" + (p.issueRepo ?? p.repo).toLowerCase() + "/issues/")
+            .startsWith(("https://" + c.githubHost + "/" + (p.issueRepo ?? p.repo)).toLowerCase() + "/issues/")
         )
           throw Error("Issue repository changed for " + j.key);
       }

@@ -6,12 +6,14 @@ A local TypeScript service that delivers an assigned issue to a GitHub pull requ
 
 Bun is the required JavaScript runtime and package manager; `bun.lock` is committed, and `bun install --frozen-lockfile` installs the locked dependencies. The project pins Bun 1.4.5 in `mise.toml` and `package.json`. With mise, run `mise install`; use `mise exec -- bun …` or initialise mise in your shell so its shims precede Homebrew in `PATH`. Otherwise, `which bun` can continue to resolve to Homebrew.
 
-Install Git, GitHub CLI, Podman or Docker, and the coding CLI(s) you plan to use. Start the container runtime, then run:
+Install Git, GitHub CLI, TWG CLI (recommended for Jira), ACLI (Jira fallback), Podman or Docker, and the coding CLI(s) you plan to use. Start the container runtime, then run:
 
 ```sh
 bun install --frozen-lockfile
-gh auth login
-gh auth setup-git
+gh auth login --hostname github.com
+gh auth setup-git --hostname github.com
+twg login
+# Optional Jira fallback: acli jira auth login --web
 codex login
 # or: claude auth login
 npm start
@@ -19,7 +21,7 @@ npm start
 
 On first run, `npm start` opens a local browser wizard. It creates `config.json`, initialises the project settings database, and writes a private `.env` template. The wizard asks for the tracker, project, verification command, container runtime, agent for each workflow stage, and concurrency. It binds to loopback only. You can also open it with `npm run setup`.
 
-Add the requested tracker credentials to `.env`, set a Git author name and email, and pull the verification image selected in the wizard. Then run `npm start` again. For a local Jira configuration, `.env` needs `JIRA_EMAIL` and `JIRA_API_TOKEN`; for Linear, it needs `LINEAR_API_KEY`. GitHub uses `gh auth`. Authenticate each configured agent CLI before starting live work. Then install and check the supervisors:
+Set a Git author name and email, and pull the verification image selected in the wizard. Then run `npm start` again. Jira uses the authenticated TWG CLI first and falls back to authenticated ACLI when TWG is unavailable or unauthenticated; Jira API credentials are not stored by the harness. For Linear, `.env` needs `LINEAR_API_KEY`. Authenticate each configured agent CLI before starting live work. Then install and check the supervisors:
 
 ```sh
 bun src/cli.ts doctor
@@ -37,9 +39,9 @@ The bootstrap file selects a tenant, state directory and configuration database.
 
 | Issue source | Tenant tracker setting | Selection and credentials |
 | --- | --- | --- |
-| Jira Cloud | `{"type":"jira","url":"https://your-team.atlassian.net"}` | Authenticated Jira account and exact status name. Supply `JIRA_EMAIL` and a site-compatible `JIRA_API_TOKEN`. |
+| Jira Cloud | `{"type":"jira","url":"https://your-team.atlassian.net"}` | Authenticated TWG CLI account (preferred) or ACLI account and exact status name. Run `twg login`; the adapter falls back to ACLI if TWG is missing or unauthenticated. No Jira token is saved in the harness. Select the matching Jira site in the CLI when you have more than one. |
 | Linear | `{"type":"linear"}` | Authenticated Linear user, team key and state name. Supply a personal `LINEAR_API_KEY`. |
-| GitHub Issues | `{"type":"github"}` | Open issues assigned to the authenticated GitHub user with the configured label. Optional project `issueRepo` selects a separate issue repository. |
+| GitHub Issues | `{"type":"github"}` | Open issues assigned to the authenticated GitHub user with the configured label. Optional project `issueRepo` selects a separate issue repository. `githubHost` defaults to `github.com`; use a host such as `tenant.ghe.com` for GitHub Enterprise Cloud and run `gh auth login --hostname <host>` plus `gh auth setup-git --hostname <host>`. Optional `githubOrg` constrains repository ownership. |
 
 Set `agentProvider` to `codex` (default) or `claude` at tenant level or for an individual project. All three trackers use GitHub for Git and PR review. Initialise Git HTTPS credentials and grant the service account the repository access it needs to push branches, manage PRs and read checks. The default concurrency is two workstreams.
 

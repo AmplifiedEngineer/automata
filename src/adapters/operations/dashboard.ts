@@ -54,7 +54,7 @@ function brief(j, config, operatorPaused) {
     stage,
     issueUrl:
       j.url ?? (config.tracker?.type === "jira" ? config.jiraUrl + "/browse/" + j.key : null),
-    pr: j.pr ? { number: j.pr, url: "https://github.com/" + j.repo + "/pull/" + j.pr } : null,
+    pr: j.pr ? { number: j.pr, url: "https://" + config.githubHost + "/" + j.repo + "/pull/" + j.pr } : null,
   };
 }
 function health(store) {

@@ -51,7 +51,7 @@ class JiraTracker {
     this.namespace = c.jiraUrl;
   }
   async currentUser() {
-    return (await this.api.api("myself")).accountId;
+    return this.api.whoami();
   }
   async discover() {
     return (await this.api.discover()).map((i) => ({
@@ -82,7 +82,7 @@ export class GithubIssues {
   constructor(c, api) {
     this.c = c;
     this.api = api;
-    this.namespace = "github.com";
+    this.namespace = c.githubHost;
   }
   async currentUser() {
     return (this.login = (await this.api.api(["user"])).login);
@@ -97,7 +97,7 @@ export class GithubIssues {
   }
   url(key) {
     const { repo, number } = this.location(key);
-    return "https://github.com/" + repo + "/issues/" + number;
+    return "https://" + this.c.githubHost + "/" + repo + "/issues/" + number;
   }
   async discover() {
     const issues = [];

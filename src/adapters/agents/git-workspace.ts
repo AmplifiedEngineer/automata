@@ -219,7 +219,7 @@ export class Worker implements Workspace {
     const result = await git(this.c.stateDir, [
       "ls-remote",
       "--heads",
-      "https://github.com/" + job.repo + ".git",
+      "https://" + this.c.githubHost + "/" + job.repo + ".git",
       "refs/heads/" + ref,
     ]);
     return result.out.split(/\s/)[0] || null;
@@ -261,7 +261,7 @@ export class Worker implements Workspace {
       });
       // Reinitialisation is safe and completes an interrupted initial creation.
       await git(cacheRoot, ["init", "--bare", cache]);
-      const url = "https://github.com/" + job.repo + ".git";
+      const url = "https://" + this.c.githubHost + "/" + job.repo + ".git";
       const refs = job.pr ? [job.base, job.branch] : [job.base];
       await git(cache, [
         "fetch",
@@ -483,7 +483,7 @@ export class Worker implements Workspace {
       throw Error("Verified candidate changed");
     await git(w.dir, [
       "push",
-      "https://github.com/" + job.repo + ".git",
+      "https://" + this.c.githubHost + "/" + job.repo + ".git",
       sha + ":refs/heads/" + job.branch,
     ]);
   }

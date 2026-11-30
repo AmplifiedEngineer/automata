@@ -13,6 +13,8 @@ const wizardInput = z.strictObject({
   dashboardPort: z.coerce.number().int().min(1).max(65535).default(4781),
   tracker: z.enum(["jira", "linear", "github"]),
   trackerUrl: z.string().trim().optional(),
+  githubHost: z.string().trim().min(1).max(253).default("github.com"),
+  githubOrg: z.string().trim().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/).optional(),
   status: z.string().trim().min(1).max(100),
   projectKey,
   repo,
@@ -58,8 +60,12 @@ function definitions(input: z.infer<typeof wizardInput>) {
     write: input.writeProvider,
     ask: input.askProvider,
   };
+  if (input.githubOrg && input.repo.split("/")[0].toLowerCase() !== input.githubOrg.toLowerCase())
+    throw Error("The repository owner must match the GitHub organisation.");
   const tenant = parse(spec, {
     tracker,
+    githubHost: input.githubHost,
+    ...(input.githubOrg ? { githubOrg: input.githubOrg } : {}),
     status: input.status,
     agentProvider: input.implementProvider,
     stages: Object.fromEntries(Object.entries(providers).map(([stage, provider]) => [stage, { provider }])),
@@ -95,7 +101,7 @@ async function exists(path: string) {
 function setupEnv(tracker: string) {
   return [
     "# Private credentials loaded by Bun from this file. Keep permissions restricted.",
-    ...(tracker === "jira" ? ["JIRA_EMAIL=", "JIRA_API_TOKEN="] : []),
+    ...(tracker === "jira" ? ["# Jira authentication is handled by TWG CLI or ACLI; no Jira API token is stored."] : []),
     ...(tracker === "linear" ? ["LINEAR_API_KEY="] : []),
     "# Optional when registryUrl points to a hosted Turso database.",
     "TURSO_AUTH_TOKEN=",

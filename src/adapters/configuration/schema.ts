@@ -33,6 +33,8 @@ export const project = z.strictObject({
 });
 export const settings = z.strictObject({
   tracker: trackerConfig,
+  githubHost: z.string().regex(/^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/).default("github.com"),
+  githubOrg: z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/).optional(),
   stages,
   agentProvider: provider.default("codex"),
   status: text,
@@ -48,6 +50,14 @@ export const spec = settings.extend({
   projects: z
     .record(projectKey, project)
     .refine((v) => Object.keys(v).length > 0, "Configure at least one project"),
+}).superRefine((value, context) => {
+  if (!value.githubOrg) return;
+  for (const [key, project] of Object.entries(value.projects)) {
+    for (const [field, repository] of [["repo", project.repo], ["issueRepo", project.issueRepo]] as const) {
+      if (repository && repository.split("/")[0].toLowerCase() !== value.githubOrg.toLowerCase())
+        context.addIssue({ code: "custom", path: ["projects", key, field], message: "Repository owner must match githubOrg" });
+    }
+  }
 });
 export const bootstrap = z.object({
   tenant: tenantId.default("default"),

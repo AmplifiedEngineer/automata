@@ -80,7 +80,7 @@ async function main() {
     memory = new Liam(c);
   const telemetry = tracing();
   const worker = new Worker(c, store, telemetry,()=>configuration(path)),
-    gh = new Github(),
+    gh = new Github(c.githubHost),
     tracker = createTracker(c, gh),
     deps = { store, c, memory, worker, gh, tracker };
   try {
