@@ -21,7 +21,7 @@ npm start
 
 On first run, `npm start` opens a local browser wizard. It creates `config.json`, initialises the project settings database, and writes a private `.env` template. The wizard asks for the tracker, project, verification command, container runtime, agent for each workflow stage, and concurrency. It binds to loopback only. You can also open it with `npm run setup`.
 
-Run `npm run setup` again at any time to replace the bootstrap and selected tenant/project configuration. Existing `.env` credentials are preserved. The setup screen follows your system appearance by default; choose light or dark in the wizard to override it.
+Stop the worker and dashboard before reconfiguring. Run `npm run setup` to replace the bootstrap and selected tenant/project configuration; the wizard pre-fills the current settings and preserves existing `.env` values. Changing trackers selects a separate state directory so each tracker keeps its own journal and worktrees. Restart the worker and dashboard after setup. The screen follows your system appearance by default; choose light or dark in the wizard to override it.
 
 Set a Git author name and email, and pull the verification image selected in the wizard. Then run `npm start` again. Jira uses the authenticated TWG CLI first and falls back to authenticated ACLI when TWG is unavailable or unauthenticated; Jira API credentials are not stored by the harness. For Linear, `.env` needs `LINEAR_API_KEY`. Authenticate each configured agent CLI before starting live work. Then install and check the supervisors:
 

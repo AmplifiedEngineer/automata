@@ -8,7 +8,7 @@ import { bootstrap, parse, projectKey, repo, spec, tenantId, trackerConfig } fro
 const wizardInput = z.strictObject({
   tenant: tenantId.default("default"),
   registryUrl: z.string().trim().min(6).default("file:./configuration.db"),
-  stateDir: z.string().trim().min(1).default("./var"),
+  stateDir: z.string().trim().min(1).default("./var/jira"),
   container: z.enum(["docker", "podman"]).default("podman"),
   dashboardPort: z.coerce.number().int().min(1).max(65535).default(4781),
   tracker: z.enum(["jira", "linear", "github"]),
@@ -109,15 +109,97 @@ function setupEnv(tracker: string) {
   ].join("\n");
 }
 
+function stateDirForTracker(path: string, previousTracker: string, nextTracker: string) {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const last = trimmed.split(/[\\/]/).at(-1);
+  if (last === previousTracker) return trimmed.slice(0, -last.length) + nextTracker;
+  return join(trimmed, nextTracker);
+}
+
+type SetupDefaults = {
+  tenant?: string;
+  stateDir?: string;
+  tracker?: "jira" | "linear" | "github";
+  tenantConfig?: z.infer<typeof spec>;
+  projects?: z.infer<typeof spec>["projects"];
+  [key: string]: unknown;
+};
+
+async function previousSetup(path: string): Promise<SetupDefaults> {
+  if (!(await exists(path))) return {};
+  try {
+    const raw = JSON.parse(await readFile(path, "utf8"));
+    const boot = parse(bootstrap, raw, "bootstrap");
+    const config = await configuration(path, { readCache: true });
+    const [projectKey, project] = Object.entries(config.projects)[0] ?? [];
+    const provider = (stage: string) => project?.stages?.[stage]?.provider ?? config.stages?.[stage]?.provider ?? project?.agentProvider ?? config.agentProvider;
+    const check = project?.checks?.[0] ?? ["bun", "test"];
+    return {
+      tenant: boot.tenant,
+      registryUrl: boot.registryUrl,
+      stateDir: boot.stateDir,
+      container: boot.container,
+      dashboardPort: boot.dashboardPort,
+      tracker: config.tracker.type,
+      ...(config.tracker.type === "jira" ? { trackerUrl: config.tracker.url } : {}),
+      githubHost: config.githubHost,
+      ...(config.githubOrg ? { githubOrg: config.githubOrg } : {}),
+      status: config.status,
+      ...(projectKey ? { projectKey } : {}),
+      ...(project ? {
+        repo: project.repo,
+        ...(project.issueRepo ? { issueRepo: project.issueRepo } : {}),
+        base: project.base,
+        image: project.image,
+        checkCommand: check.join(" "),
+      } : {}),
+      planProvider: provider("plan"),
+      implementProvider: provider("implement"),
+      reviewProvider: provider("review"),
+      writeProvider: provider("write"),
+      askProvider: provider("ask"),
+      maxParallelWorkstreams: config.maxParallelWorkstreams,
+      tenantConfig: {
+        tracker: config.tracker,
+        githubHost: config.githubHost,
+        ...(config.githubOrg ? { githubOrg: config.githubOrg } : {}),
+        stages: config.stages,
+        agentProvider: config.agentProvider,
+        status: config.status,
+        ...(config.operatorGithubLogin ? { operatorGithubLogin: config.operatorGithubLogin } : {}),
+        maxParallelWorkstreams: config.maxParallelWorkstreams,
+        intervalSeconds: config.intervalSeconds,
+        repairAttempts: config.repairAttempts,
+        stageBudgetSeconds: config.stageBudgetSeconds,
+        runBudgetSeconds: config.runBudgetSeconds,
+        repeatedFailureLimit: config.repeatedFailureLimit,
+        projects: config.projects,
+      },
+      projects: config.projects,
+    };
+  } catch {
+    return {};
+  }
+}
+
 async function saveSetup(path: string, raw: unknown) {
-  const input = wizardInput.parse(raw);
-  const { boot, tenant } = definitions(input);
+  let input = wizardInput.parse(raw);
   const absolute = resolve(path), base = dirname(absolute), suffix = randomUUID();
+  const existed = await exists(absolute);
+  const previous = existed ? await readFile(absolute, "utf8") : null;
+  const oldSetup = await previousSetup(absolute);
+  if (oldSetup.tenant === input.tenant && oldSetup.tracker && oldSetup.tracker !== input.tracker && input.stateDir === oldSetup.stateDir)
+    input = { ...input, stateDir: stateDirForTracker(input.stateDir, oldSetup.tracker, input.tracker) };
+  if (!existed && input.stateDir === "./var/jira" && input.tracker !== "jira")
+    input = { ...input, stateDir: stateDirForTracker(input.stateDir, "jira", input.tracker) };
+  const { boot, tenant: freshTenant } = definitions(input);
+  const sameTenant = oldSetup.tenant === input.tenant;
+  const tenant = sameTenant && oldSetup.tenantConfig
+    ? parse(spec, { ...oldSetup.tenantConfig, ...freshTenant, projects: { ...oldSetup.tenantConfig.projects, ...freshTenant.projects } }, "updated tenant settings")
+    : freshTenant;
   const configTemp = absolute + "." + suffix + ".tmp";
   const tenantTemp = join(base, ".ae-setup-" + suffix + ".json");
   const envPath = resolve(process.env.AE_ENV_FILE ?? ".env");
-  const existed = await exists(absolute);
-  const previous = existed ? await readFile(absolute, "utf8") : null;
   await mkdir(base, { recursive: true });
   await writeFile(configTemp, JSON.stringify(boot, null, 2) + "\n", { mode: 0o600, flag: "wx" });
   await writeFile(tenantTemp, JSON.stringify(tenant, null, 2) + "\n", { mode: 0o600, flag: "wx" });
@@ -165,6 +247,8 @@ export async function runSetupWizard(configPath: string) {
       const url = new URL(request.url);
       if (request.method === "GET" && ["/", "/setup"].includes(url.pathname))
         return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'" } });
+      if (request.method === "GET" && url.pathname === "/api/setup")
+        return Response.json(await previousSetup(absolute), { headers: { "cache-control": "no-store" } });
       if (request.method === "POST" && url.pathname === "/api/setup") {
         if (request.headers.get("origin") !== `http://${host}` || request.headers.get("content-type")?.split(";")[0] !== "application/json")
           return Response.json({ error: "Same-origin JSON is required." }, { status: 403 });
