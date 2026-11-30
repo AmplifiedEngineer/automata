@@ -93,6 +93,36 @@ export function command(
     child.stdin.end(input);
   });
 }
+
+export function interactiveCommand(
+  bin: string,
+  args: string[],
+  { cwd, env = process.env }: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+): Promise<void> {
+  return new Promise((ok, fail) => {
+    const child = spawn(bin, args, { cwd, env, detached: true, stdio: "inherit" });
+    children.add(child);
+    child.once("error", (error) => {
+      children.delete(child);
+      fail(error);
+    });
+    child.once("close", (code) => {
+      children.delete(child);
+      const context = commandTicket.getStore();
+      context?.record(context.ticket, {
+        command: [bin, ...args].join(" "),
+        cwd: cwd ?? process.cwd(),
+        exitCode: code,
+        stdout: "",
+        stderr: "",
+        failed: code !== 0,
+      });
+      if (code !== 0) fail(Error(bin + " exited " + code));
+      else ok();
+    });
+  });
+}
+
 export function workerEnv(provider) {
   return Object.fromEntries(
     [

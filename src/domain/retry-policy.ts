@@ -8,7 +8,7 @@ export function retryDelayMs(attempt: number, random: () => number = Math.random
 export function needsOperatorAction(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   if (/rate.?limit|too many requests|HTTP 429|retry-after/i.test(message)) return false;
-  return /ENOENT|not installed|install and authenticate|not authenticated|authentication required|authentication.*expired|AUTH_EXPIRED|run `?twg login|no active session|login required|HTTP 401|HTTP 403|unauthori[sz]ed|\bforbidden\b|permission denied|missing remote base|project routing changed|no such image|image .*not known|invalid (?:tenant|project|tracker|bootstrap|configuration)|unsupported .*protocol|CLI lacks|lacks the required|lacks --|does not support|sandbox could not start|empty ident name|unable to auto-detect email address/i.test(message);
+  return /ENOENT|not installed|install and authenticate|not authenticated|not logged in|authentication required|authentication.*expired|AUTH_EXPIRED|run `?twg login|please run \/login|claude auth login|no active session|login required|HTTP 401|HTTP 403|unauthori[sz]ed|\bforbidden\b|permission denied|missing remote base|project routing changed|no such image|image .*not known|invalid (?:tenant|project|tracker|bootstrap|configuration)|unsupported .*protocol|CLI lacks|lacks the required|lacks --|does not support|sandbox could not start|empty ident name|unable to auto-detect email address/i.test(message);
 }
 
 export function retryAfterMs(error: unknown, now = Date.now()) {

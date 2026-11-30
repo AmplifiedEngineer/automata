@@ -25,7 +25,7 @@ Stop the worker and dashboard before reconfiguring. Run `npm run setup` to repla
 
 The setup wizard also lets you limit parallel verification containers independently of agent workstreams. Checks each use a container capped at 4 GiB; leave the limit at one on smaller hosts.
 
-Set a Git author name and email. The worker automatically pulls each configured verification image through Docker or Podman when it is not already available locally; the first start therefore needs registry access and may take several minutes. Then run `npm start` again. Jira uses the authenticated TWG CLI first and falls back to authenticated ACLI when TWG is unavailable or unauthenticated; Jira API credentials are not stored by the harness. For Linear, `.env` needs `LINEAR_API_KEY`. Authenticate each configured agent CLI before starting live work. Then install and check the supervisors:
+Set a Git author name and email. The worker automatically pulls each configured verification image through Docker or Podman when it is not already available locally; the first start therefore needs registry access and may take several minutes. If Claude Code is selected and not signed in, an interactive `npm start` runs `claude auth login` and opens the browser for your Claude subscription. For a background service without a terminal, sign in first with `claude auth login`; the worker then reports a clear attention state and resumes checks after login. Jira uses the authenticated TWG CLI first and falls back to authenticated ACLI when TWG is unavailable or unauthenticated; Jira API credentials are not stored by the harness. For Linear, `.env` needs `LINEAR_API_KEY`. Then install and check the supervisors:
 
 ```sh
 bun src/cli.ts doctor
@@ -37,7 +37,7 @@ Open **http://127.0.0.1:4781**. Select a ticket to view its checkpoint, question
 
 `service install` installs and starts two per-user launchd jobs on macOS, or two systemd user units on Linux. macOS user agents run while the account is logged in. Both supervisors restart failed processes. Use `service stop`, `start`, `restart` and `uninstall` for the pair. Installation captures the current executable, working directory, PATH, `.env` file path and optional LIAM_CONFIG. Set `AE_CONFIG` and `AE_ENV_FILE` to select different files. For a foreground session, use `bun src/cli.ts run` and `bun src/cli.ts web` in separate terminals; Bun loads `.env` automatically. `once` runs one live polling cycle.
 
-At service startup the worker preflights the bundled skills, each configured agent CLI, the container runtime and configured images (pulling missing images), and the Git author identity. It does not pick up tickets while preflight is failing. Tracker identity and GitHub API access are checked before work starts; use `doctor` to check repository access and configured base branches as well.
+At service startup the worker preflights the bundled skills, each configured agent CLI and its authentication, the container runtime and configured images (pulling missing images), and the Git author identity. It does not pick up tickets while preflight is failing. Tracker identity and GitHub API access are checked before work starts; use `doctor` to check repository access and configured base branches as well.
 
 ## Configuration and credentials
 

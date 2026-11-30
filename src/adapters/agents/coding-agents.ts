@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { match } from "ts-pattern";
-import { command, workerEnv } from "../runtime/process.ts";
+import { command, interactiveCommand, workerEnv } from "../runtime/process.ts";
 
 const envelope = z.object({
   type: z.literal("result"),
@@ -13,6 +13,7 @@ const envelope = z.object({
   structured_output: z.record(z.string(), z.unknown()),
 });
 const timeout = 20 * 60 * 1000;
+const claudeLoginPrompted = new Set<string>();
 
 function codexStartupError(error: unknown): never {
   if (error instanceof Error && /bwrap: (?:loopback|.*namespace)|fs sandbox helper failed/.test(error.message)) {
@@ -85,6 +86,36 @@ export class ClaudeCodeCli implements CodingProvider {
       "--no-session-persistence",
     ])
       if (!out.includes(arg)) throw Error("Claude Code CLI lacks " + arg);
+    const status = await this.run("claude", ["auth", "status"], {
+      env: workerEnv("claude"),
+      allow: [0, 1],
+      timeout: 15000,
+    });
+    let loggedIn = false;
+    try {
+      loggedIn = z.object({ loggedIn: z.boolean() }).passthrough().parse(JSON.parse(status.out)).loggedIn;
+    } catch {
+      throw Error("Could not read Claude Code authentication status. Update Claude Code, then run `claude auth status`.");
+    }
+    if (loggedIn && status.code === 0) return;
+    const authScope = process.env.CLAUDE_CONFIG_DIR || process.env.HOME || "default";
+    if (!claudeLoginPrompted.has(authScope) && process.stdin.isTTY && process.stdout.isTTY) {
+      claudeLoginPrompted.add(authScope);
+      try {
+        await interactiveCommand("claude", ["auth", "login"], { env: workerEnv("claude") });
+      } catch (error) {
+        throw Error("Claude subscription sign-in did not complete. Run `claude auth login` in this terminal to open the browser and sign in.", { cause: error });
+      }
+      const verified = await this.run("claude", ["auth", "status"], {
+        env: workerEnv("claude"),
+        allow: [0, 1],
+        timeout: 15000,
+      });
+      try {
+        if (verified.code === 0 && z.object({ loggedIn: z.literal(true) }).passthrough().parse(JSON.parse(verified.out)).loggedIn) return;
+      } catch {}
+    }
+    throw Error("Claude Code is not logged in. Run `claude auth login` to open the browser and sign in with your Claude subscription.");
   }
   async invoke({ stage, cwd, schema, prompt,systemPrompt="",skillsRoot=undefined,attachmentDir=undefined,timeout:budget=timeout }) {
     const tools = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"];

@@ -16,6 +16,7 @@ test("retry policy adds jitter, honours Retry-After and recognises operator bloc
   assert.equal(retryAfterMs(new Error("Retry-After: 12")), 12000);
   assert.equal(retryAfterMs(new Error("Retry-After: 99999")), 900000);
   assert.equal(needsOperatorAction(new Error("spawn codex ENOENT")), true);
+  assert.equal(needsOperatorAction(new Error("claude exited 1: Not logged in · Please run /login")), true);
   assert.equal(needsOperatorAction(new Error("HTTP 403 secondary rate limit; Retry-After: 12")), false);
   assert.equal(needsOperatorAction(new Error("socket timed out")), false);
 });
