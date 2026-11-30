@@ -1,6 +1,7 @@
 import test from "bun:test";
 import assert from "node:assert/strict";
-import { Jira, Github } from "../src/adapters/issues/github-jira-api.ts";
+import { Jira } from "../src/adapters/issues/jira-cli.adapter.ts";
+import { Github } from "../src/adapters/issues/github-cli.adapter.ts";
 import { inputs } from "../src/domain/discussion.ts";
 test("Jira cursor pagination uses the current user, project routing and exact configured status", async () => {
   const j = new Jira({

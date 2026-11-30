@@ -8,7 +8,7 @@ import { Engine } from "../src/application/workstreams.ts";
 import { Store } from "../src/adapters/journal/sqlite-journal.ts";
 import { Worker } from "../src/adapters/agents/git-workspace.ts";
 import { human } from "../src/domain/discussion.ts";
-import { plain } from "../src/adapters/issues/github-jira-api.ts";
+import { plain } from "../src/adapters/issues/jira-cli.adapter.ts";
 
 const git = async (cwd, ...args) =>
   (

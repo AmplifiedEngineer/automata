@@ -1,7 +1,7 @@
 import { Database as DatabaseSync } from "bun:sqlite";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { identity } from "../issues/issue-trackers.ts";
+import { identity } from "../issues/issue-tracker.factory.ts";
 import { Engine } from "../../application/workstreams.ts";
 import { terminateCommands } from "../runtime/process.ts";
 import { needsOperatorAction, retryDelayMs } from "../../domain/retry-policy.ts";
