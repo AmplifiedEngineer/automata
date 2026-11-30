@@ -2,6 +2,7 @@ import {Button} from "./components/ui/button";
 import {Tabs,TabsList,TabsTrigger,TabsContent} from "./components/ui/tabs";
 import {Input} from "./components/ui/input";
 import {Textarea} from "./components/ui/textarea";
+import {Card} from "./components/ui/card";
 import {Activity,ListTodo,CircleAlert,CheckCircle2,Bell,Search,X,ArrowUpRight,Play,Pause,Square,ChevronUp,ChevronDown} from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -89,29 +90,29 @@ const done = (j) => ["done", "closed"].includes(j.stage);
 const filterNames = ["All", "Active", "Attention", "Done"];
 function progressIndex(j) {
   const phase = j.checkpoint ?? (j.stage === "review" ? "receipt" : j.stage);
-  return ({ plan: 0, approval: 0, build: 1, checks: 2, review: 2, publish: 3, receipt: 3, closed: 4 })[phase] ?? -1;
+  return ({ running: 0, plan: 0, approval: 0, build: 1, checks: 2, review: 2, publish: 3, receipt: 3, closed: 4 })[phase] ?? -1;
 }
 function WorkCard({ item, selected, onSelect, onControl, onMove }) {
   const progress = progressIndex(item);
   const current = attention(item) ? (item.checkpoint ? title(item.checkpoint) : title(item.stage)) : title(item.checkpoint ?? item.stage);
   const isClosed = item.stage === "closed" || item.stage === "done";
-  return <article className={"work-card" + (selected ? " selected" : "")}>
-    <button className="card-select" onClick={onSelect} aria-label={item.key + ": " + item.summary + ", " + current} aria-pressed={selected}>
-      <span className="card-top"><span className="mono key">{item.key}</span><Badge state={item.stage}/></span>
-      <strong className="card-title">{item.summary}</strong>
-      <span className="card-repo">{item.repo}</span>
-      <span className="progress-steps" aria-label={progress < 0 ? "Not started" : "Workflow progress: " + current}>
-        {["Plan", "Build", "Verify", "PR"].map((step, index) => <span key={step} className={index < progress ? "done" : index === progress ? "current" : ""}><i/>{step}</span>)}
+  return <Card className={"gap-3 p-3 py-3 transition-colors hover:border-ring " + (selected ? "border-primary ring-2 ring-primary/20" : "")}>
+    <button className="card-select grid w-full gap-2 border-0 bg-transparent p-0 text-left text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" onClick={onSelect} aria-label={item.key + ": " + item.summary + ", " + current} aria-pressed={selected}>
+      <span className="card-top flex w-full items-center justify-between gap-2"><span className="mono key">{item.key}</span><Badge state={item.stage}/></span>
+      <strong className="card-title line-clamp-3 text-sm font-semibold leading-5">{item.summary}</strong>
+      <span className="card-repo truncate text-xs text-muted-foreground">{item.repo}</span>
+      <span className="progress-steps grid grid-cols-4 gap-1" aria-label={progress < 0 ? "Not started" : "Workflow progress: " + current}>
+        {["Plan", "Build", "Verify", "PR"].map((step, index) => <span key={step} className={"flex min-w-0 items-center gap-1 whitespace-nowrap text-[10px] " + (index < progress ? "text-primary" : index === progress ? "text-primary font-medium" : "text-muted-foreground")}><i className={"h-1.5 w-1.5 shrink-0 rounded-full " + (index < progress || index === progress ? "bg-primary" : "bg-border")}/>{step}</span>)}
       </span>
-      <span className="card-bottom"><span>{current}</span>{item.pr && <span>PR #{item.pr.number} <ArrowUpRight size={12}/></span>}</span>
+      <span className="card-bottom flex items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground"><span>{current}</span>{item.pr && <span className="inline-flex items-center gap-1 text-primary">PR #{item.pr.number} <ArrowUpRight size={12}/></span>}</span>
     </button>
-    {!isClosed && !item.inBacklog && <div className="card-actions" aria-label={"Controls for " + item.key}>
-      <button title="Start or resume" aria-label="Start or resume workstream" disabled={!item.paused && !item.stopped && item.stage !== "blocked" && item.stage !== "queued"} onClick={() => onControl(item.stage === "blocked" ? "retry" : "start")}><Play size={13}/><span>Start</span></button>
-      <button title="Pause at the next safe checkpoint" aria-label="Pause workstream" disabled={item.paused || item.stopped} onClick={() => onControl("pause")}><Pause size={13}/><span>Pause</span></button>
-      <button title="Stop and preserve the checkpoint" aria-label="Stop workstream" disabled={item.stopped} onClick={() => onControl("stop")}><Square size={12}/><span>Stop</span></button>
-      {item.inQueue && <span className="move-actions"><button title="Move earlier in queue" aria-label="Move ticket earlier in queue" onClick={() => onMove(-1)}><ChevronUp size={15}/></button><button title="Move later in queue" aria-label="Move ticket later in queue" onClick={() => onMove(1)}><ChevronDown size={15}/></button></span>}
+    {!isClosed && !item.inBacklog && <div className="card-actions flex items-center gap-1 border-t border-border pt-2" aria-label={"Controls for " + item.key}>
+      <Button variant="ghost" size="xs" title="Start or resume" aria-label="Start or resume workstream" disabled={!item.paused && !item.stopped && item.stage !== "blocked" && item.stage !== "queued"} onClick={() => onControl(item.stage === "blocked" ? "retry" : "start")}><Play/><span>Start</span></Button>
+      <Button variant="ghost" size="xs" title="Pause at the next safe checkpoint" aria-label="Pause workstream" disabled={item.paused || item.stopped} onClick={() => onControl("pause")}><Pause/><span>Pause</span></Button>
+      <Button variant="ghost" size="xs" title="Stop and preserve the checkpoint" aria-label="Stop workstream" disabled={item.stopped} onClick={() => onControl("stop")}><Square/><span>Stop</span></Button>
+      {item.inQueue && <span className="move-actions ml-auto flex items-center gap-1"><Button variant="ghost" size="icon-xs" title="Move earlier in queue" aria-label="Move ticket earlier in queue" onClick={() => onMove(-1)}><ChevronUp/></Button><Button variant="ghost" size="icon-xs" title="Move later in queue" aria-label="Move ticket later in queue" onClick={() => onMove(1)}><ChevronDown/></Button></span>}
     </div>}
-  </article>;
+  </Card>;
 }
 async function get<T>(path: string, schema: z.ZodType<T>, signal: AbortSignal): Promise<T> {
   const r = await fetch(path, { signal });
@@ -154,10 +155,11 @@ function usePoll<T>(path: string, schema: z.ZodType<T>) {
   return state.path === path ? state : { data: null, error: null };
 }
 function Badge({ state }: { state: string }) {
+  const needsAttention = ["waiting", "retrying", "blocked", "paused", "operator-paused", "stopped"].includes(state);
   return (
-    <span className={"badge " + state}>
+    <span className={"badge " + (needsAttention ? "needs-attention" : state)}>
       <i />
-      {title(state)}
+      {needsAttention ? "Needs attention" : state === "running" ? "Running" : title(state)}
     </span>
   );
 }
@@ -256,7 +258,12 @@ function Inspector({ ticket }: { ticket: string }) {
 function App() {
   const { data, error } = usePoll("/api/overview", overview);
   const [theme, setTheme] = useState(() => localStorage.getItem("ae-theme") || localStorage.getItem("ae-setup-theme") || "system");
-  useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem("ae-theme", theme); }, [theme]);
+  useEffect(() => {
+    const root = document.documentElement, media = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => { root.dataset.theme = theme; root.classList.toggle("dark", theme === "dark" || (theme === "system" && media.matches)); };
+    sync(); localStorage.setItem("ae-theme", theme);
+    if (theme === "system") { media.addEventListener("change", sync); return () => media.removeEventListener("change", sync); }
+  }, [theme]);
   const [filter, setFilter] = useState("All"),
     [search, searchFor] = useState(""),
     [selection, select] = useState<string | null>(null),
@@ -264,11 +271,12 @@ function App() {
     [controlMessage, setControlMessage] = useState("");
   const jobs = data?.jobs ?? [],
     daemon = data?.daemon ?? { active: [], queued: [], status: "connecting" };
-  const isBacklog = (j) => !attention(j) && !done(j) && !j.pr && j.trackerStatus && j.trackerStatus !== data?.activeStatus;
-  const isOrdered = (j) => !attention(j) && !done(j) && !isBacklog(j);
+  const isBacklog = (j) => !done(j) && !j.pr && j.trackerStatus && j.trackerStatus !== data?.activeStatus;
+  const isOrdered = (j) => !done(j) && !isBacklog(j) && j.stage === "queued";
+  const isInProgress = (j) => !done(j) && !isBacklog(j) && !isOrdered(j);
   const list = jobs.filter((j) => {
     const matchesFilter = filter === "All" ||
-      (filter === "Active" && isOrdered(j)) ||
+      (filter === "Active" && (isOrdered(j) || isInProgress(j))) ||
       (filter === "Attention" && attention(j)) ||
       (filter === "Done" && done(j));
     return matchesFilter && [j.key, j.repo, j.summary].join(" ").toLowerCase().includes(search.toLowerCase());
@@ -307,7 +315,7 @@ function App() {
           <strong>AMPLIFIED ENGINEER <span className="brand-sub">/ WORKBENCH</span></strong>
         </div>
         <div className="headright">
-          <label className="theme-choice">Theme<select aria-label="Theme" value={theme} onChange={e => setTheme(e.target.value)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+          <label className="flex items-center gap-2 text-sm text-muted-foreground">Theme<select className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" aria-label="Theme" value={theme} onChange={e => setTheme(e.target.value)}><option value="system">System default</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
           <details className="alerts">
             <summary><Bell size={15} aria-hidden="true"/> Notifications
               {data?.notifications.length ? " (" + data.notifications.length + ")" : ""}
@@ -365,7 +373,7 @@ function App() {
           {[
             ["Backlog", jobs.filter(isBacklog).length, ""],
             ["Ordered queue", jobs.filter(isOrdered).length, ""],
-            ["Needs attention", jobs.filter(attention).length, ""],
+            ["In Progress", jobs.filter(isInProgress).length, jobs.filter((j) => isInProgress(j) && attention(j)).length + " need attention"],
             ["Done", jobs.filter(done).length, ""],
           ].map(([name, n, extra],index) => (
             <div key={name}>
@@ -383,9 +391,9 @@ function App() {
             <div className="section-heading"><div><h2>Ticket flow</h2><p>Assigned tickets only. Tickets start when moved to {data?.activeStatus ?? "In Progress"} in the tracker; reorder the queue here.</p></div><span className="count">{list.length} {list.length === 1 ? "ticket" : "tickets"}</span></div>
             <div className="global-controls" aria-label="Workstream controls">
               <span className="global-label">All workstreams <Badge state={data?.globalMode ?? "offline"}/></span>
-              <Button onClick={() => globalControl("running")} disabled={data?.globalMode === "running" && !jobs.some((j) => j.paused || j.stopped)}><Play size={14}/>Start all</Button>
-              <Button onClick={() => globalControl("paused")} disabled={data?.globalMode === "paused"}><Pause size={14}/>Pause all</Button>
-              <Button onClick={() => globalControl("stopped")} disabled={data?.globalMode === "stopped"}><Square size={13}/>Stop all</Button>
+              <Button variant="outline" size="sm" onClick={() => globalControl("running")} disabled={data?.globalMode === "running" && !jobs.some((j) => j.paused || j.stopped)}><Play size={14}/>Start all</Button>
+              <Button variant="outline" size="sm" onClick={() => globalControl("paused")} disabled={data?.globalMode === "paused"}><Pause size={14}/>Pause all</Button>
+              <Button variant="outline" size="sm" onClick={() => globalControl("stopped")} disabled={data?.globalMode === "stopped"}><Square size={13}/>Stop all</Button>
             </div>
             {controlMessage && <p className="control-feedback" role="status">{controlMessage}</p>}
             <div className="board-controls"><div className="searchbox"><Search size={16} aria-hidden="true"/><Input
@@ -406,13 +414,13 @@ function App() {
           </div>
           {!jobs.length && <div className="board-empty"><h3>{data ? "No tickets yet" : "Loading workstreams…"}</h3><p>Assigned tickets appear here when the daemon detects them.</p></div>}
           {jobs.length > 0 && !list.length && <div className="board-empty"><h3>No matching tickets</h3><p>Adjust your search or status filter.</p></div>}
-          <div className="kanban-scroll"><div className="kanban-board">
-            {[{id:"backlog",label:"Backlog",hint:"Assigned to you, not yet in progress",accepts:isBacklog},{id:"queue",label:"Ordered queue",hint:"In progress, sorted by your priority",accepts:isOrdered},{id:"attention",label:"Needs attention",hint:"Waiting on you or an action",accepts:attention},{id:"done",label:"Done",hint:"Already satisfied or completed",accepts:done}].map((column) => {
+          <div className="overflow-x-auto overscroll-x-contain pb-3"><div className="grid min-w-[1050px] grid-cols-4 gap-3">
+            {[{id:"backlog",label:"Backlog",hint:"Assigned to you, not yet in progress",accepts:isBacklog},{id:"queue",label:"Ordered queue",hint:"In progress, waiting for an agent slot",accepts:isOrdered},{id:"progress",label:"In Progress",hint:"Running until done or input is needed",accepts:isInProgress},{id:"done",label:"Done",hint:"Already satisfied or completed",accepts:done}].map((column) => {
               const items = list.filter(column.accepts).sort((a,b) => (a.queuePriority ?? 999999)-(b.queuePriority ?? 999999));
-              return <section className="kanban-column" key={column.id} aria-label={column.label}>
-                <div className="column-heading"><div><h3>{column.label}</h3><p>{column.hint}</p></div><span className="count">{items.length}</span></div>
-                <div className="column-cards">{items.map((item) => <WorkCard key={item.key} item={{...item,inQueue:column.id==="queue",inBacklog:column.id==="backlog"}} selected={item.key === selection} onSelect={() => { select(item.key); setInspectorOpen(true); }} onControl={async (kind) => { if (kind === "start" && item.stage === "queued") await moveQueued(item.key, -9999); if (kind === "retry" && item.stopped) await ticketControl(item.key, "start"); await ticketControl(item.key, kind); }} onMove={(direction) => moveQueued(item.key, direction)}/>)}</div>
-              </section>;
+              return <Card className="flex min-h-[450px] max-h-[calc(100vh-310px)] min-w-0 flex-col overflow-hidden rounded-xl bg-muted p-3 py-3 shadow-none max-[800px]:max-h-[calc(100dvh-360px)] max-[520px]:max-h-[calc(100dvh-380px)]" key={column.id} aria-label={column.label}>
+                <div className="flex items-start justify-between gap-2 border-b border-border px-1 pb-3"><div><h3 className="text-sm font-medium text-foreground">{column.label}</h3><p className="mt-1 max-w-[215px] text-xs leading-4 text-muted-foreground">{column.hint}</p></div><span className="inline-flex shrink-0 items-center rounded-full border bg-secondary px-2 py-0.5 text-xs text-secondary-foreground">{items.length}</span></div>
+                <div className="grid min-h-0 content-start gap-2 overflow-y-auto pt-3">{items.map((item) => <WorkCard key={item.key} item={{...item,inQueue:column.id==="queue",inBacklog:column.id==="backlog"}} selected={item.key === selection} onSelect={() => { select(item.key); setInspectorOpen(true); }} onControl={async (kind) => { if (kind === "start" && item.stage === "queued") await moveQueued(item.key, -9999); if (kind === "retry" && item.stopped) await ticketControl(item.key, "start"); await ticketControl(item.key, kind); }} onMove={(direction) => moveQueued(item.key, direction)}/>)}</div>
+              </Card>;
             })}
           </div></div>
         </section>

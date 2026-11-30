@@ -17,7 +17,7 @@ const allowedFile = /^\/(?:index\.html|assets\/[\w.-]+\.(?:js|css))$/;
 const mime = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html" };
 const globalModeCommand = z.strictObject({ mode: z.enum(["running", "paused", "stopped"]) });
 const queueOrderCommand = z.strictObject({ keys: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/)).max(500) });
-function brief(j, config, operatorControl) {
+function brief(j, config, operatorControl, runtime = { queued: [] }) {
   const waiting = Object.keys(j.waiting ?? {}).length;
   const stage = match(j)
     .when(
@@ -57,6 +57,8 @@ function brief(j, config, operatorControl) {
       (v) => !!v.pr,
       () => "review",
     )
+    .when((v) => v.trackerStatus === config.status && runtime.queued?.includes(v.key), () => "queued")
+    .when((v) => v.trackerStatus === config.status, () => "running")
     .otherwise(() => "queued");
   return {
     key: j.key,
@@ -114,7 +116,7 @@ function detail(store, j, c) {
     });
   const control = store.control(j.key);
   return {
-    ...brief(j, c, control),
+    ...brief(j, c, control, health(store)),
     conversation: store.conversation(j.key).filter(t=>Number(t.id)>0),messages:store.messages(j.key),
     agentRuns: store.runs(j.key),
     runBudgets: { stageSeconds: c.stageBudgetSeconds, totalSeconds: c.runBudgetSeconds, extraSeconds: j.runBudgetExtensionSeconds ?? j.op?.runBudgetExtensionSeconds ?? 0 },
@@ -180,7 +182,7 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
           tracker: c.tracker.type,
           activeStatus: c.status,
           globalMode: store.workMode(),
-          jobs: store.jobs().filter((j) => !!trackerUser && j.assignedToMe === true && j.trackedBy === trackerUser).map((j) => brief(j, c, store.control(j.key))),
+          jobs: store.jobs().filter((j) => !!trackerUser && j.assignedToMe === true && j.trackedBy === trackerUser).map((j) => brief(j, c, store.control(j.key), health(store))),
         });
       }
       if (req.method === "POST" && ["/api/workstreams/control", "/api/queue/reorder"].includes(url.pathname)) {
