@@ -23,6 +23,22 @@ import { openDashboard } from "./adapters/operations/dashboard.ts";
 import { runRunnerCommand } from "./adapters/github-actions/sidecar.ts";
 import { runSetupWizard } from "./adapters/operations/setup-wizard.ts";
 import { access, mkdir } from "node:fs/promises";
+import { spawn } from "node:child_process";
+
+function openBrowser(url: string) {
+  const [bin, args] = process.platform === "darwin"
+    ? ["open", [url]]
+    : process.platform === "win32"
+      ? ["cmd", ["/c", "start", "", url]]
+      : ["xdg-open", [url]];
+  try {
+    const child = spawn(bin, args, { detached: true, stdio: "ignore" });
+    child.once("error", (error) => console.warn("Could not open browser; visit " + url + " (" + error.message + ")"));
+    child.unref();
+  } catch (error) {
+    console.warn("Could not open browser; visit " + url + " (" + error.message + ")");
+  }
+}
 
 async function main() {
   const [cmd = "help", key, ...words] = process.argv.slice(2);
@@ -96,7 +112,9 @@ async function main() {
     }
     if (cmd === "web") {
       const server = await openDashboard({ ...deps, askTicket: (k, q, id?:number) => ask(deps, k, q,id) });
-      console.log("Dashboard http://127.0.0.1:" + (server.address() as AddressInfo).port);
+      const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+      console.log("Dashboard " + url);
+      if (process.stdout.isTTY) openBrowser(url);
       const stop = () => {
         server.close();
         server.closeAllConnections();
@@ -106,7 +124,26 @@ async function main() {
       await once(server, "close");await server.drainMessages();
       return;
     }
-    if (cmd === "run") return await runDaemon(deps);
+    if (cmd === "run") {
+      let dashboard;
+      if (key !== "--worker-only") {
+        dashboard = await openDashboard({ ...deps, askTicket: (k, q, id?:number) => ask(deps, k, q,id) });
+        const url = "http://127.0.0.1:" + (dashboard.address() as AddressInfo).port;
+        console.log("Dashboard " + url);
+        if (telemetry.endpoint) console.log("OpenTelemetry traces " + telemetry.endpoint + "; sampler " + telemetry.sampler + (telemetry.samplerArg ? " (" + telemetry.samplerArg + ")" : ""));
+        else console.log("OpenTelemetry trace export is disabled; set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT in .env to enable it.");
+        openBrowser(url);
+      }
+      try {
+        return await runDaemon(deps);
+      } finally {
+        if (dashboard) {
+          dashboard.close();
+          dashboard.closeAllConnections();
+          await dashboard.drainMessages();
+        }
+      }
+    }
     if (cmd === "status") {
       console.table(
         store.jobs().map((j) => ({

@@ -33,9 +33,9 @@ bun src/cli.ts service install
 bun src/cli.ts service status
 ```
 
-Open **http://127.0.0.1:4781**. Select a ticket to view its checkpoint, questions, worktree, PR and event history. **Controls** pauses or resumes one ticket and records direction. **Ask a question** queries journal evidence and long-term memory. The dashboard can display local state and accept control commands while the worker is stopped.
+`npm start` builds the web assets, starts the worker and dashboard together, prints the dashboard URL, and opens it in your default browser. Select a ticket to view its checkpoint, questions, worktree, PR and event history. **Controls** pauses or resumes one ticket and records direction. **Ask a question** queries journal evidence and long-term memory. The dashboard can display local state and accept control commands while the worker is stopped.
 
-`service install` installs and starts two per-user launchd jobs on macOS, or two systemd user units on Linux. macOS user agents run while the account is logged in. Both supervisors restart failed processes. Use `service stop`, `start`, `restart` and `uninstall` for the pair. Installation captures the current executable, working directory, PATH, `.env` file path and optional LIAM_CONFIG. Set `AE_CONFIG` and `AE_ENV_FILE` to select different files. For a foreground session, use `bun src/cli.ts run` and `bun src/cli.ts web` in separate terminals; Bun loads `.env` automatically. `once` runs one live polling cycle.
+`service install` installs and starts two per-user launchd jobs on macOS, or two systemd user units on Linux. macOS user agents run while the account is logged in. Both supervisors restart failed processes. Use `service stop`, `start`, `restart` and `uninstall` for the pair. Installation captures the current executable, working directory, PATH, `.env` file path and optional LIAM_CONFIG. Set `AE_CONFIG` and `AE_ENV_FILE` to select different files. For a foreground worker without a dashboard, use `bun src/cli.ts run --worker-only`; `bun src/cli.ts web` runs only the dashboard. Bun loads `.env` automatically. `once` runs one live polling cycle.
 
 At service startup the worker preflights the bundled skills, each configured agent CLI and its authentication, the container runtime and configured images (pulling missing images), and the Git author identity. It does not pick up tickets while preflight is failing. Tracker identity and GitHub API access are checked before work starts; use `doctor` to check repository access and configured base branches as well.
 
@@ -198,11 +198,12 @@ Open **Conversation** on a ticket to ask a follow-up or read its latest 100 succ
 
 The dashboard's **Notifications** menu lists the latest 40 clarification requests, plan approval requests, PR publications and workflow errors. Selecting a notification opens its ticket.
 
-To export agent spans to an OpenTelemetry collector, set the following in the daemon and dashboard environment and restart both processes.
+Agent traces are exported as OTLP/HTTP when a collector endpoint is configured. The setup wizard adds these optional entries to `.env`; set the base endpoint (for example `http://127.0.0.1:4318`) or set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` directly (for example `http://127.0.0.1:4318/v1/traces`). The worker prints the resolved traces URL on startup and warns when export is disabled.
 
 ```dotenv
 OTEL_SERVICE_NAME=ae-workbench
-OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+OTEL_TRACES_SAMPLER=always_on
 ```
 
 Export is opt-in. Each span records the coding stage, provider, duration and outcome. Prompts, source code, ticket descriptions and conversation text remain outside the span payload.

@@ -3,11 +3,24 @@ const require=createRequire(import.meta.url);
 const {BasicTracerProvider,BatchSpanProcessor}:typeof import("@opentelemetry/sdk-trace-base")=require("@opentelemetry/sdk-trace-base");
 const {OTLPTraceExporter}:typeof import("@opentelemetry/exporter-trace-otlp-http")=require("@opentelemetry/exporter-trace-otlp-http");
 export function tracing() {
-  const provider =
-    process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT || process.env.OTEL_EXPORTER_OTLP_ENDPOINT
-      ? new BasicTracerProvider({
-          spanProcessors: [new BatchSpanProcessor(new OTLPTraceExporter({url:process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}))],
-        })
-      : undefined;
-  return { tracer: provider?.getTracer("ae-workbench"), shutdown: async () => {if(provider){await provider.forceFlush();await provider.shutdown();}} };
+  const tracesEndpoint = process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?.trim();
+  const baseEndpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim().replace(/\/+$/, "");
+  const endpoint = tracesEndpoint || (baseEndpoint ? (baseEndpoint.endsWith("/v1/traces") ? baseEndpoint : baseEndpoint + "/v1/traces") : undefined);
+  const provider = endpoint
+    ? new BasicTracerProvider({
+        spanProcessors: [new BatchSpanProcessor(new OTLPTraceExporter({ url: endpoint }))],
+      })
+    : undefined;
+  return {
+    tracer: provider?.getTracer(process.env.OTEL_SERVICE_NAME || "ae-workbench"),
+    endpoint,
+    sampler: process.env.OTEL_TRACES_SAMPLER || "parentbased_always_on",
+    samplerArg: process.env.OTEL_TRACES_SAMPLER_ARG || null,
+    shutdown: async () => {
+      if (provider) {
+        await provider.forceFlush();
+        await provider.shutdown();
+      }
+    },
+  };
 }

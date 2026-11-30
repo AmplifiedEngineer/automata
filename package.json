@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "bun src/cli.ts run",
+    "prestart": "bun run build",
     "setup": "bun src/cli.ts setup",
     "test": "bun test",
     "test:liam": "bun src/check-liam.ts",

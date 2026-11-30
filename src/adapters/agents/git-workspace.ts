@@ -77,6 +77,26 @@ const contracts = {
     sources: array,
   }),
 };
+function outputSchema(contract: any): z.ZodType {
+  if (contract.type === "string")
+    return contract.enum ? z.enum(contract.enum as [string, ...string[]]) : z.string();
+  if (contract.type === "array") return z.array(outputSchema(contract.items));
+  if (contract.type === "object") {
+    const required = new Set(contract.required ?? []);
+    return z.strictObject(
+      Object.fromEntries(
+        Object.entries(contract.properties ?? {}).map(([key, value]) => {
+          const field = outputSchema(value);
+          return [key, required.has(key) ? field : field.optional()];
+        }),
+      ),
+    );
+  }
+  throw Error("Unsupported agent output contract type: " + contract.type);
+}
+export function parseAgentOutput(stage: keyof typeof contracts, value: unknown) {
+  return outputSchema(contracts[stage]).parse(value);
+}
 const work = {
   plan: "Apply plan and research. Read the repo and approved project constraints. Analyse the latest request in its conversation. Operator context adds constraints. Treat side requests newer than directionAlreadyHandledThrough as requested changes and include their acceptance criteria. Older requests are history. Ask a specific question when directions conflict. Investigate ambiguities first. For external contracts consult primary documentation and cite dated URLs. Return an executable plan with acceptance criteria as stable IDs such as AC-1 and one verifiable statement per criterion, design choices, failure modes and tests. Map every criterion to one or more exact configured verification commands and state where those commands cannot prove it. Use question for a material unresolved decision, including the options and your recommendation. Use answer for a question or a request already satisfied. Treat earlier handled inputs as history. List optional optimisations separately. Ground any lesson in a concrete incident.",
   implement:
@@ -167,7 +187,7 @@ export class Worker implements Workspace {
     };
     const id = ticket ? this.history?.startRun(ticket, stage, provider, manifest, budgetMs) : undefined;
     const span = this.telemetry?.tracer?.startSpan("agent." + stage, {
-      attributes: { "agent.provider": provider },
+      attributes: { "agent.provider": provider, "service.name": process.env.OTEL_SERVICE_NAME || "ae-workbench" },
     });
     try {
       const remaining = Math.max(1, (policy.runBudgetSeconds ?? 5400) * 1000 - (Date.now() - startedAt));
@@ -229,15 +249,7 @@ export class Worker implements Workspace {
         schema: contracts[stage],
         systemPrompt,skillsRoot:root,prompt: JSON.stringify(data) + evidence,images,attachmentDir:evidence.includes("Operator attachment")?tmp:undefined,timeout:budgetMs,
       });
-      const outputSchema = z.strictObject(
-        Object.fromEntries(
-          Object.entries(contracts[stage].properties).map(([k, r]) => [
-            k,
-            r.enum ? z.enum(r.enum) : r.type === "array" ? z.array(z.string()) : z.string(),
-          ]),
-        ),
-      );
-      return outputSchema.parse(value) as Stages[S];
+      return parseAgentOutput(stage, value) as Stages[S];
     } finally {
       await rm(tmp, {
         recursive: true,
@@ -362,7 +374,7 @@ export class Worker implements Workspace {
       plan.report +
       (evidenceMap ? "\n\n## Acceptance evidence map\n" + evidenceMap : "") +
       "\n\n" +
-      [["Acceptance criteria",plan.acceptanceCriteria],["Implementation steps",plan.implementationSteps],["Verification",plan.verificationPlan],["Risks",plan.risks],["Sources",plan.sources]].filter(([,items])=>items?.length).map(([heading,items])=>"## "+heading+"\n"+items.map(item=>"- "+item).join("\n")).join("\n\n");
+      [["Acceptance criteria",plan.acceptanceCriteria],["Implementation steps",plan.implementationSteps],["Verification",plan.verificationPlan],["Risks",plan.risks],["Sources",plan.sources]].filter(([,items])=>items?.length).map(([heading,items])=>"## "+heading+"\n"+items.map(item=>"- "+(typeof item === "string" ? item : item && typeof item === "object" ? (item.id ? item.id + " " : "") + (item.criterion ?? JSON.stringify(item)) : String(item))).join("\n")).join("\n\n");
     await writeFile(file, body, {
       mode: 0o600,
     });

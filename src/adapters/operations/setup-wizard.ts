@@ -139,6 +139,11 @@ function setupEnv(tracker: string) {
     "# Optional when registryUrl points to a hosted Turso database.",
     "TURSO_AUTH_TOKEN=",
     "",
+    "# Optional OTLP/HTTP trace collector; set the base URL or the traces endpoint.",
+    "OTEL_SERVICE_NAME=ae-workbench",
+    "OTEL_EXPORTER_OTLP_ENDPOINT=",
+    "OTEL_TRACES_SAMPLER=always_on",
+    "",
   ].join("\n");
 }
 

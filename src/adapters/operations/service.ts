@@ -7,8 +7,8 @@ import { command } from "../runtime/process.ts";
 
 const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));
 const modes = [
-  ["worker", "run"],
-  ["dashboard", "web"],
+  ["worker", ["run", "--worker-only"]],
+  ["dashboard", ["web"]],
 ];
 const name = (role) => "io.amplifiedengineer.workbench." + role;
 const xml = (s) =>
@@ -35,9 +35,9 @@ export function definitions({
   const entries = Object.entries({ PATH: path, AE_CONFIG: config, LIAM_CONFIG: liamConfig }).filter(
     ([, v]) => v,
   );
-  return modes.map(([role, mode]) => {
+  return modes.map(([role, modeArgs]) => {
     const label = name(role) + (tenant === "default" ? "" : "." + tenant),
-      args = [exe, "--env-file=" + envFile, cli, mode];
+      args = [exe, "--env-file=" + envFile, cli, ...modeArgs];
     if (platform === "darwin") {
       const log = join(home, "Library", "Logs", "AEWorkbench", label + ".log");
       const body =

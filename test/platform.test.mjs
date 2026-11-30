@@ -12,6 +12,7 @@ import { Store } from "../src/adapters/journal/sqlite-journal.ts";
 import { openDashboard } from "../src/adapters/operations/dashboard.ts";
 import { definitions } from "../src/adapters/operations/service.ts";
 import { Liam } from "../src/adapters/memory/liam.ts";
+import { parseAgentOutput } from "../src/adapters/agents/git-workspace.ts";
 
 async function temp(t) {
   const dir = await mkdtemp(join(tmpdir(), "ae-platform-"));
@@ -153,6 +154,20 @@ test("Claude Code receives scoped tools and validates structured output", async 
   const bad = new ClaudeCodeCli(async () => ({ out: '{"type":"result","subtype":"success"}' }));
   await assert.rejects(bad.invoke({ stage: "ask", schema: {} }));
 });
+test("plan output accepts structured acceptance criteria from agent CLIs", () => {
+  const plan = {
+    decision: "build",
+    report: "Implement the requested behaviour.",
+    acceptanceCriteria: [{ id: "AC-1", criterion: "Empty input is handled.", checkIds: ["CHECK-1"], manual: "" }],
+    implementationSteps: ["Update the parser."],
+    verificationPlan: ["Run the parser tests."],
+    risks: [],
+    sources: [],
+    optimisations: [],
+    lesson: "",
+  };
+  assert.deepEqual(parseAgentOutput("plan", plan), plan);
+});
 test("Codex returns final-file JSON and confines writing to implementation", async (t) => {
   const tmp = await temp(t);
   const a = new CodexCli(async (bin, args, opts) => {
@@ -240,6 +255,7 @@ test("service definitions include restart policy, absolute commands and independ
     assert.ok(
       defs.every((d) => d.body.includes("/opt/bin/bun") && d.body.includes("/private/env")),
     );
+    assert.match(defs[0].body, /--worker-only/);
     assert.match(defs[0].body, platform === "darwin" ? /KeepAlive/ : /Restart=always/);
     assert.match(defs[1].body, /web/);
   }
@@ -313,26 +329,32 @@ test("agent spans reach a local OTLP HTTP receiver on shutdown", async (t) => {
   const { createServer } = await import("node:http");
   const { tracing } = await import("../src/adapters/telemetry/tracing.ts");
   let received = 0;
+  let receivedPath;
   const server = createServer(async (req, res) => {
+    receivedPath = req.url;
     for await (const chunk of req) received += chunk.length;
     res.setHeader("content-type", "application/json");
     res.end("{}");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const prev = process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
+  const prevBase = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
   t.after(() => {
     if (prev === undefined) delete process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
     else process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = prev;
+    if (prevBase === undefined) delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+    else process.env.OTEL_EXPORTER_OTLP_ENDPOINT = prevBase;
     server.close();
   });
-  process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT =
-    "http://127.0.0.1:" + server.address().port + "/v1/traces";
+  delete process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
+  process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:" + server.address().port;
   const sampler=process.env.OTEL_TRACES_SAMPLER;process.env.OTEL_TRACES_SAMPLER="always_on";
   t.after(()=>{if(sampler===undefined)delete process.env.OTEL_TRACES_SAMPLER;else process.env.OTEL_TRACES_SAMPLER=sampler;});
   const telemetry = tracing();
   telemetry.tracer.startSpan("agent.plan").end();
   await telemetry.shutdown();
   assert.ok(received > 0);
+  assert.equal(receivedPath, "/v1/traces");
 });
 
 test('queued questions resume in order and preserve attachment bytes; steering commits once',async t=>{
