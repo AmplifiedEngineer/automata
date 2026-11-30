@@ -25,6 +25,7 @@ export function command(
     env = process.env,
     timeout = 120000,
     allow = [0],
+    sensitive = false,
     max = 16 * 1024 * 1024,
   }: {
     cwd?: string;
@@ -33,6 +34,7 @@ export function command(
     timeout?: number;
     allow?: number[];
     max?: number;
+    sensitive?: boolean;
   } = {},
 ): Promise<{ out: string; err: string; code: number }> {
   return new Promise((ok, fail) => {
@@ -75,13 +77,13 @@ export function command(
         command: [bin, ...args].join(" "),
         cwd: cwd ?? process.cwd(),
         exitCode: code,
-        stdout: limited(stdout.trim(), 24000),
-        stderr: limited(stderr.trim(), 24000),
+        stdout: sensitive ? "" : limited(stdout.trim(), 24000),
+        stderr: sensitive ? "" : limited(stderr.trim(), 24000),
         failed: !!problem || !allow.includes(code),
       });
       if (problem) fail(problem);
       else if (!allow.includes(code))
-        fail(Error(bin + " exited " + code + "\n" + limited(stderr || stdout, 4000)));
+        fail(Error(bin + " exited " + code + (sensitive ? "" : "\n" + limited(stderr || stdout, 4000))));
       else
         ok({
           out: stdout.trim(),

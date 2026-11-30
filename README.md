@@ -51,6 +51,18 @@ The bootstrap file selects a tenant, state directory and configuration database.
 
 Set `agentProvider` to `codex` (default) or `claude` at tenant level or for an individual project. All three trackers use GitHub for Git and PR review. Initialise Git HTTPS credentials and grant the service account the repository access it needs to push branches, manage PRs and read checks. The default concurrency is two workstreams.
 
+
+The GitHub issue and pull request adapter uses Octokit. It resolves authentication through
+`gh auth token --hostname <host>` without logging the token. Linear uses the official
+`@linear/sdk` and reads `LINEAR_API_KEY` from the environment.
+
+Jira defaults to TWG with ACLI fallback. To opt into direct Jira Cloud REST calls for identity,
+discovery, issue reads and comments, supply an Atlassian OAuth 2.0 access token as
+`JIRA_OAUTH_ACCESS_TOKEN` through your process environment. Use a token issued for your own
+authorised integration and the configured site. This mode does not obtain or refresh tokens
+and is intended for trials. Mapped workflow transitions still use the guarded ACLI command.
+The default CLI mode needs no personal Jira API token.
+
 ## Pause, resume and steer
 
 ```sh

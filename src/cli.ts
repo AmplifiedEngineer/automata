@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { z } from "zod";
 import { configuration } from "./adapters/configuration/libsql-config.ts";
 import type { Config } from "./adapters/configuration/schema.ts";
-import { Github } from "./adapters/issues/github-cli.adapter.ts";
+import { Github } from "./adapters/issues/github.adapter.ts";
 import { createTracker, identity } from "./adapters/issues/issue-tracker.factory.ts";
 import { Engine } from "./application/workstreams.ts";
 import { Worker } from "./adapters/agents/git-workspace.ts";
@@ -179,7 +179,7 @@ async function main() {
     if (cmd === "doctor") {
       await memory.recall(Object.values(c.projects)[0].repo, "doctor connectivity check");
       for (const p of Object.values(c.projects)) {
-        await gh.api(["repos/" + p.repo]);
+        await gh.api("repos/" + p.repo);
       }
       console.log(
         JSON.stringify(

@@ -1,93 +1,95 @@
+import { LinearClient, type LinearDocument, type WorkflowState } from "@linear/sdk";
 import type { Config } from "../configuration/schema.ts";
 
+function linearFetch(url: string, init: RequestInit) {
+  return fetch(url, { ...init, redirect: "error", signal: init.signal ?? AbortSignal.timeout(35000) });
+}
+
 export class Linear {
-  c: Config;
+  readonly type = "linear";
   namespace: string;
-  user: string;
-  type = "linear";
-  constructor(c) {
-    this.c = c;
+  private user: string;
+
+  constructor(private readonly config: Config, private client?: LinearClient) {}
+
+  private sdk() {
+    if (this.client) return this.client;
+    const apiKey = process.env.LINEAR_API_KEY?.trim();
+    if (!apiKey) throw Error("Set LINEAR_API_KEY");
+    const options = { apiKey, fetch: linearFetch };
+    this.client = new LinearClient(options);
+    return this.client;
   }
-  async gql(query, variables = {}) {
-    if (!process.env.LINEAR_API_KEY) throw Error("Set LINEAR_API_KEY");
-    const res = await fetch("https://api.linear.app/graphql", {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.timeout(35000),
-      headers: { Authorization: process.env.LINEAR_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify({ query, variables }),
-    });
-    if (!res.ok) throw Error("Linear returned HTTP " + res.status);
-    const payload = await res.json();
-    if (payload.errors?.length) throw Error("Linear: " + payload.errors[0].message);
-    return payload.data;
-  }
+
   async currentUser() {
-    const { viewer } = await this.gql("{viewer{id organization{id}}}");
-    this.namespace = "linear/" + viewer.organization.id;
-    return (this.user = viewer.id);
+    const client = this.sdk();
+    const [viewer, organization] = await Promise.all([client.viewer, client.organization]);
+    this.namespace = "linear/" + organization.id;
+    this.user = viewer.id;
+    return this.user;
   }
+
   async discover() {
+    const client = this.sdk();
+    const filter: LinearDocument.IssueFilter = {
+      assignee: { id: { eq: this.user ?? await this.currentUser() } },
+      team: { key: { in: Object.keys(this.config.projects) } },
+    };
+    const states = new Map<string, WorkflowState>();
     const issues = [];
-    let after = null;
+    let after: string | undefined;
     do {
-      const { issues: page } = await this.gql(
-        "query($filter:IssueFilter!,$after:String){issues(first:100,after:$after,filter:$filter){nodes{id identifier title url state{name} team{key}} pageInfo{hasNextPage endCursor}}}",
-        {
-          after,
-          filter: {
-            assignee: { id: { eq: this.user } },
-            team: { key: { in: Object.keys(this.c.projects) } },
-          },
-        },
-      );
-      issues.push(
-        ...page.nodes.map((i) => ({
-          id: i.id,
-          key: i.identifier,
-          summary: i.title,
-          url: i.url,
-          project: i.team.key,
-          status: i.state?.name,
-        })),
-      );
-      after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+      const page = await client.issues({ filter, after, first: 100 });
+      for (const issue of page.nodes) {
+        let state = states.get(issue.stateId);
+        if (!state) {
+          state = await issue.state;
+          if (state) states.set(state.id, state);
+        }
+        issues.push({
+          id: issue.id,
+          key: issue.identifier,
+          project: issue.identifier.slice(0, issue.identifier.lastIndexOf("-")),
+          summary: issue.title,
+          url: issue.url,
+          status: state?.name,
+        });
+      }
+      after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined;
     } while (after);
     return issues;
   }
-  async issue(key) {
-    let after = null,
-      i;
+
+  async issue(key: string) {
+    const issue = await this.sdk().issue(key);
+    const state = await issue.state;
     const comments = [];
+    let after: string | undefined;
     do {
-      ({ issue: i } = await this.gql(
-        "query($key:String!,$after:String){issue(id:$key){id identifier title description url team{key} state{name} assignee{id} creator{id} comments(first:100,after:$after){nodes{id body user{id}} pageInfo{hasNextPage endCursor}}}}",
-        { key, after },
-      ));
-      comments.push(
-        ...i.comments.nodes.map((v) => ({ id: v.id, actor: v.user?.id, body: v.body })),
-      );
-      after = i.comments.pageInfo.hasNextPage ? i.comments.pageInfo.endCursor : null;
+      const page = await issue.comments({ after, first: 100 });
+      for (const comment of page.nodes) {
+        comments.push({ id: comment.id, actor: comment.userId, body: comment.body });
+      }
+      after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined;
     } while (after);
     return {
       key,
-      project: i.team.key,
-      summary: i.title,
-      description: i.description ?? "",
-      status: i.state.name,
-      url: i.url,
-      assignee: i.assignee?.id,
-      reporter: i.creator?.id,
+      project: issue.identifier.slice(0, issue.identifier.lastIndexOf("-")),
+      summary: issue.title,
+      description: issue.description ?? "",
+      status: state?.name ?? null,
+      url: issue.url,
+      assignee: issue.assigneeId,
+      reporter: issue.creatorId,
       comments,
     };
   }
-  async post(key, body) {
-    const { issue } = await this.gql("query($key:String!){issue(id:$key){id}}", { key });
-    const { commentCreate } = await this.gql(
-      "mutation($input:CommentCreateInput!){commentCreate(input:$input){success comment{id}}}",
-      { input: { issueId: issue.id, body } },
-    );
-    if (!commentCreate.success) throw Error("Linear could not create the comment");
-    return commentCreate.comment;
+
+  async post(key: string, body: string) {
+    const client = this.sdk();
+    const issue = await client.issue(key);
+    const result = await client.createComment({ issueId: issue.id, body });
+    if (!result.success) throw Error("Linear could not create the comment");
+    return result.comment;
   }
 }

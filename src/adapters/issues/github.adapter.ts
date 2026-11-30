@@ -1,3 +1,4 @@
+import { Octokit } from "@octokit/rest";
 import { pull } from "./issue-tracker.schema.ts";
 import { command } from "../runtime/process.ts";
 
@@ -6,34 +7,64 @@ export class Github {
   login: string;
   host: string;
   constructor(host = "github.com") { this.host = host; }
-  async api(args: string[], input?: unknown) {
-    const r = await command("gh", ["api", ...args], {
-      input: input && JSON.stringify(input),
-      env: { ...process.env, GH_HOST: this.host },
+  private client?: Octokit;
+
+  private sdk() {
+    if (this.client) return this.client;
+    const host = this.host.toLowerCase();
+    const baseUrl = host === "github.com"
+      ? "https://api.github.com"
+      : host.endsWith(".ghe.com")
+        ? "https://api." + host
+        : "https://" + host + "/api/v3";
+    this.client = new Octokit({
+      baseUrl,
+      request: {
+        fetch: async (input, init) => {
+          if (new URL(String(input)).origin !== new URL(baseUrl).origin) {
+            throw Error("GitHub request left the configured API host");
+          }
+          const headers = new Headers(init?.headers);
+          headers.set("authorization", "token " + await this.token());
+          return fetch(input, { ...init, headers, redirect: "error", signal: init?.signal ?? AbortSignal.timeout(35000) });
+        },
+      },
     });
-    return JSON.parse(r.out || "null");
+    return this.client;
+  }
+
+  private async token() {
+    const result = await command("gh", ["auth", "token", "--hostname", this.host], {
+      timeout: 15000,
+      sensitive: true,
+      allow: [0, 1],
+    });
+    if (result.code !== 0 || !result.out) {
+      throw Error("GitHub authentication required. Run gh auth login --hostname " + this.host);
+    }
+    return result.out;
+  }
+
+  async api(path: string, input?: Record<string, unknown>, query?: Record<string, string>) {
+    const { data } = await this.sdk().request((input ? "POST /" : "GET /") + path, {
+      ...input,
+      ...query,
+    });
+    return data;
   }
   async init() {
-    this.login = (await this.api(["user"])).login;
+    this.login = (await this.api("user")).login;
   }
-  async gql(query, vars) {
-    const data = await this.api(["graphql", "--input", "-"], {
-      query,
-      variables: vars,
-    });
-    if (data.errors) throw Error(JSON.stringify(data.errors));
-    return data.data;
+  async gql(query: string, vars: Record<string, unknown>): Promise<any> {
+    return this.sdk().graphql(query, vars);
   }
   async pages(endpoint: string, field?: string) {
-    const all = [];
-    for (let n = 1; ; n++) {
-      const response = await this.api([
-        endpoint + (endpoint.includes("?") ? "&" : "?") + "page=" + n,
-      ]);
-      const items = field ? response[field] : response;
-      all.push(...items);
-      if (items.length < 100) return all;
+    const [path, query] = endpoint.split("?", 2);
+    const rows = [];
+    for await (const { data } of this.sdk().paginate.iterator("GET /" + path, Object.fromEntries(new URLSearchParams(query)))) {
+      rows.push(...(Array.isArray(data) ? data : data[field]));
     }
+    return rows;
   }
   async pr(job) {
     const [owner, name] = job.repo.split("/");
@@ -172,17 +203,11 @@ export class Github {
     return failures.sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
   }
   async existing(job) {
-    const result = await this.api([
-      "--method",
-      "GET",
-      "repos/" + job.repo + "/pulls",
-      "-f",
-      "state=all",
-      "-f",
-      "head=" + job.repo.split("/")[0] + ":" + job.branch,
-      "-f",
-      "base=" + job.base,
-    ]);
+    const result = await this.api("repos/" + job.repo + "/pulls", undefined, {
+      state: "all",
+      head: job.repo.split("/")[0] + ":" + job.branch,
+      base: job.base,
+    });
     return result.find(
       (p) =>
         p.head.ref === job.branch &&
@@ -192,7 +217,7 @@ export class Github {
   async open(job, title, body) {
     const existing = await this.existing(job);
     if (existing) return existing.number;
-    const pr = await this.api(["repos/" + job.repo + "/pulls", "--input", "-"], {
+    const pr = await this.api("repos/" + job.repo + "/pulls", {
       head: job.branch,
       base: job.base,
       title,
@@ -202,22 +227,18 @@ export class Github {
     return pr.number;
   }
   async ready(job, reviewers = []) {
-    const r = await command("gh", [
-      "pr",
-      "view",
-      String(job.pr),
-      "--repo",
-      job.repo,
-      "--json",
-      "isDraft,state",
-    ], { env: { ...process.env, GH_HOST: this.host } });
-    const pr = JSON.parse(r.out);
-    if (pr.state !== "OPEN") return;
-    if (pr.isDraft) await command("gh", ["pr", "ready", String(job.pr), "--repo", job.repo], { env: { ...process.env, GH_HOST: this.host } });
+    const path = "repos/" + job.repo + "/pulls/" + job.pr;
+    const pr = await this.api(path);
+    if (pr.state !== "open") return;
+    if (pr.draft) {
+      await this.gql(
+        "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id}}}",
+        { id: pr.node_id },
+      );
+    }
     if (reviewers.length) {
-      const path = "repos/" + job.repo + "/pulls/" + job.pr;
       const [requested, submitted] = await Promise.all([
-        this.api([path + "/requested_reviewers"]),
+        this.api(path + "/requested_reviewers"),
         this.pages(path + "/reviews?per_page=100"),
       ]);
       const known = new Set([
@@ -227,7 +248,7 @@ export class Github {
       ]);
       const missing = reviewers.filter((name) => !known.has(name));
       if (missing.length)
-        await this.api([path + "/requested_reviewers", "--input", "-"], {
+        await this.api(path + "/requested_reviewers", {
           reviewers: missing,
         });
     }
@@ -242,7 +263,7 @@ export class Github {
         },
       );
     }
-    return this.api(["repos/" + job.repo + "/issues/" + job.pr + "/comments", "--input", "-"], {
+    return this.api("repos/" + job.repo + "/issues/" + job.pr + "/comments", {
       body,
     });
   }

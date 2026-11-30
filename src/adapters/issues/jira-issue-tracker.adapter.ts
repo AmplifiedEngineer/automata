@@ -1,12 +1,17 @@
 import type { Config } from "../configuration/schema.ts";
 import { Jira } from "./jira-cli.adapter.ts";
 
+import { JiraRest } from "./jira-rest.adapter.ts";
+
 export class JiraTracker {
-  api: Jira;
+  api: Jira | JiraRest;
+  private readonly cli: Jira;
   namespace: string;
   type = "jira";
-  constructor(c) {
-    this.api = new Jira(c);
+  constructor(c: Config) {
+    this.cli = new Jira(c);
+    const accessToken = process.env.JIRA_OAUTH_ACCESS_TOKEN?.trim();
+    this.api = accessToken ? new JiraRest(c, accessToken) : this.cli;
     this.namespace = c.jiraUrl;
   }
   async currentUser() {
@@ -23,7 +28,7 @@ export class JiraTracker {
     }));
   }
   async transition(key: string, status: string, expected: { assignee: string; source: string }) {
-    await this.api.transition(key, status, expected);
+    await this.cli.transition(key, status, expected);
   }
   url(key) {
     return this.namespace + "/browse/" + key;

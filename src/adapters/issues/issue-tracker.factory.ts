@@ -21,12 +21,11 @@ interface TrackerImplementation {
 
 class TrackerFacade implements IssueTracker {
   readonly type: string;
-  readonly namespace: string;
+  get namespace() { return this.adapter.namespace ?? ""; }
   readonly transition?: IssueTracker["transition"];
 
   constructor(private readonly adapter: TrackerImplementation) {
     this.type = adapter.type;
-    this.namespace = adapter.namespace ?? "";
     if (adapter.transition) this.transition = this.transitionJira;
   }
 

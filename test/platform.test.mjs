@@ -62,8 +62,8 @@ test("legacy config seeds once, then libSQL is authoritative", async (t) => {
 });
 test("GitHub Issues maps labels and multiple assignees and excludes PRs", async () => {
   const api = {
-    api: async (args) =>
-      args[0] === "user"
+    api: async (path) =>
+      path === "user"
         ? { login: "igor" }
         : {
             title: "Fix",
@@ -95,36 +95,34 @@ test("GitHub Issues maps labels and multiple assignees and excludes PRs", async 
   await assert.rejects(tracker.discover(), /tracker discovery/);
 });
 test("Linear scopes discovery, paginates and posts a question using the issue UUID", async () => {
-  const a = new Linear({ projects: { CLIP: {} }, status: "In Progress" });
-  const calls = [];
-  a.gql = async (q, vars) => {
-    calls.push({ q, vars });
-    if (q.includes("organization"))
-      return { viewer: { id: "me", organization: { id: "workspace" } } };
-    if (q.includes("CommentCreateInput"))
-      return { commentCreate: { success: true, comment: { id: "reply" } } };
-    if (q.includes("issues(first:"))
+  const requests = [];
+  const client = {
+    viewer: Promise.resolve({ id: "me" }),
+    organization: Promise.resolve({ id: "workspace" }),
+    issues: async (options) => {
+      requests.push(options);
       return {
-        issues: {
-          nodes: [
-            {
-              id: "id",
-              identifier: "CLIP-" + (vars.after ? 2 : 1),
-              team: { key: "CLIP" },
-              url: "https://linear.app/issue",
-              title: "Fix",
-            },
-          ],
-          pageInfo: { hasNextPage: !vars.after, endCursor: "next" },
-        },
+        nodes: [{
+          id: "id",
+          identifier: "CLIP-" + (options.after ? 2 : 1),
+          url: "https://linear.app/issue",
+          title: "Fix",
+        }],
+        pageInfo: { hasNextPage: !options.after, endCursor: "next" },
       };
-    return { issue: { id: "uuid" } };
+    },
+    issue: async () => ({ id: "uuid" }),
+    createComment: async (input) => {
+      requests.push(input);
+      return { success: true, comment: { id: "reply" } };
+    },
   };
+  const a = new Linear({ projects: { CLIP: {} }, status: "In Progress" }, client);
   await a.currentUser();
   assert.equal((await a.discover()).length, 2);
-  assert.equal(calls[1].vars.filter.assignee.id.eq, "me");
+  assert.equal(requests[0].filter.assignee.id.eq, "me");
   await a.post("CLIP-1", "Which case?");
-  assert.equal(calls.at(-1).vars.input.issueId, "uuid");
+  assert.equal(requests.at(-1).issueId, "uuid");
 });
 test("Claude Code receives scoped tools and validates structured output", async () => {
   const calls = [];
