@@ -1,0 +1,203 @@
+# Amplified Engineer Workbench
+
+A local TypeScript service that delivers an assigned issue to a GitHub pull request and follows the human review. Each ticket has a durable workstream, a private Git worktree and a versioned plan. The worker and React dashboard run as separate processes. A supervised process can restart while a paused ticket stays paused.
+
+## Run it
+
+Install Bun, Node.js 24 (for development tooling), Git, GitHub CLI, Podman or Docker, and your selected coding CLI. Start the container runtime. Use the commands below from the extracted project directory. Edit both example configurations before starting a live worker.
+
+```sh
+bun install --frozen-lockfile
+cp config.example.json config.json
+cp tenant.example.json tenant.json
+touch credentials.env && chmod 600 credentials.env
+gh auth login
+gh auth setup-git
+# Choose the CLI enabled for your project
+codex login
+# or: claude auth login
+```
+
+Set a Git author name and email. Populate the credentials file for your tracker. Set the project repository, base branch, check commands and test image in `tenant.json`. Pull the image before starting the worker. Install Liam using the steps below, then run:
+
+```sh
+bun --env-file=credentials.env src/cli.ts config import tenant.json
+bun --env-file=credentials.env src/cli.ts doctor
+bun src/cli.ts service install
+bun src/cli.ts service status
+```
+
+Open **http://127.0.0.1:4781**. Select a ticket to view its checkpoint, questions, worktree, PR and event history. **Controls** pauses or resumes one ticket and records direction. **Ask a question** queries journal evidence and long-term memory. The dashboard can display local state and accept control commands while the worker is stopped.
+
+`service install` installs and starts two per-user launchd jobs on macOS, or two systemd user units on Linux. macOS user agents run while the account is logged in. Both supervisors restart failed processes. Use `service stop`, `start`, `restart` and `uninstall` for the pair. Installation captures the current executable, working directory, PATH, credential file path and optional LIAM_CONFIG. Set `AE_CONFIG` and `AE_ENV_FILE` to select different files. For a foreground session, use `bun --env-file=credentials.env src/cli.ts run` and `bun --env-file=credentials.env src/cli.ts web` in separate terminals. `once` runs one live polling cycle.
+
+## Configuration and credentials
+
+The bootstrap file selects a tenant, state directory and configuration database. Project routes, plan authority, agent provider, concurrency and poll settings live in libSQL. The example uses `file:./configuration.db`. For hosted Turso set `registryUrl` to your `libsql://…turso.io` URL and supply `TURSO_AUTH_TOKEN` in the process environment. An import transaction replaces one tenant's project definitions. Stage provider and role instructions are loaded at each invocation. Restart the worker and dashboard for changes to other workflow settings. Use a distinct dashboard port per tenant on a shared host. A previous single-tenant Jira configuration seeds the default tenant once and can reuse its existing journal.
+
+| Issue source | Tenant tracker setting | Selection and credentials |
+| --- | --- | --- |
+| Jira Cloud | `{"type":"jira","url":"https://your-team.atlassian.net"}` | Authenticated Jira account and exact status name. Supply `JIRA_EMAIL` and a site-compatible `JIRA_API_TOKEN`. |
+| Linear | `{"type":"linear"}` | Authenticated Linear user, team key and state name. Supply a personal `LINEAR_API_KEY`. |
+| GitHub Issues | `{"type":"github"}` | Open issues assigned to the authenticated GitHub user with the configured label. Optional project `issueRepo` selects a separate issue repository. |
+
+Set `agentProvider` to `codex` (default) or `claude` at tenant level or for an individual project. All three trackers use GitHub for Git and PR review. Initialise Git HTTPS credentials and grant the service account the repository access it needs to push branches, manage PRs and read checks. The default concurrency is two workstreams.
+
+## Pause, resume and steer
+
+```sh
+bun src/cli.ts pause CLIP-123
+bun src/cli.ts context CLIP-123 "Mobile clients can still send an empty value."
+bun src/cli.ts request CLIP-123 "Add a regression case for those clients."
+bun src/cli.ts resume CLIP-123
+```
+
+A pause takes effect at the next checkpoint. An in-flight CLI call, test or remote operation can finish. The worker checks the durable control record before it starts another stage or publishes further changes. Resuming without revised direction continues from the saved checkpoint. A verified candidate can proceed to publication without rebuilding. An interrupted implementation call is replayed from the last committed candidate in a private worktree.
+
+Context records a fact or constraint. A side request asks for a change to the ticket. Both survive a daemon or dashboard restart. New direction supersedes an unpublished plan, invalidates its approval and goes back through planning and verification. A change that was already pushed is reconciled first, then the new request is processed against the same PR. Completed actions and open questions remain in the history. Local Q&A is available without steering a workstream.
+
+## Architecture and durable workflow
+
+The **Workstream** aggregate owns the lifecycle of one ticket. Its state machine covers planning, optional approval, implementation, checks, self-review, publication, and acknowledgement or clarification. A failed check or blocking self-review feeds the implementation repair loop. Operator pause is independent of the checkpoint, so pausing at review preserves the candidate and the passing checks.
+
+| Layer | Code | Responsibility |
+| --- | --- | --- |
+| Domain | `src/domain` | Aggregate, legal transitions, ownership, plan authority, publication invariants, discussion and public writing rules |
+| Application | `src/application` | Deliver a workstream, record an operator command and answer a question through ports |
+| Issue adapters | `src/adapters/issues` | Jira, Linear, GitHub Issues and pull request integration |
+| Agent adapters | `src/adapters/agents` | Claude Code, Codex, role prompts and isolated Git worktrees |
+| Configuration | `src/adapters/configuration` | Zod contracts and Turso/libSQL tenant configuration |
+| Memory | `src/adapters/memory` | Liam process and MCP protocol |
+| Journal | `src/adapters/journal` | Durable SQLite workstream state, events and queued messages |
+| Operations | `src/adapters/operations` | Daemon, dashboard HTTP API, message validation and OS supervision |
+| Runtime and telemetry | `src/adapters/runtime`, `src/adapters/telemetry` | Managed subprocesses and OpenTelemetry |
+| Composition and UI | `src/cli.ts`, `web/app.tsx` | Wire the ports and serve the React interface built with Vite+ |
+
+An SQLite transaction persists a ticket snapshot with its journal event. Operator commands use a separate transactional inbox, so a worker saving an older in-memory snapshot cannot overwrite newer direction. A repeat delivery with the same command ID is idempotent. An exclusive lock admits one worker per state directory. Liam handles scoped recall and learning. The local journal is authoritative for restart and delivery reconciliation. Back up the entire state directory, the registry and Liam's storage.
+
+### Install LIAM
+
+Use the LIAM source revision in `pins.json`. Its workspace and daemon use Apache 2.0. The older `v0.1.1` daemon package declares AGPL-3.0-only. The instructions below build the pinned source using the upstream Rust toolchain. The daemon and CLI are separate programs from this project.
+
+```sh
+git clone https://github.com/protocortex/liam.git vendor/liam
+git -C vendor/liam checkout --detach "$(node -p "require('./pins.json').liam")"
+(cd vendor/liam && cargo install --locked --path crates/daemon)
+mkdir -p ~/.liam
+test -f ~/.liam/liam.toml || cp vendor/liam/liam.toml ~/.liam/liam.toml
+export LIAM_CONFIG="$HOME/.liam/liam.toml"
+liam fetch-models
+liamd serve
+```
+
+Start `liamd serve` once under the service account, in another terminal or under a supervisor. If an existing service already owns the same socket, use that service. The harness launches `liamd proxy` and negotiates the MCP tools for each client process. All worktrees in the daemon share one multiplexed connection. An optional top-level `liamBinary` can point to an absolute path. Set the same `LIAM_CONFIG` for the server, harness and Q&A CLI when using custom paths.
+
+## What starts and stops work
+
+| Event | Behaviour |
+| --- | --- |
+| Assigned issue is in the configured status | A polling cycle picks it up, including eligible issues already present at startup. The order of the assignment and status changes does not matter. |
+| A requirement is unclear | The harness posts a question to the ticket. The assignee, reporter and account IDs listed in the project's optional `jiraResponders` can answer. |
+| Requirements are clear | The planner records acceptance criteria, risks, sources and optional optimisations. The implementation worker receives an approved, versioned plan file and a linked Git worktree. |
+| A test or self-review finds a problem | The implementer receives the observed failure and retries. The default limit is three attempts per build. An inconclusive self-review or exhausted attempts produces a clarification request. |
+| A candidate passes checks and self-review | The harness pushes the verified commit to the ticket branch, opens a draft PR, marks it ready and links it from the issue. Project `reviewers` are GitHub logins to request. Repository CODEOWNERS rules can also nominate reviewers. |
+| A human leaves inline feedback | The worker reads the entire unresolved thread, path, diff hunk and outdated status. It answers in that thread, asks for clarification there or pushes a verified correction to the same PR and explains the change in one or two sentences. It leaves resolution to the reviewer. |
+| A human leaves a review summary or top-level comment | The answer appears in the PR conversation. Authorised feedback comes from repository owners, members, collaborators, the operator or configured reviewers. Bot posts and the harness's own receipts do not trigger work. |
+| The base conflicts with the branch | The worker merges the current base into the ticket branch in its own worktree, resolves the conflict, tests and reviews the result, then uses a normal fast-forward push. Ambiguous intent goes to the PR. |
+| A check fails on the PR head | With `watchCI` enabled, the worker reads check-run summaries and legacy commit statuses. It attempts a repair for the current head. Repeated failures from the same checks reach a retry limit and trigger a question. |
+| Ownership or status changes | Reassignment pauses the job. Leaving the configured status pauses pre-PR work. An existing PR continues through review while the ticket remains assigned to the same user. Closing or merging the PR ends the job. |
+
+The daemon polls for new tickets while existing builds run. `maxParallelWorkstreams` defaults to 2. Additional tickets queue until a slot is free. A ticket has one active operation. Tickets in the same repository share a bare Git object store and use distinct worktrees, branches and indexes. Fetch and worktree registration are serialised per repository. Implementation and verification overlap. Each test container has its own resource limits, so choose a concurrency value your machine can sustain. `once` drains the eligible queue before exiting. Polling can miss a ticket that enters and leaves the configured status between polls. A human approves and merges the PR.
+
+## Plan authority and GitHub identity
+
+The upstream implement skill expects a plan or spec whose first status line is `Status: approved`. The planner expects user confirmation before that transition. Choose the policy for each project explicitly.
+
+- **standing** delegates approval of ticket-scoped plans to the harness as an operator policy. Selecting this setting when you enable the project gives advance authority to proceed. The record identifies standing authority. Unresolved design decisions still go back to a human. This extends the upstream per-document confirmation workflow.
+- **exact** preserves per-document confirmation. Reply with the exact `approve plan <number>` phrase shown in the question. Changed input or a changed candidate invalidates stale work. Issue approval comes from the authenticated assignee. PR approval comes from top-level `operatorGithubLogin` if supplied, otherwise the authenticated GitHub login.
+
+Using your personal GitHub login makes it the PR author. If you want to be the approving reviewer yourself, run the GitHub adapter and Git HTTPS pushes as a separate automation identity, set `operatorGithubLogin` to your personal login and add that login to the project reviewers.
+
+## Tests and dependencies in the managed repository
+
+The harness commits locally, archives the exact SHA and runs the configured command arrays in order inside one disposable container. The runner has a read-only root, a writable temporary working directory, no external network and no mounted Git, Jira or Codex credentials. The image must contain `sh`, `tar` and your build toolchain. Each check must return non-zero on failure. Changes to test files during execution are discarded with the container.
+
+For projects with package dependencies, pre-build an image with an offline package cache for the target lockfile. For example, bake an npm cache into `/opt/npm-cache`, copy it into a writable path as the first check, run `npm ci --offline --cache /tmp/npm-cache`, then run build, lint and test. Pin production verification images by digest and refresh the cache when dependencies change. For a Rust project, supply Rust, the locked crate dependencies and a suitable offline Cargo configuration. Tests that require network services need a project-specific runner extension.
+
+Codex uses workspace-write sandboxing for implementation and read-only sandboxing for planning, self-review and Q&A. Public documentation research uses the selected CLI’s search tools and instructs the worker to search only generic public API terms. Claude Code uses a stage-specific tool list. Implementation enables Read, Glob, Grep, Edit, Write, WebSearch and WebFetch. The harness supplies the diff for review and runs checks independently. The model provider receives task context including code and review data. Run under a dedicated OS account for the managed repositories. Local Codex read access and Git hooks or credential helpers follow the host environment. The verification container isolates check execution only.
+
+## Ask questions and inspect memory
+
+```sh
+bun src/cli.ts status
+bun src/cli.ts history CLIP-123
+bun src/cli.ts ask CLIP-123 "Why did you choose this design, and what proved the fix?"
+bun src/cli.ts ask YOUR-ORG/YOUR-REPO "Which review mistakes keep recurring?"
+```
+
+Plans, failed checks, clarifications, self-reviews and verified corrections are exported to LIAM with `remember`. Each memory identifies its source ticket and journal event. Planning recalls related experience with `recall` and supplies it to implementation. Q&A also recalls from LIAM. Repository scopes separate unrelated projects. Ticket-specific Q&A includes recent journal evidence for the current operation. The writing and engineering standards take precedence over remembered observations.
+
+The export cursor advances only after LIAM acknowledges a write. Upgrading with the existing state directory backfills eligible historical events automatically. Each event has a stable subject for replay. An acknowledgement lost after a successful write can create another historical version of the same subject in LIAM. The current memory retains one subject identity. If LIAM is unavailable, unexported events remain queued and a plan that needs recall retries with backoff. The journal retains the full evidence for truncated memory excerpts. Back up the harness state and LIAM's event log and database.
+
+`npm run test:liam` runs an explicit live smoke test against the configured daemon. It records and recalls one diagnostic memory in a fresh diagnostics scope. `doctor` only negotiates tools and does not write a diagnostic memory.
+
+## Public replies
+
+Each coding CLI invocation loads the pinned writing-style and engineering-standards instructions. A separate writing pass drafts PR text, issue comments, review replies and Q&A answers. The publishing boundary rejects hash-shaped output and requests a rewrite. Short review replies answer the reviewer directly. For example, “The parser now skips blank lines. I added a regression test for an empty file.” Operational history retains Git object IDs for verification and crash recovery.
+
+
+
+## Restart behaviour
+
+A separate SQLite lock permits one writer for the state directory. The daemon journals a candidate before its first push. On retry it compares the remote SHA, looks up a PR by its head and base, and reconciles the authored comment ID or prepared text against the pre-send conversation before posting again. If the service rejects a non-fast-forward push, it fetches a fresh snapshot on a later cycle. It rechecks assignment, discussion, head and base before publication. Provider outages use bounded backoff. Remote services cannot participate in a single transaction, so a human closing, retargeting or editing a PR during publication can still race the final remote call. Inspect `history` for the exact outcome.
+
+Finished operations remove their linked worktree and temporary local branch. Older journalled operations can finish in their original clone. Preserve the complete state directory during an upgrade or restart. It holds the common Git object store, active worktrees and SQLite journal. A hard kill between worktree creation and journal persistence can leave an orphan. With the daemon stopped, compare `git worktree list` on the managed bare repository with the active operation paths before removing an orphan worktree.
+
+
+## Development and verification
+
+```sh
+bun run typecheck
+bun test
+bun run bdd
+bun run build
+# Or run all four
+bun run verify
+```
+
+Executable Gherkin features in `features/workstream.feature` drive the application through its ports. Scenarios cover verified delivery, clarification in the same review thread, reassignment, interruption after a push, pause and resume across restart, and a side request during verification. Integration tests use real local Git repositories, worktrees, journals and libSQL databases. Tracker services, coding responses, Liam and hosted CI are simulated in the offline suite. `doctor` checks the configured live integrations.
+
+Run `bun run dev` for the Vite+ development server and `bun run web` for the dashboard backend. If the backend uses a custom port, set `AE_DASHBOARD_PORT` for the development proxy.
+
+[Amplified Engineer skills](https://github.com/AmplifiedEngineer/skills) · [Liam](https://github.com/protocortex/liam) · [Codex CLI](https://developers.openai.com/codex/noninteractive/) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) · [Turso](https://docs.turso.tech/sdk/ts/reference)
+
+## Conversation, agent history and notifications
+
+Open **Conversation** on a ticket to ask a follow-up or read its latest 100 successful exchanges. The CLI and dashboard share the transcript, and each follow-up includes the last 12 exchanges. **Agent history** lists the latest 100 invocations with provider, stage, timestamps, elapsed time and outcome. A process interrupted before recording its result leaves the run awaiting completion. These records stay in the tenant's SQLite journal.
+
+The dashboard's **Notifications** menu lists the latest 40 clarification requests, plan approval requests, PR publications and workflow errors. Selecting a notification opens its ticket.
+
+To export agent spans to an OpenTelemetry collector, set the following in the daemon and dashboard environment and restart both processes.
+
+```dotenv
+OTEL_SERVICE_NAME=ae-workbench
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces
+```
+
+Export is opt-in. Each span records the coding stage, provider, duration and outcome. Prompts, source code, ticket descriptions and conversation text remain outside the span payload.
+
+## Conversation-driven workstreams
+
+The inspector has two tabs. Activity combines workflow events and coding agent invocations in time order. Conversation accepts steering requests (default), additional context and questions. Send `/pause` or `/resume` as its own message. Steering is durably recorded immediately, including while paused. Questions are processed in submission order by the dashboard and survive restarts. Failed questions remain visible and can be sent again.
+
+Paste files or images into the message box, or use the multiple-file picker. Each message accepts up to eight files and 8 MiB combined. Files are stored with the local ticket and materialised for relevant provider calls. Attached material is shared with the configured model provider. Image and document interpretation depends on the selected CLI and file format.
+
+## Built-in roles and live stage routing
+
+The release bundles the eight Amplified Engineer skills, their workflows, templates, examples and references in `resources/ae/skills`. The upstream licence is included and the source revision is recorded in `pins.json`. Each invocation receives its own reference copy. The planner uses plan and research, the implementer uses implement and commit, the reviewer uses review, and the writer uses pull-request when preparing PR text. Writing style and engineering standards apply throughout.
+
+Configure `stages` on a tenant or project in the import JSON. Allowed stage names are `plan`, `implement`, `review`, `write` and `ask`. Each accepts a `provider` and additional trusted `instructions`. Provider precedence is project stage, tenant stage, project default, then tenant default. Instructions combine tenant and project guidance with the built-in role.
+
+Edit the stage settings and run `bun --env-file=credentials.env src/cli.ts config import tenant.json` while a ticket is active. The next invocation reads the committed libSQL settings. An invocation already running finishes with the role and provider it started with. With a shared registry the update applies to all workers using that tenant and project. Use Conversation to steer the requirements of an individual ticket.
+
+The harness passes trusted role instructions through Codex's developer-instruction configuration or Claude Code's appended system prompt. The user prompt carries ticket context, steering, the approved plan, available evidence and recalled Liam lessons. The plan is checkpointed locally before implementation. The reviewer receives the plan, candidate and verification evidence. The daemon retains authority over publication, retries and approvals.
