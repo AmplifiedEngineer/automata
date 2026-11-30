@@ -92,7 +92,7 @@
 <script>
 (() => {
   const form=document.querySelector('#setupForm'), panes=[...document.querySelectorAll('.pane')], bars=[...document.querySelectorAll('.step')], label=document.querySelector('#stepLabel'), notice=document.querySelector('#notice');
-  const theme=document.querySelector('#themeChoice'), savedTheme=localStorage.getItem('ae-setup-theme')||'system';document.documentElement.dataset.theme=savedTheme;theme.value=savedTheme;theme.addEventListener('change',()=>{document.documentElement.dataset.theme=theme.value;localStorage.setItem('ae-setup-theme',theme.value);});
+  const theme=document.querySelector('#themeChoice'), savedTheme=localStorage.getItem('ae-theme')||localStorage.getItem('ae-setup-theme')||'system';document.documentElement.dataset.theme=savedTheme;theme.value=savedTheme;theme.addEventListener('change',()=>{document.documentElement.dataset.theme=theme.value;localStorage.setItem('ae-theme',theme.value);localStorage.setItem('ae-setup-theme',theme.value);});
   const labels=['1 · Issue tracker','2 · Repository','3 · Agents & settings'];let step=0;
   function render(){panes.forEach((p,i)=>p.classList.toggle('active',i===step));bars.forEach((b,i)=>b.classList.toggle('on',i<=step));label.textContent=labels[step];document.querySelector('#back').disabled=step===0;document.querySelector('#next').classList.toggle('hidden',step===panes.length-1);document.querySelector('#finish').classList.toggle('hidden',step!==panes.length-1);notice.textContent='';}
   const tracker=document.querySelector('#tracker'),stateDir=document.querySelector('#stateDir');let previousTracker=tracker.value,stateDirEdited=false;

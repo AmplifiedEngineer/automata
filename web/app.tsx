@@ -255,6 +255,8 @@ function Inspector({ ticket }: { ticket: string }) {
 }
 function App() {
   const { data, error } = usePoll("/api/overview", overview);
+  const [theme, setTheme] = useState(() => localStorage.getItem("ae-theme") || localStorage.getItem("ae-setup-theme") || "system");
+  useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem("ae-theme", theme); }, [theme]);
   const [filter, setFilter] = useState("All"),
     [search, searchFor] = useState(""),
     [selection, select] = useState<string | null>(null),
@@ -305,6 +307,7 @@ function App() {
           <strong>AMPLIFIED ENGINEER <span className="brand-sub">/ WORKBENCH</span></strong>
         </div>
         <div className="headright">
+          <label className="theme-choice">Theme<select aria-label="Theme" value={theme} onChange={e => setTheme(e.target.value)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
           <details className="alerts">
             <summary><Bell size={15} aria-hidden="true"/> Notifications
               {data?.notifications.length ? " (" + data.notifications.length + ")" : ""}
