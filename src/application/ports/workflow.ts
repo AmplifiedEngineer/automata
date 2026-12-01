@@ -12,7 +12,7 @@ import type {
 } from "../../domain/model.ts";
 export interface Journal extends CommandJournal {
   startRun(ticket: string, stage: string, provider: string, manifest?: unknown, budgetMs?: number): number;
-  endRun(id: number, outcome: string): void;
+  endRun(id: number, outcome: string, output?: unknown): void;
   runs(ticket: string): unknown[];
   overlapping(repo: string, base: string, except: string): Array<{ key: string; phase: string; paths: string[] }>;
   recordOutcome(ticket: string, kind: "lesson" | "correction", data: unknown): void;

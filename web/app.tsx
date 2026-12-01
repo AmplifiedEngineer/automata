@@ -4,7 +4,7 @@ import {Tabs,TabsList,TabsTrigger,TabsContent} from "./components/ui/tabs";
 import {Input} from "./components/ui/input";
 import {Textarea} from "./components/ui/textarea";
 import {Card} from "./components/ui/card";
-import {Activity,ListTodo,CircleAlert,CheckCircle2,Bell,Search,X,ArrowUpRight,Play,Pause,Square,ChevronUp,ChevronDown} from "lucide-react";
+import {Activity,ListTodo,CircleAlert,CheckCircle2,Bell,Search,X,ArrowUpRight,Play,Pause,Square,ChevronUp,ChevronDown,Maximize2,Minimize2} from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
@@ -77,6 +77,7 @@ const detail = job.extend({messages:z.array(queuedMessage),
       started: z.number(),
       ended: z.number().nullable(),
       outcome: z.string().nullable(),
+      output: z.unknown().nullable(),
     }),
   ),
   control: operatorState,
@@ -86,6 +87,7 @@ const detail = job.extend({messages:z.array(queuedMessage),
   worktree: z.string().nullable(),
   questions: z.array(z.string()),
   approval: z.string().nullish(),
+  dashboardReview: z.object({ action: z.enum(["approve", "request-changes", "reject"]), comment: z.string().optional() }).nullable(),
   planMarkdown: z.string().nullable(),
   events: z.array(
     z.object({ at: z.string(), kind: z.string(), id: z.number(), detail: z.string().nullish(), command:z.string().nullish(), exitCode:z.number().nullable().nullish(), stdout:z.string().nullable().nullish(), stderr:z.string().nullable().nullish(), cwd:z.string().nullable().nullish() }),
@@ -193,10 +195,12 @@ function Composer({ticket,closed}:{ticket:string;closed:boolean}){
     <Button disabled={busy||(!text.trim()&&!files.length)}>Send message</Button></fieldset>
     <p role="status">{feedback}</p></form>;
 }
-function PlanReview({ ticket, markdown }: { ticket: string; markdown: string }) {
+function PlanReview({ ticket, markdown, reviewQueued = false }: { ticket: string; markdown: string; reviewQueued?: boolean }) {
   const [comment, setComment] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [reviewSaved, setReviewSaved] = useState(reviewQueued);
+  useEffect(() => { if (reviewQueued) { setReviewSaved(true); setStatus("Your decision is saved. The worker will update this ticket when it picks up the review."); } }, [reviewQueued]);
   async function decide(action: "approve" | "request-changes" | "reject") {
     if (action !== "approve" && !comment.trim()) { setStatus("Add a comment before requesting changes or rejecting this plan."); return; }
     setBusy(true);
@@ -206,7 +210,8 @@ function PlanReview({ ticket, markdown }: { ticket: string; markdown: string }) 
         body: JSON.stringify({ action, comment: comment.trim() }),
       });
       if (!response.ok) throw Error((await response.json()).error ?? "Plan review could not be saved");
-      setStatus(action === "approve" ? "Plan approved. Implementation will start at the next worker cycle." : action === "reject" ? "Plan rejected and the workstream paused." : "Changes requested. The planner will revise the plan.");
+      setStatus(action === "approve" ? "Plan approved. The worker will update this ticket when it picks up the review." : action === "reject" ? "Plan rejected and the workstream paused." : "Changes requested. The planner will revise the plan.");
+      setReviewSaved(true);
       setComment("");
     } catch (error) { setStatus(error.message); }
     finally { setBusy(false); }
@@ -231,9 +236,9 @@ function PlanReview({ ticket, markdown }: { ticket: string; markdown: string }) 
     </div>
     <label className="grid gap-2 text-sm font-medium">Review comment <Textarea value={comment} maxLength={4000} onChange={event => setComment(event.target.value)} placeholder="Required when requesting changes or rejecting" /></label>
     <div className="flex flex-wrap gap-2">
-      <Button disabled={busy} onClick={() => decide("approve")}>Approve plan</Button>
-      <Button variant="outline" disabled={busy || !comment.trim()} onClick={() => decide("request-changes")}>Request changes</Button>
-      <Button variant="destructive" disabled={busy || !comment.trim()} onClick={() => decide("reject")}>Reject plan</Button>
+      <Button disabled={busy || reviewSaved} onClick={() => decide("approve")}>{busy ? "Saving…" : reviewSaved ? "Decision saved" : "Approve plan"}</Button>
+      <Button variant="outline" disabled={busy || reviewSaved || !comment.trim()} onClick={() => decide("request-changes")}>Request changes</Button>
+      <Button variant="destructive" disabled={busy || reviewSaved || !comment.trim()} onClick={() => decide("reject")}>Reject plan</Button>
     </div>
     {status && <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{status}</p>}
   </Card>;
@@ -288,23 +293,23 @@ function Inspector({ ticket }: { ticket: string }) {
           ))}
         </section>
       )}
-      {d.checkpoint === "approval" && d.planMarkdown && <PlanReview ticket={ticket} markdown={d.planMarkdown} />}
+      {d.checkpoint === "approval" && d.planMarkdown && <PlanReview ticket={ticket} markdown={d.planMarkdown} reviewQueued={!!d.dashboardReview} />}
       {d.blockedReason && <section className="space-y-2 rounded-md border border-amber-500/30 bg-amber-50 p-3 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"><h3 className="text-sm font-semibold">{d.blockedReason.includes("time budget was reached") ? "Run budget reached" : "Action required before retry"}</h3><p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{d.blockedReason}</p>{d.blockedReason.includes("time budget was reached") ? <><p>Base budget: {Math.round(d.runBudgets.totalSeconds/60)} minutes. Added this run: {Math.round(d.runBudgets.extraSeconds/60)} minutes.</p><Button onClick={async()=>{const r=await fetch('/api/tickets/'+ticket+'/budget',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({seconds:1800})});if(r.ok)location.reload();}}>Add 30 minutes &amp; resume</Button>{d.blockedReason.includes("older run did not retain")&&<p>This earlier run has no saved checkpoint; resuming will restart planning.</p>}</> : <p>Resolve the issue described above, then send <code>/retry</code> in Conversation.</p>}</section>}
-      <Tabs value={tab} onValueChange={setTab}><TabsList aria-label="Ticket views" className="w-full">
-        {["Activity","Conversation"].map(t=><TabsTrigger key={t} value={t}>{t}</TabsTrigger>)}
+      <Tabs value={tab} onValueChange={setTab}><TabsList aria-label="Ticket views" className="grid w-full grid-cols-3">
+        {["Activity","Conversation","Agent output"].map(t=><TabsTrigger key={t} value={t}>{t}</TabsTrigger>)}
       </TabsList><TabsContent key={tab} value={tab}>
       {error && <p role="alert">{error}</p>}
       {tab==="Activity"?<ol className="max-h-[500px] list-none space-y-0 overflow-auto p-0">{[
         ...d.events.map(e=>({id:'event-'+e.id,at:new Date(e.at).getTime(),label:e.kind==='command'?'Command':title(e.kind),detail:e.detail,terminal:e.kind==='command'?e:null})),
         ...d.agentRuns.map(r=>({id:'run-'+r.id,at:r.started,label:(r.provider==='claude'?'Claude Code':'Codex')+' · '+title(r.stage),detail:(r.outcome??'Awaiting completion')+(r.ended==null?'':' · '+Math.round((r.ended-r.started)/1000)+'s')}))
-      ].sort((a,b)=>b.at-a.at).map(row=><li className="grid grid-cols-[55px_minmax(0,1fr)] gap-3 border-b py-3 text-sm last:border-0" key={row.id}><time className="font-mono text-xs text-muted-foreground">{clock(row.at)}</time><div><strong>{row.label}</strong>{row.terminal?<details className="mt-2 overflow-hidden rounded-md border bg-zinc-950 text-zinc-100 dark:bg-zinc-900"><summary className="flex items-center gap-3 p-3 font-mono text-xs"><code className="truncate">{row.terminal.command}</code><span className={"ml-auto shrink-0 " + (row.terminal.exitCode===0?'text-emerald-300':'text-red-300')}>{row.terminal.exitCode===0?'exit 0':'exit '+row.terminal.exitCode}</span></summary><div className="break-all px-3 pb-2 font-mono text-[11px] text-zinc-400">{row.terminal.cwd}</div>{row.terminal.stdout&&<><small className="block px-3 pt-2 font-mono text-[10px] uppercase text-zinc-400">stdout</small><pre className="max-h-[280px] overflow-auto whitespace-pre-wrap break-words p-3 pt-1 font-mono text-[11px] leading-relaxed">{row.terminal.stdout}</pre></>}{row.terminal.stderr&&<><small className="block px-3 pt-2 font-mono text-[10px] uppercase text-zinc-400">stderr</small><pre className="max-h-[280px] overflow-auto whitespace-pre-wrap break-words p-3 pt-1 font-mono text-[11px] leading-relaxed text-red-200">{row.terminal.stderr}</pre></>}{!row.terminal.stdout&&!row.terminal.stderr&&<pre className="p-3 pt-1 font-mono text-xs">(no output)</pre>}</details>:row.detail&&<p className="mt-1 whitespace-pre-wrap break-words text-muted-foreground">{row.detail}</p>}</div></li>)}</ol>:<>
+      ].sort((a,b)=>b.at-a.at).map(row=><li className="grid grid-cols-[55px_minmax(0,1fr)] gap-3 border-b py-3 text-sm last:border-0" key={row.id}><time className="font-mono text-xs text-muted-foreground">{clock(row.at)}</time><div><strong>{row.label}</strong>{row.terminal?<details className="mt-2 overflow-hidden rounded-md border bg-zinc-950 text-zinc-100 dark:bg-zinc-900"><summary className="flex items-center gap-3 p-3 font-mono text-xs"><code className="truncate">{row.terminal.command}</code><span className={"ml-auto shrink-0 " + (row.terminal.exitCode===0?'text-emerald-300':'text-red-300')}>{row.terminal.exitCode===0?'exit 0':'exit '+row.terminal.exitCode}</span></summary><div className="break-all px-3 pb-2 font-mono text-[11px] text-zinc-400">{row.terminal.cwd}</div>{row.terminal.stdout&&<><small className="block px-3 pt-2 font-mono text-[10px] uppercase text-zinc-400">stdout</small><pre className="max-h-[280px] overflow-auto whitespace-pre-wrap break-words p-3 pt-1 font-mono text-[11px] leading-relaxed">{row.terminal.stdout}</pre></>}{row.terminal.stderr&&<><small className="block px-3 pt-2 font-mono text-[10px] uppercase text-zinc-400">stderr</small><pre className="max-h-[280px] overflow-auto whitespace-pre-wrap break-words p-3 pt-1 font-mono text-[11px] leading-relaxed text-red-200">{row.terminal.stderr}</pre></>}{!row.terminal.stdout&&!row.terminal.stderr&&<pre className="p-3 pt-1 font-mono text-xs">(no output)</pre>}</details>:row.detail&&<p className="mt-1 whitespace-pre-wrap break-words text-muted-foreground">{row.detail}</p>}</div></li>)}</ol>:tab==="Conversation"?<>
         <p>Checkpoint · {title(d.checkpoint??'watching')}{d.control.paused?' · Paused':''}</p>
         <div className="max-h-[500px] space-y-3 overflow-auto">{[
           ...d.conversation.map(t=>({id:'old-'+t.id,at:t.at,label:'Question',text:t.question,reply:t.answer,files:[]})),
           ...d.messages.map(m=>({id:'msg-'+m.id,at:m.at,label:title(m.kind)+' · '+m.status,text:m.text,reply:m.reply,files:m.files})),
         ].sort((a,b)=>a.at.localeCompare(b.at)).map(m=><article className="space-y-2 border-b pb-3 last:border-0" key={m.id}><small className="text-xs text-muted-foreground">{m.label} · {m.at} UTC</small>{m.text&&<p className="whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm leading-relaxed"><b>You</b> · {m.text}</p>}{m.files.map((f,i)=><small className="block text-xs text-muted-foreground" key={i}>{f.name} ({Math.ceil(f.size/1024)} KiB) </small>)}{m.reply&&<p className="whitespace-pre-wrap break-words rounded-md bg-accent p-3 text-sm leading-relaxed"><b>Agent</b> · {m.reply}</p>}</article>)}</div>
         <Composer ticket={ticket} closed={d.stage==='closed'}/>
-      </>}
+      </>:<section aria-label="Agent output" className="max-h-[65vh] space-y-4 overflow-auto">{d.agentRuns.length===0?<p className="text-sm text-muted-foreground">No agent runs recorded for this ticket yet.</p>:d.agentRuns.map(run=><article className="space-y-2 border-b pb-4 last:border-0" key={run.id}><div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="font-medium">{title(run.stage)} · {run.provider==='claude'?'Claude Code':'Codex'}</h3><small className="text-muted-foreground">{run.ended==null?<span role="status" aria-live="polite">Running · waiting for response</span>:`${run.outcome??'Completed'} · ${clock(run.ended)}`}</small></div>{run.ended==null?<p className="text-sm text-muted-foreground">The agent has not returned its structured response yet.</p>:run.output==null?<p className="text-sm text-muted-foreground">This run did not save a structured response.</p>:<pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted p-3 font-mono text-xs leading-relaxed">{JSON.stringify(run.output,null,2)}</pre>}</article>)}</section>}
       </TabsContent></Tabs>
     </aside>
   );
@@ -322,6 +327,7 @@ function App() {
     [search, searchFor] = useState(""),
     [selection, select] = useState<string | null>(null),
     [inspectorOpen, setInspectorOpen] = useState(false),
+    [inspectorExpanded, setInspectorExpanded] = useState(false),
     [controlMessage, setControlMessage] = useState(""),
     [contentWidth, setContentWidth] = useState<"centered" | "full">("centered"),
     [savingLayout, setSavingLayout] = useState(false);
@@ -518,14 +524,17 @@ function App() {
               const items = list.filter(column.accepts).sort((a,b) => (a.queuePriority ?? 999999)-(b.queuePriority ?? 999999));
               return <Card className="max-h-[calc(100dvh-310px)] min-h-[450px] min-w-0 flex-col gap-3 overflow-hidden bg-muted p-3 shadow-none" key={column.id} aria-label={column.label}>
                 <div className="flex items-start justify-between gap-2 border-b border-border px-1 pb-3"><div><h3 className="text-sm font-medium text-foreground">{column.label}</h3><p className="mt-1 max-w-[215px] text-xs leading-4 text-muted-foreground">{column.hint}</p></div><span className="inline-flex shrink-0 items-center rounded-full border bg-secondary px-2 py-0.5 text-xs text-secondary-foreground">{items.length}</span></div>
-              <div className="grid min-h-0 content-start gap-2 overflow-y-auto pt-3">{items.map((item) => <WorkCard key={item.key} item={{...item,inQueue:column.id==="queue",inBacklog:column.id==="backlog"}} selected={item.key === selection} onSelect={() => { selectionTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; select(item.key); setInspectorOpen(true); }} onControl={async (kind) => { if (kind === "start" && item.stage === "queued") await moveQueued(item.key, -9999); if (kind === "retry" && item.stopped) await ticketControl(item.key, "start"); await ticketControl(item.key, kind); }} onMove={(direction) => moveQueued(item.key, direction)}/>)}</div>
+              <div className="grid min-h-0 content-start gap-2 overflow-y-auto pt-3">{items.map((item) => <WorkCard key={item.key} item={{...item,inQueue:column.id==="queue",inBacklog:column.id==="backlog"}} selected={item.key === selection} onSelect={() => { selectionTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; select(item.key); setInspectorExpanded(false); setInspectorOpen(true); }} onControl={async (kind) => { if (kind === "start" && item.stage === "queued") await moveQueued(item.key, -9999); if (kind === "retry" && item.stopped) await ticketControl(item.key, "start"); await ticketControl(item.key, kind); }} onMove={(direction) => moveQueued(item.key, direction)}/>)}</div>
               </Card>;
             })}
           </div></div>
         </section>
         {inspectorOpen && selected && <div className="fixed inset-0 z-10 flex justify-end bg-black/40 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setInspectorOpen(false); }}>
-          <section ref={dialogRef} className="relative h-full w-[min(720px,94vw)] overflow-y-auto bg-background px-5 pb-6 pt-14 shadow-2xl max-sm:w-full max-sm:px-3" role="dialog" aria-modal="true" aria-label={"Ticket details: " + selected}>
-            <Button className="absolute right-3 top-3" variant="outline" size="icon-sm" aria-label="Close ticket details" onClick={() => setInspectorOpen(false)}><X size={18}/></Button>
+          <section ref={dialogRef} className={`relative h-full ${inspectorExpanded ? "w-full" : "w-[min(720px,94vw)] max-sm:w-full"} overflow-y-auto bg-background px-5 pb-6 pt-14 shadow-2xl max-sm:px-3`} role="dialog" aria-modal="true" aria-label={"Ticket details: " + selected}>
+            <div className="absolute right-3 top-3 flex gap-2">
+              <Button variant="outline" size="icon-sm" aria-label={inspectorExpanded ? "Restore ticket panel size" : "Expand ticket panel to full screen"} aria-pressed={inspectorExpanded} onClick={() => setInspectorExpanded((expanded) => !expanded)}>{inspectorExpanded ? <Minimize2 size={18}/> : <Maximize2 size={18}/>}</Button>
+              <Button variant="outline" size="icon-sm" aria-label="Close ticket details" onClick={() => setInspectorOpen(false)}><X size={18}/></Button>
+            </div>
             <Inspector key={selected} ticket={selected}/>
           </section>
         </div>}

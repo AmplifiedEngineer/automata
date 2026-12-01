@@ -199,7 +199,7 @@ export class Worker implements Workspace {
     try {
       const remaining = Math.max(1, (policy.runBudgetSeconds ?? 5400) * 1000 - (Date.now() - startedAt));
       const result = await this.invoke(stage, cwd, data, provider, instructions, Math.min(budgetMs, remaining));
-      if (id) this.history.endRun(id, "completed");
+      if (id) this.history.endRun(id, "completed", result);
       span?.setStatus({ code: 1 });
       return result;
     } catch (error) {

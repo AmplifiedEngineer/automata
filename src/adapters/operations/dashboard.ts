@@ -136,6 +136,7 @@ function detail(store, j, c) {
     worktree: j.op?.w?.dir ?? null,
     questions: Object.values(j.waiting ?? {}),
     approval: j.op?.phase === "approval" ? j.op.plan?.report : null,
+    dashboardReview: j.op?.dashboardReview ?? null,
     planMarkdown: j.op?.plan ? planMarkdown(j.key, j.op.plan, "draft") : null,
     retryAt: j.errors ? j.retryAfter : null,
     blockedReason: j.blockedReason ?? null,

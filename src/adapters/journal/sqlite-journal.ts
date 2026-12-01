@@ -57,7 +57,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS uploads_by_message ON uploads(message);
       CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,question TEXT NOT NULL,answer TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP);
       CREATE INDEX IF NOT EXISTS chat_by_ticket ON chat(ticket,id);
-      CREATE TABLE IF NOT EXISTS agent_runs(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,stage TEXT NOT NULL,provider TEXT NOT NULL,started INTEGER NOT NULL,ended INTEGER,outcome TEXT,manifest TEXT,budget_ms INTEGER);
+      CREATE TABLE IF NOT EXISTS agent_runs(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,stage TEXT NOT NULL,provider TEXT NOT NULL,started INTEGER NOT NULL,ended INTEGER,outcome TEXT,manifest TEXT,budget_ms INTEGER,output TEXT);
       CREATE INDEX IF NOT EXISTS runs_by_ticket ON agent_runs(ticket,id);
       CREATE TABLE IF NOT EXISTS runtime (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS work_control (id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL DEFAULT 'running');
@@ -73,6 +73,7 @@ export class Store {
     const runColumns=this.db.prepare("PRAGMA table_info(agent_runs)").all().map(c=>c.name);
     if(!runColumns.includes("manifest"))this.db.exec("ALTER TABLE agent_runs ADD COLUMN manifest TEXT");
     if(!runColumns.includes("budget_ms"))this.db.exec("ALTER TABLE agent_runs ADD COLUMN budget_ms INTEGER");
+    if(!runColumns.includes("output"))this.db.exec("ALTER TABLE agent_runs ADD COLUMN output TEXT");
     this.db.prepare("INSERT OR IGNORE INTO liam_export VALUES (1,?,0)").run(randomUUID());
     this.memoryOrigin = String(this.db.prepare("SELECT origin FROM liam_export").get().origin);
   }
@@ -264,17 +265,18 @@ export class Store {
         .run(ticket, stage, provider, Date.now(), manifest ? JSON.stringify(manifest) : null, budgetMs ?? null).lastInsertRowid,
     );
   }
-  endRun(id: number, outcome: string) {
+  endRun(id: number, outcome: string, output?: unknown) {
     this.db
-      .prepare("UPDATE agent_runs SET ended=?,outcome=? WHERE id=?")
-      .run(Date.now(), outcome, id);
+      .prepare("UPDATE agent_runs SET ended=?,outcome=?,output=? WHERE id=?")
+      .run(Date.now(), outcome, output === undefined ? null : JSON.stringify(output), id);
   }
   runs(ticket: string) {
     return this.db
       .prepare(
-        "SELECT id,stage,provider,started,ended,outcome,manifest,budget_ms FROM agent_runs WHERE ticket=? ORDER BY id DESC LIMIT 100",
+        "SELECT id,stage,provider,started,ended,outcome,manifest,budget_ms,output FROM agent_runs WHERE ticket=? ORDER BY id DESC LIMIT 100",
       )
-      .all(ticket);
+      .all(ticket)
+      .map((row) => ({ ...row, output: row.output == null ? null : JSON.parse(String(row.output)) }));
   }
   overlapping(repo: string, base: string, except: string) {
     return this.jobs().filter(j=>j.key!==except && j.repo.toLowerCase()===repo.toLowerCase() && j.base===base && !!j.op && !j.terminal).map(j=>({key:j.key,phase:j.op!.phase,paths:j.changedPaths??[]}));
