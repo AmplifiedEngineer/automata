@@ -86,13 +86,13 @@ For a tunnel-per-customer model, 10,000 tenants means 9,000 paid tunnels: **$40,
 
 Assume **10 tickets per tenant per month**, with 2 worker task-hours per ticket, and one 2 vCPU / 4 GB always-on control-plane task. This cost table uses shared Cloudflare ingress, product-level tenant authentication, one Turso Developer plan, and no Access charge for customer seats.
 
-| Tenants | Tickets/month | Worker compute | Model: GPT-6.2 Sol | Model: GPT-6.2 Astra | Estimated subtotal: Sol–Astra |
+| Tenants | Tickets/month | Worker compute | Model: GPT-6.2 Sol | Model: GPT-6.2 Astra | Estimated subtotal: Sol to Astra |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10 | 100 | $23.68 | $200 | $800 | **$315–$915/month** |
-| 100 | 1,000 | $236.80 | $2,000 | $8,000 | **$2,328–$8,328/month** |
-| 1,000 | 10,000 | $2,368.00 | $20,000 | $80,000 | **$22,459–$82,459/month** |
+| 10 | 100 | $23.68 | $200 | $800 | **$315 to $915/month** |
+| 100 | 1,000 | $236.80 | $2,000 | $8,000 | **$2,328 to $8,328/month** |
+| 1,000 | 10,000 | $2,368.00 | $20,000 | $80,000 | **$22,459 to $82,459/month** |
 
-Subtotals include $86.43 shared control plane and $4.99 Turso Developer plan. The 10-tenant scenario could be about $5/month cheaper if it stays within Turso Free. At the reference FX rate of USD 1 = AUD 1.5042, the 1,000-tenant subtotal is about **A$33.8k–A$124.0k/month**. The model is the dominant cost and should be budgeted per tenant with hard monthly caps, per-stage model routing, cached prompts, and usage alerts.
+Subtotals include $86.43 shared control plane and $4.99 Turso Developer plan. The 10-tenant scenario could be about $5/month cheaper if it stays within Turso Free. At the reference FX rate of USD 1 = AUD 1.5042, the 1,000-tenant subtotal is about **A$33.8k to A$124.0k/month**. The model is the dominant cost and should be budgeted per tenant with hard monthly caps, per-stage model routing, cached prompts, and usage alerts.
 
 Treat the Fargate worker cost as a lower-bound compute model: durable worktree storage, resilient journal storage, log ingestion, egress, and task orchestration add to it. AWS bills Fargate from requested CPU, memory, and storage while tasks run; tasks have 20 GB ephemeral storage included, and additional service/network charges may apply. A production quote should be rebuilt in AWS Pricing Calculator after deciding worker isolation and storage.
 
@@ -116,7 +116,7 @@ This alternative keeps the same 10 tickets/tenant workload and uses Cloudflare C
 | 100 | 1,000 | **$219** | $430 | **$649/month** |
 | 1,000 | 10,000 | **$2,106** | $4,300 | **$6,406/month** |
 
-The BYOK infrastructure column is the relevant platform cost when tenants use their own keys. It is roughly **14–74% lower** than the Fargate baseline under these assumptions, mostly because the $5 Workers starting charge replaces an always-on Fargate controller. Container compute itself is only modestly cheaper at low CPU activity. Add Cloudflare Container snapshots and storage once retention and checkpoint frequency are chosen.
+The BYOK infrastructure column is the relevant platform cost when tenants use their own keys. It is roughly **14 to 74% lower** than the Fargate baseline under these assumptions, mostly because the $5 Workers starting charge replaces an always-on Fargate controller. Container compute itself is only modestly cheaper at low CPU activity. Add Cloudflare Container snapshots and storage once retention and checkpoint frequency are chosen.
 
 ### High-volume tenant example: 200 tickets/day, two users
 

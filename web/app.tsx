@@ -14,7 +14,11 @@ import "./style.css";
 
 const title = (s) => s.replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase());
 const clock = (s: string | number | null) =>
-  s ? new Date(s).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—";
+  s ? new Date(s).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Not available";
+const elapsed = (ms: number) => {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+};
 const job = z.object({
   key: z.string(),
   summary: z.string(),
@@ -78,6 +82,7 @@ const detail = job.extend({messages:z.array(queuedMessage),
       started: z.number(),
       ended: z.number().nullable(),
       outcome: z.string().nullable(),
+      budgetMs: z.number().nullable(),
       output: z.unknown().nullable(),
       skillTrace: z.object({ skills: z.array(z.string()), guides: z.array(z.string()) }),
     }),
@@ -97,12 +102,14 @@ const detail = job.extend({messages:z.array(queuedMessage),
 });
 const attention = (j) => ["waiting", "retrying", "blocked", "paused", "operator-paused", "stopped"].includes(j.stage);
 const done = (j) => ["done", "closed"].includes(j.stage);
-const filterNames = ["All", "Active", "Attention", "Done"];
+const readyForReview = (j) => !!j.pr && j.stage !== "closed";
+const completedWithoutPr = (j) => done(j) && !readyForReview(j);
+const filterNames = ["All", "Active", "Attention", "Ready for review"];
 function progressIndex(j) {
   const phase = j.checkpoint ?? (j.stage === "review" ? "receipt" : j.stage);
   return ({ running: 0, plan: 0, approval: 0, build: 1, checks: 2, review: 2, publish: 3, receipt: 3, closed: 4 })[phase] ?? -1;
 }
-function WorkCard({ item, selected, onSelect, onControl, onMove }) {
+function WorkCard({ item, selected, onSelect, onControl, onMove, onPromote }) {
   const progress = progressIndex(item);
   const current = attention(item) ? (item.checkpoint ? title(item.checkpoint) : title(item.stage)) : title(item.checkpoint ?? item.stage);
   const isClosed = item.stage === "closed" || item.stage === "done";
@@ -112,10 +119,11 @@ function WorkCard({ item, selected, onSelect, onControl, onMove }) {
       <strong className="line-clamp-3 text-sm font-semibold leading-5">{item.summary}</strong>
       <span className="truncate text-xs text-muted-foreground">{item.repo}</span>
       <span className="grid grid-cols-4 gap-1" aria-label={progress < 0 ? "Not started" : "Workflow progress: " + current}>
-        {["Plan", "Build", "Verify", "PR"].map((step, index) => <span key={step} className={"flex min-w-0 items-center gap-1 whitespace-nowrap text-[10px] " + (index < progress ? "text-primary" : index === progress ? "text-primary font-medium" : "text-muted-foreground")}><i className={"h-1.5 w-1.5 shrink-0 rounded-full " + (index < progress || index === progress ? "bg-primary" : "bg-border")}/>{step}</span>)}
+        {["Plan", "Build", "Verify", "PR"].map((step, index) => <span key={step} className={"flex min-w-0 items-center gap-1 whitespace-nowrap text-[10px] " + (index < progress ? "text-primary" : index === progress ? "text-primary font-medium" : "text-muted-foreground")}><i className={"h-1.5 w-1.5 shrink-0 rounded-full " + (index < progress || index === progress ? "bg-primary" : "bg-border") + (index===progress && !isClosed && !attention(item) ? " motion-safe:animate-pulse" : "")}/>{step}</span>)}
       </span>
       <span className="flex items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground"><span>{current}</span>{item.pr && <span className="inline-flex items-center gap-1 text-primary">PR #{item.pr.number} <ArrowUpRight size={12}/></span>}</span>
     </button>
+    {!isClosed && item.inBacklog && <div className="border-t border-border pt-2"><Button variant="outline" size="sm" className="w-full" aria-label={"Promote " + item.key + " to To Do"} onClick={onPromote}><ListTodo/><span>Promote to To Do</span></Button></div>}
     {!isClosed && !item.inBacklog && <div className="flex items-center gap-1 border-t border-border pt-2" aria-label={"Controls for " + item.key}>
       <Button variant="ghost" size="xs" title="Start or resume" aria-label="Start or resume workstream" disabled={!item.paused && !item.stopped && item.stage !== "blocked" && item.stage !== "queued"} onClick={() => onControl(item.stage === "blocked" ? "retry" : "start")}><Play/><span>Start</span></Button>
       <Button variant="ghost" size="xs" title="Pause at the next safe checkpoint" aria-label="Pause workstream" disabled={item.paused || item.stopped} onClick={() => onControl("pause")}><Pause/><span>Pause</span></Button>
@@ -170,7 +178,7 @@ function Badge({ state }: { state: string }) {
   const tone = needsAttention ? "bg-amber-100 text-amber-950 dark:bg-amber-950 dark:text-amber-100" : ["done", "closed"].includes(state) ? "bg-emerald-100 text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100" : "";
   return (
     <ShadcnBadge variant={variant} className={tone}>
-      <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+      <span aria-hidden="true" className={"size-1.5 rounded-full bg-current " + (state === "running" ? "motion-safe:animate-pulse" : "")} />
       {needsAttention ? "Needs attention" : state === "running" ? "Running" : title(state)}
     </ShadcnBadge>
   );
@@ -324,12 +332,13 @@ function Inspector({ ticket, expanded }: { ticket: string; expanded: boolean }) 
           ...d.messages.map(m=>({id:'msg-'+m.id,at:m.at,label:title(m.kind)+' · '+m.status,text:m.text,reply:m.reply,files:m.files})),
         ].sort((a,b)=>a.at.localeCompare(b.at)).map(m=><article className="space-y-2 border-b pb-3 last:border-0" key={m.id}><small className="text-xs text-muted-foreground">{m.label} · {m.at} UTC</small>{m.text&&<p className="whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm leading-relaxed"><b>You</b> · {m.text}</p>}{m.files.map((f,i)=><small className="block text-xs text-muted-foreground" key={i}>{f.name} ({Math.ceil(f.size/1024)} KiB) </small>)}{m.reply&&<p className="whitespace-pre-wrap break-words rounded-md bg-accent p-3 text-sm leading-relaxed"><b>Agent</b> · {m.reply}</p>}</article>)}</div>
         <Composer ticket={ticket} closed={d.stage==='closed'}/>
-      </>:<section aria-label="Agent output" className="max-h-[65vh] space-y-4 overflow-auto">{d.agentRuns.length===0?<p className="text-sm text-muted-foreground">No agent runs recorded for this ticket yet.</p>:d.agentRuns.map(run=><article aria-label={`${title(run.stage)} agent transcript`} className="overflow-hidden rounded-md border bg-zinc-950 text-zinc-100 dark:bg-zinc-950" key={run.id}>
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-700 px-3 py-2 font-mono text-xs"><div className="flex items-center gap-2"><span aria-hidden="true" className={`size-2 rounded-full ${run.ended==null?'animate-pulse bg-amber-400':run.outcome==='failed'?'bg-red-400':'bg-emerald-400'}`}/><h3 className="font-semibold">{run.provider==='claude'?'claude':'codex'} · {run.stage}</h3></div><span className="text-zinc-400">{run.ended==null?<span role="status" aria-live="polite">RUNNING · waiting for response</span>:`${(run.outcome??'completed').toUpperCase()} · ${clock(run.ended)}`}</span></header>
+      </>:<section aria-label="Agent output" className="max-h-[65vh] space-y-4 overflow-auto">{d.agentRuns.length===0?<p className="text-sm text-muted-foreground">No agent runs recorded for this ticket yet.</p>:d.agentRuns.map(run=>{const runtime=Math.max(0,(run.ended??Date.now())-run.started),budget=run.budgetMs??0,budgetPercent=budget?Math.min(100,Math.round(runtime/budget*100)):0,responseBytes=run.output==null?null:new TextEncoder().encode(JSON.stringify(run.output)).length;return <article aria-label={`${title(run.stage)} agent transcript`} className="overflow-hidden rounded-md border bg-zinc-950 text-zinc-100 dark:bg-zinc-950" key={run.id}>
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-700 px-3 py-2 font-mono text-xs"><div className="flex items-center gap-2"><span aria-hidden="true" className={`size-2 rounded-full ${run.ended==null?'motion-safe:animate-pulse bg-amber-400':run.outcome==='failed'?'bg-red-400':'bg-emerald-400'}`}/><h3 className="font-semibold">{run.provider==='claude'?'claude':'codex'} · {run.stage}</h3></div><span className="text-zinc-400">{run.ended==null?<span role="status" aria-live="polite">RUNNING · waiting for response</span>:`${(run.outcome??'completed').toUpperCase()} · ${clock(run.ended)}`}</span></header>
         <div className="space-y-3 p-3 font-mono text-xs leading-relaxed"><p className="text-zinc-400">$ agent run #{run.id} · started {clock(run.started)}</p>
+        <section aria-label={run.stage==='implement'?'Build metrics':'Agent run metrics'} className="space-y-2 rounded border border-zinc-700 bg-black/20 p-2"><div className="grid grid-cols-2 gap-2 sm:grid-cols-3"><div><span className="block text-zinc-500">Elapsed</span><strong>{elapsed(runtime)}</strong></div><div><span className="block text-zinc-500">Stage budget</span><strong>{budget?elapsed(budget):'Not recorded'}</strong></div><div><span className="block text-zinc-500">Response size</span><strong>{responseBytes==null?'Pending':`${responseBytes.toLocaleString()} bytes`}</strong></div></div>{budget>0&&<div role="progressbar" aria-label="Stage budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={budgetPercent} className="h-1 overflow-hidden rounded bg-zinc-700"><div className={`h-full bg-lime-400 ${run.ended==null?'motion-safe:animate-pulse':''}`} style={{width:budgetPercent+'%'}}/></div>}</section>
         {run.skillTrace.skills.length>0&&<details className="rounded border border-zinc-700"><summary className="cursor-pointer px-2 py-1.5 text-zinc-300">$ skills and guides supplied ({run.skillTrace.skills.length} skills, {run.skillTrace.guides.length} guides)</summary><div className="grid gap-3 border-t border-zinc-700 p-2 sm:grid-cols-2"><div><h4 className="text-zinc-400">Skills</h4><ul className="mt-1 list-inside list-disc">{run.skillTrace.skills.map(skill=><li className="break-all" key={skill}>{skill}</li>)}</ul></div><div><h4 className="text-zinc-400">Guides</h4><ul className="mt-1 list-inside list-disc">{run.skillTrace.guides.map(guide=><li className="break-all" key={guide}>{guide}</li>)}</ul></div></div></details>}
         {run.ended==null?<p role="status" aria-live="polite" className="text-amber-300">Agent process is running. Streaming output is not available for this run.</p>:run.output==null?<p className="text-zinc-400">No structured output was saved for this run.</p>:<div><p className="mb-1 text-emerald-300">$ agent response</p><pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-700 bg-black/30 p-3 text-zinc-100">{JSON.stringify(run.output,null,2)}</pre></div>}
-        </div></article>)}</section>}
+        </div></article>})}</section>}
       </TabsContent></Tabs>
     </aside>
   );
@@ -408,7 +417,7 @@ function App() {
     const matchesFilter = filter === "All" ||
       (filter === "Active" && (isOrdered(j) || isInProgress(j))) ||
       (filter === "Attention" && attention(j)) ||
-      (filter === "Done" && done(j));
+      (filter === "Ready for review" && readyForReview(j));
     return matchesFilter && [j.key, j.repo, j.summary].join(" ").toLowerCase().includes(search.toLowerCase());
   });
   const selected = list.some((j) => j.key === selection) ? selection : null;
@@ -446,6 +455,14 @@ function App() {
       const r = await fetch("/api/queue/reorder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys: queued.map((j) => j.key) }) });
       if (!r.ok) throw Error((await r.json()).error ?? "Could not reorder the queue");
       setControlMessage("Queue order saved");
+    } catch (e) { setControlMessage(e.message); }
+  }
+  async function promoteToQueue(key: string) {
+    const keys = [...jobs.filter((j) => isOrdered(j)).map((j) => j.key), key];
+    try {
+      const r = await fetch("/api/queue/reorder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys }) });
+      if (!r.ok) throw Error((await r.json()).error ?? "Could not promote the ticket");
+      setControlMessage(key + " added to To Do");
     } catch (e) { setControlMessage(e.message); }
   }
   return (
@@ -518,20 +535,20 @@ function App() {
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {[
             ["Backlog", jobs.filter(isBacklog).length, ""],
-            ["Ordered queue", jobs.filter(isOrdered).length, ""],
+            ["To Do", jobs.filter(isOrdered).length, ""],
             ["In Progress", jobs.filter(isInProgress).length, jobs.filter((j) => isInProgress(j) && attention(j)).length + " need attention"],
-            ["Done", jobs.filter(done).length, ""],
+            ["Ready for review", jobs.filter(readyForReview).length, ""],
           ].map(([name, n, extra],index) => (
             <Card className="gap-2 p-4" key={name}>
               <span className="flex items-center gap-2 text-sm text-muted-foreground">{React.createElement([ListTodo,Activity,CircleAlert,CheckCircle2][index],{size:16})}{name}</span>
               <strong className="text-3xl font-semibold tabular-nums">
-                {data ? n : "—"}
+                {data ? n : "Not available"}
                 {extra && <small className="ml-2 text-xs font-normal text-muted-foreground">{extra}</small>}
               </strong>
             </Card>
           ))}
         </div>
-        <p className="-mt-4 text-xs text-muted-foreground">Verification containers · {daemon.checks?.active ?? 0} active, {daemon.checks?.waiting ?? 0} waiting / {data?.checkCapacity ?? "—"} allowed</p>
+        <p className="-mt-4 text-xs text-muted-foreground">Verification containers · {daemon.checks?.active ?? 0} active, {daemon.checks?.waiting ?? 0} waiting / {data?.checkCapacity ?? "Not available"} allowed</p>
         <section className="min-w-0 space-y-4" aria-label="Workstream kanban board">
           <div className="grid gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold tracking-tight">Ticket flow</h2><p className="mt-1 text-sm text-muted-foreground">Assigned tickets only. Tickets start when moved to {data?.activeStatus ?? "In Progress"} in the tracker; reorder the queue here.</p></div><ShadcnBadge variant="secondary">{list.length} {list.length === 1 ? "ticket" : "tickets"}</ShadcnBadge></div>
@@ -560,12 +577,12 @@ function App() {
           </div>
           {!jobs.length && <div className="rounded-lg border border-dashed bg-card px-5 py-16 text-center"><h3 className="font-medium">{data ? "No tickets yet" : "Loading workstreams…"}</h3><p className="mt-2 text-sm text-muted-foreground">Assigned tickets appear here when the daemon detects them.</p></div>}
           {jobs.length > 0 && !list.length && <div className="rounded-lg border border-dashed bg-card px-5 py-16 text-center"><h3 className="font-medium">No matching tickets</h3><p className="mt-2 text-sm text-muted-foreground">Adjust your search or status filter.</p></div>}
-          <div className="overflow-x-auto overscroll-x-contain pb-3"><div className="grid min-w-[1050px] grid-cols-4 gap-3">
-            {[{id:"backlog",label:"Backlog",hint:"Assigned to you, not yet in progress",accepts:isBacklog},{id:"queue",label:"Ordered queue",hint:"In progress, waiting for an agent slot",accepts:isOrdered},{id:"progress",label:"In Progress",hint:"Running until done or input is needed",accepts:isInProgress},{id:"done",label:"Done",hint:"Already satisfied or completed",accepts:done}].map((column) => {
+          <div className="overflow-x-auto overscroll-x-contain pb-3"><div className="grid min-w-[1320px] grid-cols-5 gap-3">
+            {[{id:"backlog",label:"Backlog",hint:"Assigned to you, not yet in progress",accepts:isBacklog},{id:"queue",label:"To Do",hint:"Queued, waiting for an agent slot",accepts:isOrdered},{id:"progress",label:"In Progress",hint:"Running until done or input is needed",accepts:isInProgress},{id:"review",label:"Ready for review",hint:"Pull request open and waiting for review",accepts:readyForReview},{id:"completed",label:"Completed",hint:"Finished without an open pull request",accepts:completedWithoutPr}].map((column) => {
               const items = list.filter(column.accepts).sort((a,b) => (a.queuePriority ?? 999999)-(b.queuePriority ?? 999999));
               return <Card className="max-h-[calc(100dvh-310px)] min-h-[450px] min-w-0 flex-col gap-3 overflow-hidden bg-muted p-3 shadow-none" key={column.id} aria-label={column.label}>
                 <div className="flex items-start justify-between gap-2 border-b border-border px-1 pb-3"><div><h3 className="text-sm font-medium text-foreground">{column.label}</h3><p className="mt-1 max-w-[215px] text-xs leading-4 text-muted-foreground">{column.hint}</p></div><span className="inline-flex shrink-0 items-center rounded-full border bg-secondary px-2 py-0.5 text-xs text-secondary-foreground">{items.length}</span></div>
-              <div className="grid min-h-0 content-start gap-2 overflow-y-auto pt-3">{items.map((item) => <WorkCard key={item.key} item={{...item,inQueue:column.id==="queue",inBacklog:column.id==="backlog"}} selected={item.key === selection} onSelect={() => { selectionTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; select(item.key); setInspectorExpanded(false); setInspectorOpen(true); }} onControl={async (kind) => { if (kind === "start" && item.stage === "queued") await moveQueued(item.key, -9999); if (kind === "retry" && item.stopped) await ticketControl(item.key, "start"); await ticketControl(item.key, kind); }} onMove={(direction) => moveQueued(item.key, direction)}/>)}</div>
+              <div className="grid min-h-0 content-start gap-2 overflow-y-auto pt-3">{items.map((item) => <WorkCard key={item.key} item={{...item,inQueue:column.id==="queue",inBacklog:column.id==="backlog"}} selected={item.key === selection} onSelect={() => { selectionTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; select(item.key); setInspectorExpanded(false); setInspectorOpen(true); }} onControl={async (kind) => { if (kind === "start" && item.stage === "queued") await moveQueued(item.key, -9999); if (kind === "retry" && item.stopped) await ticketControl(item.key, "start"); await ticketControl(item.key, kind); }} onMove={(direction) => moveQueued(item.key, direction)} onPromote={() => promoteToQueue(item.key)}/>)}</div>
               </Card>;
             })}
           </div></div>

@@ -117,9 +117,13 @@ export class ClaudeCodeCli implements CodingProvider {
     }
     throw Error("Claude Code is not logged in. Run `claude auth login` to open the browser and sign in with your Claude subscription.");
   }
-  async invoke({ stage, cwd, schema, prompt,systemPrompt="",skillsRoot=undefined,attachmentDir=undefined,timeout:budget=timeout }) {
+  async invoke({ stage, cwd, schema, prompt,systemPrompt="",skillsRoot=undefined,attachmentDir=undefined,timeout:budget=timeout,allowedCommands=[] }) {
     const tools = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"];
-    if (stage === "implement") tools.push("Edit", "Write");
+    const allowedTools = [...tools];
+    if (stage === "implement") {
+      tools.push("Edit", "Write", "Bash");
+      allowedTools.push("Edit", "Write", ...[...new Set(allowedCommands)].map((cmd) => `Bash(${cmd})`));
+    }
     const { out } = await this.run(
       "claude",
       [
@@ -142,7 +146,7 @@ export class ClaudeCodeCli implements CodingProvider {
         "--tools",
         tools.join(","),
         "--allowedTools",
-        tools.join(","),
+        allowedTools.join(","),
       ],
       { cwd, input: prompt, env: workerEnv("claude"), timeout: budget },
     );

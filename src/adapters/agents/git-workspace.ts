@@ -204,7 +204,12 @@ export class Worker implements Workspace {
     });
     try {
       const remaining = Math.max(1, (policy.runBudgetSeconds ?? 5400) * 1000 - (Date.now() - startedAt));
-      const result = await this.invoke(stage, cwd, data, provider, instructions, Math.min(budgetMs, remaining));
+      const project = policy.projects[this.project.getStore()];
+      const allowedCommands = stage === "implement" ? [
+        "pwd", "git status --short", "git diff --check", "git diff --stat", "bun run build", "bun run typecheck",
+        ...(project?.checks ?? []).map((argv) => argv.every((part) => /^[A-Za-z0-9_./:@=,+-]+$/.test(part)) ? argv.join(" ") : "").filter(Boolean),
+      ] : [];
+      const result = await this.invoke(stage, cwd, data, provider, instructions, Math.min(budgetMs, remaining), allowedCommands);
       if (id) this.history.endRun(id, "completed", result);
       span?.setStatus({ code: 1 });
       return result;
@@ -220,7 +225,7 @@ export class Worker implements Workspace {
     stage: S,
     cwd: string,
     data: Record<string, any>,
-    name: "codex" | "claude",instructions:string,budgetMs:number,
+    name: "codex" | "claude",instructions:string,budgetMs:number,allowedCommands:string[] = [],
   ): Promise<Stages[S]> {
     const tmp = await mkdtemp(join(this.c.stateDir, "invocation-"));
     try {
@@ -260,7 +265,7 @@ export class Worker implements Workspace {
         cwd,
         tmp,
         schema: contracts[stage],
-        systemPrompt,skillsRoot:root,prompt: JSON.stringify(data) + evidence,images,attachmentDir:evidence.includes("Operator attachment")?tmp:undefined,timeout:budgetMs,
+        systemPrompt,skillsRoot:root,prompt: JSON.stringify(data) + evidence,images,attachmentDir:evidence.includes("Operator attachment")?tmp:undefined,timeout:budgetMs,allowedCommands,
       });
       return parseAgentOutput(stage, value) as Stages[S];
     } finally {

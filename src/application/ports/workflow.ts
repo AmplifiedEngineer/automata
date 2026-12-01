@@ -55,6 +55,7 @@ export interface CodingProvider {
     prompt: string;systemPrompt?:string;skillsRoot?:string;
     schema: object;images?:string[];attachmentDir?:string;
     timeout?: number;
+    allowedCommands?: string[];
   }): Promise<unknown>;
 }
 export interface Workspace {

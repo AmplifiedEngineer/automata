@@ -280,6 +280,7 @@ export class Store {
         const manifest = row.manifest == null ? null : JSON.parse(String(row.manifest));
         return {
           ...row,
+          budgetMs: row.budget_ms == null ? null : Number(row.budget_ms),
           output: row.output == null ? null : JSON.parse(String(row.output)),
           skillTrace: { skills: manifest?.skills ?? [], guides: manifest?.guides ?? [] },
         };

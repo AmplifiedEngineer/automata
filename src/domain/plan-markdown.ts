@@ -9,7 +9,7 @@ export function planMarkdown(key: string, plan: Plan, status: "draft" | "approve
     const evidence = item.checkIds.length ? item.checkIds.join(", ") : `Manual: ${item.manual || "reviewer verification required"}`;
     return `- **${item.id}** ${item.criterion}  \n  Evidence: ${evidence}`;
   });
-  const decisions = (plan.decisions ?? []).map((item) => `- **${item.decision}** — ${item.rationale}${item.evidence ? `  \n  Evidence: ${item.evidence}` : ""}`);
+  const decisions = (plan.decisions ?? []).map((item) => `- **${item.decision}**: ${item.rationale}${item.evidence ? `  \n  Evidence: ${item.evidence}` : ""}`);
   const components = (plan.components ?? []).map((item) => `| ${item.component} | ${item.change} | ${item.contractImpact || "None"} |`);
   const questions = (plan.questions ?? []).map((item) => `- **${item.question}**\n  - Options: ${item.options.join("; ") || "Not identified"}\n  - Recommendation: ${item.recommendation || "None"}`);
   const sections = [
