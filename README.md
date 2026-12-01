@@ -201,7 +201,7 @@ bun run verify
 
 Executable Gherkin features in `features/workstream.feature` drive the application through its ports. Scenarios cover verified delivery, clarification in the same review thread, reassignment, interruption after a push, pause and resume across restart, and a side request during verification. Integration tests use real local Git repositories, worktrees, journals and libSQL databases. Tracker services, coding responses, Liam and hosted CI are simulated in the offline suite. `doctor` checks the configured live integrations.
 
-Run `bun run dev` for the Vite+ development server and `bun run web` for the dashboard backend. If the backend uses a custom port, set `AE_DASHBOARD_PORT` for the development proxy.
+Run `bun run dev` to start the daemon, dashboard API and Vite+ development server together. Frontend and daemon logs stay in the terminal, and the Vite server proxies dashboard API requests to the configured dashboard port. Use `bun run web` to run only the dashboard backend.
 
 [Amplified Engineer skills](https://github.com/AmplifiedEngineer/skills) · [Liam](https://github.com/protocortex/liam) · [Codex CLI](https://developers.openai.com/codex/noninteractive/) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) · [Turso](https://docs.turso.tech/sdk/ts/reference)
 

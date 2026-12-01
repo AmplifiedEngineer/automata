@@ -45,7 +45,7 @@ async function main() {
   process.umask(0o077);
   if (cmd === "help") {
     console.log(
-      "Commands: setup, service install|start|stop|restart|status|uninstall, config import FILE, runner serve|dispatch OWNER/REPO REF TASK, run, once, web, status, doctor, history TICKET, ask TICKET QUESTION, start|pause|resume|stop|retry TICKET, context|request TICKET TEXT",
+      "Commands: setup, service install|start|stop|restart|status|uninstall, config import FILE, runner serve|dispatch OWNER/REPO REF TASK, run, dev, once, web, status, doctor, history TICKET, ask TICKET QUESTION, start|pause|resume|stop|retry TICKET, context|request TICKET TEXT",
     );
     return;
   }
@@ -54,6 +54,7 @@ async function main() {
     "setup",
     "config",
     "run",
+    "dev",
     "once",
     "web",
     "status",
@@ -72,7 +73,7 @@ async function main() {
   const path = process.env.AE_CONFIG ?? "config.json";
   const configExists = async () => { try { await access(path); return true; } catch (error) { if (error.code === "ENOENT") return false; throw error; } };
   if (cmd === "setup") return runSetupWizard(path);
-  if (cmd === "run" && !(await configExists())) return runSetupWizard(path);
+  if ((cmd === "run" || cmd === "dev") && !(await configExists())) return runSetupWizard(path);
   if (cmd !== "runner" && !(await configExists()))
     throw Error("No config.json was found. Run `npm start` or `npm run setup` to open the first-run setup wizard.");
   if (cmd === "service") return service(key);
@@ -126,19 +127,41 @@ async function main() {
       await once(server, "close");await server.drainMessages();
       return;
     }
-    if (cmd === "run") {
+    if (cmd === "run" || cmd === "dev") {
       let dashboard;
+      let vite;
       if (key !== "--worker-only") {
         dashboard = await openDashboard({ ...deps, askTicket: (k, q, id?:number) => ask(deps, k, q,id) });
         const url = "http://127.0.0.1:" + (dashboard.address() as AddressInfo).port;
-        console.log("Dashboard " + url);
-        if (telemetry.endpoint) console.log("OpenTelemetry traces " + telemetry.endpoint + "; sampler " + telemetry.sampler + (telemetry.samplerArg ? " (" + telemetry.samplerArg + ")" : ""));
-        else console.log("OpenTelemetry trace export is disabled; set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT in .env to enable it.");
-        openBrowser(url);
+        if (cmd === "dev") {
+          const frontendUrl = "http://127.0.0.1:5173";
+          console.log("Development dashboard " + frontendUrl);
+          console.log("Dashboard API " + url);
+          console.log("Starting Vite+ with live frontend logs. Press Ctrl+C to stop.");
+          vite = spawn("bun", ["run", "--bun", "vp", "dev"], {
+            env: { ...process.env, AE_DASHBOARD_PORT: String(c.dashboardPort) },
+            stdio: "inherit",
+          });
+          vite.once("error", (error) => {
+            console.error("Could not start Vite+: " + error.message);
+            process.kill(process.pid, "SIGTERM");
+          });
+          vite.once("exit", (code) => {
+            if (code !== null) process.exitCode = code;
+            process.kill(process.pid, "SIGTERM");
+          });
+          if (process.stdout.isTTY) openBrowser(frontendUrl);
+        } else {
+          console.log("Dashboard " + url);
+          if (telemetry.endpoint) console.log("OpenTelemetry traces " + telemetry.endpoint + "; sampler " + telemetry.sampler + (telemetry.samplerArg ? " (" + telemetry.samplerArg + ")" : ""));
+          else console.log("OpenTelemetry trace export is disabled; set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT in .env to enable it.");
+          openBrowser(url);
+        }
       }
       try {
         return await runDaemon(deps);
       } finally {
+        if (vite && !vite.killed) vite.kill("SIGTERM");
         if (dashboard) {
           dashboard.close();
           dashboard.closeAllConnections();

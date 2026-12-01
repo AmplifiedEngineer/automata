@@ -10,7 +10,7 @@
     "test": "bun test",
     "test:liam": "bun src/check-liam.ts",
     "build": "bun run --bun vp build",
-    "dev": "bun run --bun vp dev",
+    "dev": "bun src/cli.ts dev",
     "web": "bun src/cli.ts web",
     "bdd": "bun run --bun cucumber-js --import features/steps/workstream.mjs",
     "verify": "bun run typecheck && bun test && bun run bdd && bun run build",
