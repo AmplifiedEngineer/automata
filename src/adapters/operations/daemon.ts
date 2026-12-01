@@ -9,6 +9,17 @@ import { needsOperatorAction, retryDelayMs } from "../../domain/retry-policy.ts"
 const HEARTBEAT_MS = 5000;
 export const STALE_MS = HEARTBEAT_MS * 4;
 const SHUTDOWN_MS = 30000;
+const REVIEW_SIGNAL_CHECK_MS = 1000;
+
+async function waitForReviewSignal(store, timeoutMs: number, signal: AbortSignal, afterRevision: number) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const revision = store.reviewSignalRevision();
+    if (revision > afterRevision) return revision;
+    await delay(Math.min(REVIEW_SIGNAL_CHECK_MS, deadline - Date.now()), undefined, { signal });
+  }
+  return Math.max(afterRevision, store.reviewSignalRevision());
+}
 
 export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
   const lock = new DatabaseSync(join(c.stateDir, "daemon-lock.sqlite"));
@@ -29,6 +40,7 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
   };
   let engine,
     attempts = 0,
+    reviewRevision = store.reviewSignalRevision(),
     deadline;
   const heartbeat = () =>
     store.heartbeat({
@@ -90,7 +102,7 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
       state.retryAt = Date.now() + wait;
       heartbeat();
       try {
-        await delay(wait, undefined, { signal: controller.signal });
+        reviewRevision = await waitForReviewSignal(store, wait, controller.signal, reviewRevision);
       } catch (error) {
         if (error.name !== "AbortError") throw error;
       }

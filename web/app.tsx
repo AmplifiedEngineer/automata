@@ -78,6 +78,7 @@ const detail = job.extend({messages:z.array(queuedMessage),
       ended: z.number().nullable(),
       outcome: z.string().nullable(),
       output: z.unknown().nullable(),
+      skillTrace: z.object({ skills: z.array(z.string()), guides: z.array(z.string()) }),
     }),
   ),
   control: operatorState,
@@ -243,17 +244,17 @@ function PlanReview({ ticket, markdown, reviewQueued = false }: { ticket: string
     {status && <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{status}</p>}
   </Card>;
 }
-function Inspector({ ticket }: { ticket: string }) {
+function Inspector({ ticket, expanded }: { ticket: string; expanded: boolean }) {
   const { data: d, error } = usePoll("/api/tickets/" + ticket, detail);
   const [tab,setTab]=useState("Activity");
   if (!d)
     return (
-      <aside className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4 text-card-foreground shadow-sm">
+      <aside className={`flex min-w-0 flex-col gap-4 bg-card text-card-foreground ${expanded ? "min-h-full p-5 sm:p-8" : "rounded-xl border p-4 shadow-sm"}`}>
         <p>{error ?? "Loading ticket…"}</p>
       </aside>
     );
   return (
-    <aside className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4 text-card-foreground shadow-sm">
+    <aside className={`flex min-w-0 flex-col gap-4 bg-card text-card-foreground ${expanded ? "min-h-full p-5 sm:p-8" : "rounded-xl border p-4 shadow-sm"}`}>
       <div className="flex items-center justify-between gap-3">
         <span className="font-mono text-xs font-semibold text-primary">{d.key}</span>
         <Badge state={d.stage} />
@@ -309,7 +310,7 @@ function Inspector({ ticket }: { ticket: string }) {
           ...d.messages.map(m=>({id:'msg-'+m.id,at:m.at,label:title(m.kind)+' · '+m.status,text:m.text,reply:m.reply,files:m.files})),
         ].sort((a,b)=>a.at.localeCompare(b.at)).map(m=><article className="space-y-2 border-b pb-3 last:border-0" key={m.id}><small className="text-xs text-muted-foreground">{m.label} · {m.at} UTC</small>{m.text&&<p className="whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm leading-relaxed"><b>You</b> · {m.text}</p>}{m.files.map((f,i)=><small className="block text-xs text-muted-foreground" key={i}>{f.name} ({Math.ceil(f.size/1024)} KiB) </small>)}{m.reply&&<p className="whitespace-pre-wrap break-words rounded-md bg-accent p-3 text-sm leading-relaxed"><b>Agent</b> · {m.reply}</p>}</article>)}</div>
         <Composer ticket={ticket} closed={d.stage==='closed'}/>
-      </>:<section aria-label="Agent output" className="max-h-[65vh] space-y-4 overflow-auto">{d.agentRuns.length===0?<p className="text-sm text-muted-foreground">No agent runs recorded for this ticket yet.</p>:d.agentRuns.map(run=><article className="space-y-2 border-b pb-4 last:border-0" key={run.id}><div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="font-medium">{title(run.stage)} · {run.provider==='claude'?'Claude Code':'Codex'}</h3><small className="text-muted-foreground">{run.ended==null?<span role="status" aria-live="polite">Running · waiting for response</span>:`${run.outcome??'Completed'} · ${clock(run.ended)}`}</small></div>{run.ended==null?<p className="text-sm text-muted-foreground">The agent has not returned its structured response yet.</p>:run.output==null?<p className="text-sm text-muted-foreground">This run did not save a structured response.</p>:<pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted p-3 font-mono text-xs leading-relaxed">{JSON.stringify(run.output,null,2)}</pre>}</article>)}</section>}
+      </>:<section aria-label="Agent output" className="max-h-[65vh] space-y-4 overflow-auto">{d.agentRuns.length===0?<p className="text-sm text-muted-foreground">No agent runs recorded for this ticket yet.</p>:d.agentRuns.map(run=><article className="space-y-2 border-b pb-4 last:border-0" key={run.id}><div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="font-medium">{title(run.stage)} · {run.provider==='claude'?'Claude Code':'Codex'}</h3><small className="text-muted-foreground">{run.ended==null?<span role="status" aria-live="polite">Running · waiting for response</span>:`${run.outcome??'Completed'} · ${clock(run.ended)}`}</small></div>{run.skillTrace.skills.length>0&&<details className="rounded-md border px-3 py-2"><summary className="cursor-pointer text-sm font-medium">AE skills and guides provided</summary><div className="mt-3 grid gap-2 text-xs sm:grid-cols-2"><div><h4 className="font-semibold">Skills</h4><ul className="mt-1 list-disc pl-5">{run.skillTrace.skills.map(skill=><li key={skill}>{skill}</li>)}</ul></div><div><h4 className="font-semibold">Guides</h4><ul className="mt-1 list-disc pl-5">{run.skillTrace.guides.map(guide=><li key={guide}>{guide}</li>)}</ul></div></div></details>}{run.ended==null?<p className="text-sm text-muted-foreground">The agent has not returned its structured response yet.</p>:run.output==null?<p className="text-sm text-muted-foreground">This run did not save a structured response.</p>:<pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted p-3 font-mono text-xs leading-relaxed">{JSON.stringify(run.output,null,2)}</pre>}</article>)}</section>}
       </TabsContent></Tabs>
     </aside>
   );
@@ -333,6 +334,27 @@ function App() {
     [savingLayout, setSavingLayout] = useState(false);
   const dialogRef = useRef<HTMLElement | null>(null);
   const selectionTrigger = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!inspectorOpen) return;
+    const body = document.body;
+    const root = document.documentElement;
+    const scrollY = window.scrollY;
+    const bodyStyles = { position: body.style.position, top: body.style.top, width: body.style.width, overflow: body.style.overflow };
+    const rootOverflow = root.style.overflow;
+    body.style.position = "fixed";
+    body.style.top = `-${scrollY}px`;
+    body.style.width = "100%";
+    body.style.overflow = "hidden";
+    root.style.overflow = "hidden";
+    return () => {
+      body.style.position = bodyStyles.position;
+      body.style.top = bodyStyles.top;
+      body.style.width = bodyStyles.width;
+      body.style.overflow = bodyStyles.overflow;
+      root.style.overflow = rootOverflow;
+      window.scrollTo(0, scrollY);
+    };
+  }, [inspectorOpen]);
   useEffect(() => {
     if (!inspectorOpen) { selectionTrigger.current?.focus(); return; }
     const dialog = dialogRef.current;
@@ -529,13 +551,13 @@ function App() {
             })}
           </div></div>
         </section>
-        {inspectorOpen && selected && <div className="fixed inset-0 z-10 flex justify-end bg-black/40 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setInspectorOpen(false); }}>
-          <section ref={dialogRef} className={`relative h-full ${inspectorExpanded ? "w-full" : "w-[min(720px,94vw)] max-sm:w-full"} overflow-y-auto bg-background px-5 pb-6 pt-14 shadow-2xl max-sm:px-3`} role="dialog" aria-modal="true" aria-label={"Ticket details: " + selected}>
+        {inspectorOpen && selected && <div className="fixed inset-0 z-50 flex h-dvh w-screen justify-end overflow-hidden overscroll-none bg-black/40 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setInspectorOpen(false); }}>
+          <section ref={dialogRef} className={`relative ${inspectorExpanded ? "h-dvh w-screen bg-card" : "h-dvh w-[min(720px,94vw)] max-sm:w-full bg-background"} overflow-y-auto overscroll-contain shadow-2xl`} role="dialog" aria-modal="true" aria-label={"Ticket details: " + selected}>
             <div className="absolute right-3 top-3 flex gap-2">
               <Button variant="outline" size="icon-sm" aria-label={inspectorExpanded ? "Restore ticket panel size" : "Expand ticket panel to full screen"} aria-pressed={inspectorExpanded} onClick={() => setInspectorExpanded((expanded) => !expanded)}>{inspectorExpanded ? <Minimize2 size={18}/> : <Maximize2 size={18}/>}</Button>
               <Button variant="outline" size="icon-sm" aria-label="Close ticket details" onClick={() => setInspectorOpen(false)}><X size={18}/></Button>
             </div>
-            <Inspector key={selected} ticket={selected}/>
+            <div className={`min-h-full ${inspectorExpanded ? "px-5 pb-6 pt-14 sm:px-8" : "px-5 pb-6 pt-14 max-sm:px-3"}`}><Inspector key={selected} ticket={selected} expanded={inspectorExpanded}/></div>
           </section>
         </div>}
         <footer className="text-xs text-muted-foreground">

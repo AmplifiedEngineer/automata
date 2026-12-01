@@ -276,7 +276,14 @@ export class Store {
         "SELECT id,stage,provider,started,ended,outcome,manifest,budget_ms,output FROM agent_runs WHERE ticket=? ORDER BY id DESC LIMIT 100",
       )
       .all(ticket)
-      .map((row) => ({ ...row, output: row.output == null ? null : JSON.parse(String(row.output)) }));
+      .map((row) => {
+        const manifest = row.manifest == null ? null : JSON.parse(String(row.manifest));
+        return {
+          ...row,
+          output: row.output == null ? null : JSON.parse(String(row.output)),
+          skillTrace: { skills: manifest?.skills ?? [], guides: manifest?.guides ?? [] },
+        };
+      });
   }
   overlapping(repo: string, base: string, except: string) {
     return this.jobs().filter(j=>j.key!==except && j.repo.toLowerCase()===repo.toLowerCase() && j.base===base && !!j.op && !j.terminal).map(j=>({key:j.key,phase:j.op!.phase,paths:j.changedPaths??[]}));
@@ -322,6 +329,9 @@ export class Store {
   }
   memoryWatermark() {
     return this.db.prepare("SELECT coalesce(max(id),0) AS n FROM events").get().n;
+  }
+  reviewSignalRevision() {
+    return Number(this.db.prepare("SELECT coalesce(max(id),0) AS revision FROM events WHERE kind='dashboard-review'").get().revision);
   }
   unexported(ceiling) {
     return this.db
