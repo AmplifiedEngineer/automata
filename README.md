@@ -95,7 +95,7 @@ The harness runs on Bun and uses Bun’s native `bun:sqlite` driver for its loca
 | Journal | `src/adapters/journal` | Durable SQLite workstream state, events and queued messages |
 | Operations | `src/adapters/operations` | Daemon, dashboard HTTP API, message validation and OS supervision |
 | Runtime and telemetry | `src/adapters/runtime`, `src/adapters/telemetry` | Managed subprocesses and OpenTelemetry |
-| Composition and UI | `src/cli.ts`, `web/app.tsx` | Wire the ports and serve the React interface built with Vite+ |
+| Composition and UI | `src/cli.ts`, `web/app.tsx` | Wire the ports and serve the React interface built with Vite |
 
 An SQLite transaction persists a ticket snapshot with its journal event. Operator commands use a separate transactional inbox, so a worker saving an older in-memory snapshot cannot overwrite newer direction. A repeat delivery with the same command ID is idempotent. An exclusive lock admits one worker per state directory. Liam handles scoped recall and learning. The local journal is authoritative for restart and delivery reconciliation. Back up the entire state directory, the registry and Liam's storage.
 
@@ -201,7 +201,7 @@ bun run verify
 
 Executable Gherkin features in `features/workstream.feature` drive the application through its ports. Scenarios cover verified delivery, clarification in the same review thread, reassignment, interruption after a push, pause and resume across restart, and a side request during verification. Integration tests use real local Git repositories, worktrees, journals and libSQL databases. Tracker services, coding responses, Liam and hosted CI are simulated in the offline suite. `doctor` checks the configured live integrations.
 
-Run `bun run dev` to start the daemon, dashboard API and Vite+ development server together. Frontend and daemon logs stay in the terminal, and the Vite server proxies dashboard API requests to the configured dashboard port. Use `bun run web` to run only the dashboard backend.
+Run `bun run dev` to start the daemon, dashboard API and Vite development server together. Frontend and daemon logs stay in the terminal, and the Vite server proxies dashboard API requests to the configured dashboard port. Use `bun run web` to run only the dashboard backend.
 
 [Amplified Engineer skills](https://github.com/AmplifiedEngineer/skills) · [Liam](https://github.com/protocortex/liam) · [Codex CLI](https://developers.openai.com/codex/noninteractive/) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) · [Turso](https://docs.turso.tech/sdk/ts/reference)
 

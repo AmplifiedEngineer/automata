@@ -137,13 +137,13 @@ async function main() {
           const frontendUrl = "http://127.0.0.1:5173";
           console.log("Development dashboard " + frontendUrl);
           console.log("Dashboard API " + url);
-          console.log("Starting Vite+ with live frontend logs. Press Ctrl+C to stop.");
-          vite = spawn("bun", ["run", "--bun", "vp", "dev"], {
+          console.log("Starting Vite with live frontend logs. Press Ctrl+C to stop.");
+          vite = spawn("bun", ["run", "vite"], {
             env: { ...process.env, AE_DASHBOARD_PORT: String(c.dashboardPort) },
             stdio: "inherit",
           });
           vite.once("error", (error) => {
-            console.error("Could not start Vite+: " + error.message);
+            console.error("Could not start Vite: " + error.message);
             process.kill(process.pid, "SIGTERM");
           });
           vite.once("exit", (code) => {

@@ -9,7 +9,7 @@
     "setup": "bun src/cli.ts setup",
     "test": "bun test",
     "test:liam": "bun src/check-liam.ts",
-    "build": "bun run --bun vp build",
+    "build": "bun run vite build",
     "dev": "bun src/cli.ts dev",
     "web": "bun src/cli.ts web",
     "bdd": "bun run --bun cucumber-js --import features/steps/workstream.mjs",
@@ -45,6 +45,6 @@
     "@types/react": "19",
     "@types/react-dom": "19",
     "typescript": "6",
-    "vite-plus": "1.8.0"
+    "vite": "8.4.0"
   }
 }

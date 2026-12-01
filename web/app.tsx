@@ -10,8 +10,10 @@ import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { ResultAsync } from "neverthrow";
 import "./style.css";
 
+const pollIntervalMs = 1000;
 const title = (s) => s.replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase());
 const clock = (s: string | number | null) =>
   s ? new Date(s).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Not available";
@@ -102,7 +104,18 @@ const detail = job.extend({messages:z.array(queuedMessage),
 });
 const attention = (j) => ["waiting", "retrying", "blocked", "paused", "operator-paused", "stopped"].includes(j.stage);
 const done = (j) => ["done", "closed"].includes(j.stage);
-const readyForReview = (j) => !!j.pr && !done(j);
+function hasPullRequest(job) {
+  return Boolean(job.pr);
+}
+function isUnfinished(job) {
+  return !done(job);
+}
+function allOf(...predicates) {
+  return function matchesAll(value) {
+    return predicates.every((predicate) => predicate(value));
+  };
+}
+const isReadyForReview = allOf(hasPullRequest, isUnfinished);
 const filterNames = ["All", "Active", "Attention", "Ready for review"];
 function progressIndex(j) {
   const phase = j.checkpoint ?? (j.stage === "review" ? "receipt" : j.stage);
@@ -148,18 +161,23 @@ function usePoll<T>(path: string, schema: z.ZodType<T>) {
       timer;
     const ctrl = new AbortController();
     const run = async () => {
+      const result = await ResultAsync.fromPromise(
+        get(path, schema, ctrl.signal),
+        () => Error("Dashboard data unavailable"),
+      );
       try {
-        const data = await get(path, schema, ctrl.signal);
-        if (live) set({ path, data, error: null });
-      } catch {
-        if (live)
+        if (!live) return;
+        if (result.isOk()) {
+          set({ path, data: result.value, error: null });
+        } else {
           set((old) => ({
             path,
             data: old.path === path ? old.data : null,
             error: "Connection lost. Retrying…",
           }));
+        }
       } finally {
-        if (live) timer = setTimeout(run, 3000);
+        if (live) timer = setTimeout(run, pollIntervalMs);
       }
     };
     run();
@@ -416,7 +434,7 @@ function App() {
     const matchesFilter = filter === "All" ||
       (filter === "Active" && (isOrdered(j) || isInProgress(j))) ||
       (filter === "Attention" && attention(j)) ||
-      (filter === "Ready for review" && readyForReview(j));
+      (filter === "Ready for review" && isReadyForReview(j));
     return matchesFilter && [j.key, j.repo, j.summary].join(" ").toLowerCase().includes(search.toLowerCase());
   });
   const selected = list.some((j) => j.key === selection) ? selection : null;
@@ -536,7 +554,7 @@ function App() {
             ["Backlog", jobs.filter(isBacklog).length, ""],
             ["To Do", jobs.filter(isOrdered).length, ""],
             ["In Progress", jobs.filter(isInProgress).length, jobs.filter((j) => isInProgress(j) && attention(j)).length + " need attention"],
-            ["Ready for review", jobs.filter(readyForReview).length, ""],
+            ["Ready for review", jobs.filter(isReadyForReview).length, ""],
           ].map(([name, n, extra],index) => (
             <Card className="gap-2 p-4" key={name}>
               <span className="flex items-center gap-2 text-sm text-muted-foreground">{React.createElement([ListTodo,Activity,CircleAlert,CheckCircle2][index],{size:16})}{name}</span>
@@ -577,7 +595,7 @@ function App() {
           {!jobs.length && <div className="rounded-lg border border-dashed bg-card px-5 py-16 text-center"><h3 className="font-medium">{data ? "No tickets yet" : "Loading workstreams…"}</h3><p className="mt-2 text-sm text-muted-foreground">Assigned tickets appear here when the daemon detects them.</p></div>}
           {jobs.length > 0 && !list.length && <div className="rounded-lg border border-dashed bg-card px-5 py-16 text-center"><h3 className="font-medium">No matching tickets</h3><p className="mt-2 text-sm text-muted-foreground">Adjust your search or status filter.</p></div>}
           <div className="overflow-x-auto overscroll-x-contain pb-3"><div className="grid min-w-[1080px] grid-cols-4 gap-3">
-            {[{id:"backlog",label:"Backlog",hint:"Assigned to you, not yet in progress",accepts:isBacklog},{id:"queue",label:"To Do",hint:"Queued, waiting for an agent slot",accepts:isOrdered},{id:"progress",label:"In Progress",hint:"Running until done or input is needed",accepts:isInProgress},{id:"review",label:"Ready for review",hint:"Pull request open and waiting for review",accepts:readyForReview}].map((column) => {
+            {[{id:"backlog",label:"Backlog",hint:"Assigned to you, not yet in progress",accepts:isBacklog},{id:"queue",label:"To Do",hint:"Queued, waiting for an agent slot",accepts:isOrdered},{id:"progress",label:"In Progress",hint:"Running until done or input is needed",accepts:isInProgress},{id:"review",label:"Ready for review",hint:"Pull request open and waiting for review",accepts:isReadyForReview}].map((column) => {
               const items = list.filter(column.accepts).sort((a,b) => (a.queuePriority ?? 999999)-(b.queuePriority ?? 999999));
               return <Card className="max-h-[calc(100dvh-310px)] min-h-[450px] min-w-0 flex-col gap-3 overflow-hidden bg-muted p-3 shadow-none" key={column.id} aria-label={column.label}>
                 <div className="flex items-start justify-between gap-2 border-b border-border px-1 pb-3"><div><h3 className="text-sm font-medium text-foreground">{column.label}</h3><p className="mt-1 max-w-[215px] text-xs leading-4 text-muted-foreground">{column.hint}</p></div><span className="inline-flex shrink-0 items-center rounded-full border bg-secondary px-2 py-0.5 text-xs text-secondary-foreground">{items.length}</span></div>
