@@ -14,8 +14,8 @@ The local state directory is authoritative for workstream checkpoints, SQLite jo
 2. From the project directory, archive the paths actually configured for `AE_CONFIG`, `AE_ENV_FILE`, `stateDir` and a file-based `registryUrl`. Keep the directory structure and permissions:
 
    ```sh
-   tar -cpf ae-workbench-backup.tar config.json .env var/jira configuration.db
-   tar -tf ae-workbench-backup.tar
+   tar -cpf ae-automata-backup.tar config.json .env var/jira configuration.db
+   tar -tf ae-automata-backup.tar
    ```
 
    Omit paths that do not apply and substitute custom paths. Do not archive a running SQLite database by copying only its main `.sqlite` file; the WAL may contain committed data.
@@ -30,7 +30,7 @@ The local state directory is authoritative for workstream checkpoints, SQLite jo
 2. Preserve ownership and file modes while extracting:
 
    ```sh
-   tar -xpf ae-workbench-backup.tar
+   tar -xpf ae-automata-backup.tar
    ```
 
 3. Check the local SQLite files before restarting. For each local database, run:

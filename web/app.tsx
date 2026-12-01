@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { Maximize2, Minimize2, X } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { WorkbenchHeader } from "./features/workbench-header";
@@ -12,6 +13,7 @@ import { attention, clock, done, isReadyForReview, overview, title } from "./fea
 import "./style.css";
 
 function App() {
+  const queryClient = useQueryClient();
   const { data, error } = usePoll("/api/overview", overview);
   const [theme, setTheme] = useState(
     () => localStorage.getItem("ae-theme") || localStorage.getItem("ae-setup-theme") || "system",
@@ -154,6 +156,8 @@ function App() {
         body: JSON.stringify({ kind, token: crypto.randomUUID() }),
       });
       if (!r.ok) throw Error((await r.json()).error ?? "Could not update workstream");
+      void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
+      void queryClient.invalidateQueries({ queryKey: ["/api/tickets/" + key] });
       setControlMessage(
         key + " · " + (kind === "retry" ? "Retry started" : title(kind) + " recorded"),
       );
@@ -169,6 +173,7 @@ function App() {
         body: JSON.stringify({ mode }),
       });
       if (!r.ok) throw Error((await r.json()).error ?? "Could not update all workstreams");
+      void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
       setControlMessage("All workstreams · " + (mode === "running" ? "Start" : title(mode)));
     } catch (e) {
       setControlMessage(e.message);
@@ -186,6 +191,7 @@ function App() {
       });
       if (!response.ok)
         throw Error((await response.json()).error ?? "Could not save layout preference");
+      void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
       if (name === "contentWidth") setContentWidth(value as "centered" | "full");
       else setDrawerSide(value as "left" | "right");
     } catch (error) {
@@ -222,6 +228,7 @@ function App() {
         body: JSON.stringify({ keys: queued.map((j) => j.key) }),
       });
       if (!r.ok) throw Error((await r.json()).error ?? "Could not reorder the queue");
+      void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
       setControlMessage("Queue order saved");
     } catch (e) {
       setControlMessage(e.message);
@@ -236,6 +243,7 @@ function App() {
         body: JSON.stringify({ keys }),
       });
       if (!r.ok) throw Error((await r.json()).error ?? "Could not promote the ticket");
+      void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
       setControlMessage(key + " added to To Do");
     } catch (e) {
       setControlMessage(e.message);
@@ -250,6 +258,7 @@ function App() {
       });
       if (!response.ok)
         throw Error((await response.json()).error ?? "Could not remove the ticket from To Do");
+      void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
       setControlMessage(key + " removed from To Do");
     } catch (error) {
       setControlMessage(error.message);
@@ -382,4 +391,18 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: false,
+      refetchOnWindowFocus: true,
+      refetchOnReconnect: true,
+    },
+  },
+});
+
+createRoot(document.getElementById("root")).render(
+  <QueryClientProvider client={queryClient}>
+    <App />
+  </QueryClientProvider>,
+);

@@ -16,10 +16,27 @@ export const trackerConfig = z.discriminatedUnion("type", [
 ]);
 const names = z.array(text);
 export const provider = z.enum(["codex", "claude"]);
-const stages=z.partialRecord(z.enum(["plan","implement","review","write","ask"]),z.strictObject({provider:provider.optional(),instructions:z.string().trim().max(8000).optional()})).optional();
+const stages = z
+  .partialRecord(
+    z.enum(["plan", "implement", "review", "write", "ask"]),
+    z.strictObject({
+      provider: provider.optional(),
+      instructions: z.string().trim().max(8000).optional(),
+    }),
+  )
+  .optional();
 export const project = z.strictObject({
   repo,
-  jiraWorkflow: z.strictObject({ trigger: text, working: text, input: text, review: text }).refine(({trigger, working, input, review}) => input !== review && ![trigger, working].includes(input) && ![trigger, working].includes(review), "Input and review must have separate statuses").optional(),
+  jiraWorkflow: z
+    .strictObject({ trigger: text, working: text, input: text, review: text })
+    .refine(
+      ({ trigger, working, input, review }) =>
+        input !== review &&
+        ![trigger, working].includes(input) &&
+        ![trigger, working].includes(review),
+      "Input and review must have separate statuses",
+    )
+    .optional(),
   stages,
   agentProvider: provider.optional(),
   issueRepo: repo.optional(),
@@ -34,8 +51,16 @@ export const project = z.strictObject({
 });
 export const settings = z.strictObject({
   tracker: trackerConfig,
-  githubHost: z.string().regex(/^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/).default("github.com"),
-  githubOrg: z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/).optional(),
+  githubHost: z
+    .string()
+    .regex(
+      /^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/,
+    )
+    .default("github.com"),
+  githubOrg: z
+    .string()
+    .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/)
+    .optional(),
   stages,
   agentProvider: provider.default("codex"),
   status: text,
@@ -44,23 +69,37 @@ export const settings = z.strictObject({
   maxConcurrentChecks: z.int().min(1).max(32).default(1),
   intervalSeconds: z.int().positive().default(60),
   repairAttempts: z.int().positive().default(3),
-  stageBudgetSeconds: z.partialRecord(z.enum(["plan", "implement", "review", "write", "ask"]), z.int().positive().max(7200)).default({ plan: 600, implement: 1200, review: 600, write: 180, ask: 300 }),
+  stageBudgetSeconds: z
+    .partialRecord(
+      z.enum(["plan", "implement", "review", "write", "ask"]),
+      z.int().positive().max(7200),
+    )
+    .default({ plan: 600, implement: 1200, review: 600, write: 180, ask: 300 }),
   runBudgetSeconds: z.int().positive().max(28800).default(5400),
   repeatedFailureLimit: z.int().positive().max(10).default(2),
 });
-export const spec = settings.extend({
-  projects: z
-    .record(projectKey, project)
-    .refine((v) => Object.keys(v).length > 0, "Configure at least one project"),
-}).superRefine((value, context) => {
-  if (!value.githubOrg) return;
-  for (const [key, project] of Object.entries(value.projects)) {
-    for (const [field, repository] of [["repo", project.repo], ["issueRepo", project.issueRepo]] as const) {
-      if (repository && repository.split("/")[0].toLowerCase() !== value.githubOrg.toLowerCase())
-        context.addIssue({ code: "custom", path: ["projects", key, field], message: "Repository owner must match githubOrg" });
+export const spec = settings
+  .extend({
+    projects: z
+      .record(projectKey, project)
+      .refine((v) => Object.keys(v).length > 0, "Configure at least one project"),
+  })
+  .superRefine((value, context) => {
+    if (!value.githubOrg) return;
+    for (const [key, project] of Object.entries(value.projects)) {
+      for (const [field, repository] of [
+        ["repo", project.repo],
+        ["issueRepo", project.issueRepo],
+      ] as const) {
+        if (repository && repository.split("/")[0].toLowerCase() !== value.githubOrg.toLowerCase())
+          context.addIssue({
+            code: "custom",
+            path: ["projects", key, field],
+            message: "Repository owner must match githubOrg",
+          });
+      }
     }
-  }
-});
+  });
 export const bootstrap = z.object({
   tenant: tenantId.default("default"),
   registryUrl: text
@@ -84,10 +123,13 @@ export const bootstrap = z.object({
   stateDir: text.default("./var"),
   skillsCheckout: text.default("./vendor/skills"),
   container: z.enum(["docker", "podman"]).default("podman"),
-  agentImage: z.string().trim().min(1).default("ae-workbench-agent:1"),
-  agentImageSource: z.enum(["build", "pull"]).default("build"),
+  agentImage: z.string().trim().min(1).default("ghcr.io/amplifiedengineer/automata-agent:1"),
+  agentImageSource: z.enum(["build", "pull"]).default("pull"),
   agentExecution: z.enum(["container", "host"]).default("container"),
-  agentContainerMemory: z.string().regex(/^\d+[mMgG]$/).default("4g"),
+  agentContainerMemory: z
+    .string()
+    .regex(/^\d+[mMgG]$/)
+    .default("4g"),
   agentContainerCpus: z.number().positive().max(16).default(2),
   liamBinary: text.optional(),
   dashboardPort: z.int().min(1).max(65535).default(4781),

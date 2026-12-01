@@ -4,7 +4,7 @@
   "stateDir": "./var",
   "container": "podman",
   "agentExecution": "container",
-  "agentImage": "ae-workbench-agent:1",
+  "agentImage": "ghcr.io/amplifiedengineer/automata-agent:1",
   "agentImageSource": "build",
   "agentContainerMemory": "4g",
   "agentContainerCpus": 2,

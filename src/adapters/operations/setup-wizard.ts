@@ -20,8 +20,8 @@ const wizardInput = z.strictObject({
   liamBinary: z.string().trim().min(1).optional(),
   container: z.enum(["docker", "podman"]).default("podman"),
   agentExecution: z.enum(["container", "host"]).default("container"),
-  agentImage: z.string().trim().min(1).default("ae-workbench-agent:1"),
-  agentImageSource: z.enum(["build", "pull"]).default("build"),
+  agentImage: z.string().trim().min(1).default("ghcr.io/amplifiedengineer/automata-agent:1"),
+  agentImageSource: z.enum(["build", "pull"]).default("pull"),
   agentContainerMemory: z
     .string()
     .regex(/^\d+[mMgG]$/)
@@ -231,7 +231,7 @@ function setupEnv(tracker: string) {
     "TURSO_AUTH_TOKEN=",
     "",
     "# Optional OTLP/HTTP trace collector; set the base URL or the traces endpoint.",
-    "OTEL_SERVICE_NAME=ae-workbench",
+    "OTEL_SERVICE_NAME=ae-automata",
     "OTEL_EXPORTER_OTLP_ENDPOINT=",
     "OTEL_TRACES_SAMPLER=always_on",
     "",

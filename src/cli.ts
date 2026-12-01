@@ -131,7 +131,7 @@ async function main() {
       if (words.length !== 1) throw Error("Use containers stop CONTAINER_ID");
       const owner = await command(
         c.container,
-        ["inspect", "--format", '{{index .Config.Labels "ae-workbench"}}', words[0]],
+        ["inspect", "--format", '{{index .Config.Labels "ae-automata"}}', words[0]],
         { timeout: 15000 },
       );
       if (owner.out !== "true") throw Error("That container is not managed by this harness.");
@@ -155,7 +155,7 @@ async function main() {
         );
       const result = await command(
         c.container,
-        ["ps", "--all", "--filter", "label=ae-workbench=true"],
+        ["ps", "--all", "--filter", "label=ae-automata=true"],
         { timeout: 30000 },
       );
       console.log(result.out);

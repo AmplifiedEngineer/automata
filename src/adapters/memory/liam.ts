@@ -105,7 +105,7 @@ export class Liam {
           protocolVersion: MCP_VERSIONS[0],
           capabilities: {},
           clientInfo: {
-            name: "ae-jira-harness",
+            name: "ae-automata",
             version: "0.4.0",
           },
         }),
@@ -246,8 +246,8 @@ export class Liam {
         const events = store.unexported(ceiling);
         if (!events.length) break;
         for (const e of events) {
-          const detail=JSON.parse(String(e.body));
-          if(e.kind==="lesson" && detail.status==="pending human feedback") {
+          const detail = JSON.parse(String(e.body));
+          if (e.kind === "lesson" && detail.status === "pending human feedback") {
             // Keep unreviewed retrospectives local until a human confirms or corrects them.
             store.markExported(e.id);
             continue;

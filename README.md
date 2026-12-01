@@ -1,4 +1,4 @@
-# Amplified Engineer Workbench
+# AE Automata
 
 A local TypeScript service that delivers an assigned issue to a GitHub pull request and follows the human review. Each ticket has a durable workstream, a private Git worktree and a versioned plan. The worker and React dashboard run as separate processes. A supervised process can restart while a paused ticket stays paused.
 
@@ -23,7 +23,7 @@ Stop the worker and dashboard before reconfiguring. Run `npm run setup` to repla
 
 The setup wizard also lets you choose whether to build the agent image locally or pull a prebuilt image, and limit parallel verification containers independently of agent workstreams. Checks each use a container capped at 4 GiB; leave the limit at one on smaller hosts.
 
-For networks that block public npm access, point Bun installs at your JFrog npm virtual repository with `bun install --registry="$JFROG_NPM_REGISTRY"`, where the value is the repository URL supplied by your company. To avoid building the agent image on developer machines, build and publish `support/agent-runtime/Dockerfile` once from CI to your JFrog Docker repository. Log in with `podman login` or `docker login`, then set `agentImageSource` to `pull` and `agentImage` to the fully qualified JFrog image path in the setup wizard. Startup pulls that image through the configured runtime and does not access npm to build it. The image itself still needs to be rebuilt and published when the pinned Codex or Claude Agent SDK version changes.
+For networks that block public npm access, point Bun installs at your company npm mirror with `bun install --registry="$NPM_REGISTRY"`. The agent runtime image is built for `linux/amd64` and `linux/arm64` and published to GitHub Container Registry as `ghcr.io/amplifiedengineer/automata-agent:1` whenever `main` changes. Authenticate with `podman login ghcr.io` or `docker login ghcr.io`; the setup wizard defaults to pulling this prebuilt image, so the work computer does not need npm access to build the agent runtime. The image is rebuilt when the runtime Dockerfile changes.
 
 Set a Git author name and email. The worker builds the configured agent image in `build` mode or pulls it in `pull` mode. It also pulls each verification image through Docker or Podman when needed. Container mode uses provider API keys from `.env`. Host mode uses CLI login state. Jira uses the authenticated TWG CLI first and falls back to authenticated ACLI when TWG is unavailable or unauthenticated. Jira API credentials are not stored by the harness. For Linear, `.env` needs `LINEAR_API_KEY`. Then install and check the supervisors:
 
@@ -47,14 +47,13 @@ At service startup the worker preflights the bundled skills, the configured agen
 
 The bootstrap file selects a tenant, state directory and configuration database. Project routes, plan authority, agent provider, concurrency and poll settings live in libSQL. The example uses `file:./configuration.db`. For hosted Turso set `registryUrl` to your `libsql://…turso.io` URL and supply `TURSO_AUTH_TOKEN` in the process environment before opening the setup wizard. An import transaction replaces one tenant's project definitions. Stage provider and role instructions are loaded at each invocation. Restart the worker and dashboard for changes to other workflow settings. Use a distinct dashboard port per tenant on a shared host. A previous single-tenant Jira configuration seeds the default tenant once and can reuse its existing journal.
 
-| Issue source | Tenant tracker setting | Selection and credentials |
-| --- | --- | --- |
-| Jira Cloud | `{"type":"jira","url":"https://your-team.atlassian.net"}` | Authenticated TWG CLI account (preferred) or ACLI account and exact status name. Run `twg login`; the adapter falls back to ACLI if TWG is missing or unauthenticated. No Jira token is saved in the harness. Select the matching Jira site in the CLI when you have more than one. |
-| Linear | `{"type":"linear"}` | Authenticated Linear user, team key and state name. Supply a personal `LINEAR_API_KEY`. |
-| GitHub Issues | `{"type":"github"}` | Open issues assigned to the authenticated GitHub user with the configured label. Optional project `issueRepo` selects a separate issue repository. `githubHost` defaults to `github.com`; use a host such as `tenant.ghe.com` for GitHub Enterprise Cloud and run `gh auth login --hostname <host>` plus `gh auth setup-git --hostname <host>`. Optional `githubOrg` constrains repository ownership. |
+| Issue source  | Tenant tracker setting                                    | Selection and credentials                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Jira Cloud    | `{"type":"jira","url":"https://your-team.atlassian.net"}` | Authenticated TWG CLI account (preferred) or ACLI account and exact status name. Run `twg login`; the adapter falls back to ACLI if TWG is missing or unauthenticated. No Jira token is saved in the harness. Select the matching Jira site in the CLI when you have more than one.                                                                                                                   |
+| Linear        | `{"type":"linear"}`                                       | Authenticated Linear user, team key and state name. Supply a personal `LINEAR_API_KEY`.                                                                                                                                                                                                                                                                                                               |
+| GitHub Issues | `{"type":"github"}`                                       | Open issues assigned to the authenticated GitHub user with the configured label. Optional project `issueRepo` selects a separate issue repository. `githubHost` defaults to `github.com`; use a host such as `tenant.ghe.com` for GitHub Enterprise Cloud and run `gh auth login --hostname <host>` plus `gh auth setup-git --hostname <host>`. Optional `githubOrg` constrains repository ownership. |
 
 Set `agentProvider` to `codex` (default) or `claude` at tenant level or for an individual project. All three trackers use GitHub for Git and PR review. Initialise Git HTTPS credentials and grant the service account the repository access it needs to push branches, manage PRs and read checks. The default concurrency is two workstreams.
-
 
 The GitHub issue and pull request adapter uses Octokit. It resolves authentication through
 `gh auth token --hostname <host>` without logging the token. Linear uses the official
@@ -88,18 +87,18 @@ The **Workstream** aggregate owns the lifecycle of one ticket. Its state machine
 
 The harness runs on Bun and uses Bun’s native `bun:sqlite` driver for its local journals and locks. Remaining `node:` imports are compatibility APIs supported by Bun, retained where their established process, stream, filesystem or cryptographic semantics are useful.
 
-| Layer | Code | Responsibility |
-| --- | --- | --- |
-| Domain | `src/domain` | Aggregate, legal transitions, ownership, plan authority, publication invariants, discussion and public writing rules |
-| Application | `src/application` | Deliver a workstream, record an operator command and answer a question through ports |
-| Issue adapters | `src/adapters/issues` | Jira, Linear, GitHub Issues and pull request integration |
-| Agent adapters | `src/adapters/agents` | Claude Code, Codex, role prompts and isolated Git worktrees |
-| Configuration | `src/adapters/configuration` | Zod contracts and Turso/libSQL tenant configuration |
-| Memory | `src/adapters/memory` | Liam MCP integration with local journal fallback |
-| Journal | `src/adapters/journal` | Durable SQLite workstream state, events and queued messages |
-| Operations | `src/adapters/operations` | Daemon, dashboard HTTP API, message validation and OS supervision |
-| Runtime and telemetry | `src/adapters/runtime`, `src/adapters/telemetry` | Managed subprocesses and OpenTelemetry |
-| Composition and UI | `src/cli.ts`, `web/app.tsx`, `web/features` | Wire the ports and serve the React interface built with Vite |
+| Layer                 | Code                                             | Responsibility                                                                                                       |
+| --------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| Domain                | `src/domain`                                     | Aggregate, legal transitions, ownership, plan authority, publication invariants, discussion and public writing rules |
+| Application           | `src/application`                                | Deliver a workstream, record an operator command and answer a question through ports                                 |
+| Issue adapters        | `src/adapters/issues`                            | Jira, Linear, GitHub Issues and pull request integration                                                             |
+| Agent adapters        | `src/adapters/agents`                            | Claude Code, Codex, role prompts and isolated Git worktrees                                                          |
+| Configuration         | `src/adapters/configuration`                     | Zod contracts and Turso/libSQL tenant configuration                                                                  |
+| Memory                | `src/adapters/memory`                            | Liam MCP integration with local journal fallback                                                                     |
+| Journal               | `src/adapters/journal`                           | Durable SQLite workstream state, events and queued messages                                                          |
+| Operations            | `src/adapters/operations`                        | Daemon, dashboard HTTP API, message validation and OS supervision                                                    |
+| Runtime and telemetry | `src/adapters/runtime`, `src/adapters/telemetry` | Managed subprocesses and OpenTelemetry                                                                               |
+| Composition and UI    | `src/cli.ts`, `web/app.tsx`, `web/features`      | Wire the ports and serve the React interface built with Vite                                                         |
 
 An SQLite transaction persists a ticket snapshot with its journal event. Operator commands use a separate transactional inbox, so a worker saving an older in-memory snapshot cannot overwrite newer direction. A repeat delivery with the same command ID is idempotent. An exclusive lock admits one worker per state directory. Liam handles scoped recall and learning. The local journal is authoritative for restart and delivery reconciliation. Back up the entire state directory, the registry and Liam's storage.
 
@@ -125,18 +124,18 @@ Start `liamd serve` once under the service account, in another terminal or under
 
 ## What starts and stops work
 
-| Event | Behaviour |
-| --- | --- |
-| Assigned issue is in the configured status | A polling cycle picks it up, including eligible issues already present at startup. The order of the assignment and status changes does not matter. |
-| A requirement is unclear | The harness posts a question to the ticket. The assignee, reporter and account IDs listed in the project's optional `jiraResponders` can answer. |
-| Requirements are clear | The planner records acceptance criteria, risks, sources and optional optimisations. The implementation worker receives an approved, versioned plan file and a linked Git worktree. |
-| A test or self-review finds a problem | The implementer receives the observed failure and retries. The default limit is three attempts per build. An inconclusive self-review or exhausted attempts produces a clarification request. |
-| A candidate passes checks and self-review | The harness pushes the verified commit to the ticket branch, opens a draft PR, marks it ready and links it from the issue. Project `reviewers` are GitHub logins to request. Repository CODEOWNERS rules can also nominate reviewers. |
-| A human leaves inline feedback | The worker reads the entire unresolved thread, path, diff hunk and outdated status. It answers in that thread, asks for clarification there or pushes a verified correction to the same PR and explains the change in one or two sentences. It leaves resolution to the reviewer. |
-| A human leaves a review summary or top-level comment | The answer appears in the PR conversation. Authorised feedback comes from repository owners, members, collaborators, the operator or configured reviewers. Bot posts and the harness's own receipts do not trigger work. |
-| The base conflicts with the branch | The worker merges the current base into the ticket branch in its own worktree, resolves the conflict, tests and reviews the result, then uses a normal fast-forward push. Ambiguous intent goes to the PR. |
-| A check fails on the PR head | With `watchCI` enabled, the worker reads check-run summaries and legacy commit statuses. It attempts a repair for the current head. Repeated failures from the same checks reach a retry limit and trigger a question. |
-| Ownership or status changes | Reassignment pauses the job. Leaving the configured status pauses pre-PR work. An existing PR continues through review while the ticket remains assigned to the same user. Closing or merging the PR ends the job. |
+| Event                                                | Behaviour                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Assigned issue is in the configured status           | A polling cycle picks it up, including eligible issues already present at startup. The order of the assignment and status changes does not matter.                                                                                                                                |
+| A requirement is unclear                             | The harness posts a question to the ticket. The assignee, reporter and account IDs listed in the project's optional `jiraResponders` can answer.                                                                                                                                  |
+| Requirements are clear                               | The planner records acceptance criteria, risks, sources and optional optimisations. The implementation worker receives an approved, versioned plan file and a linked Git worktree.                                                                                                |
+| A test or self-review finds a problem                | The implementer receives the observed failure and retries. The default limit is three attempts per build. An inconclusive self-review or exhausted attempts produces a clarification request.                                                                                     |
+| A candidate passes checks and self-review            | The harness pushes the verified commit to the ticket branch, opens a draft PR, marks it ready and links it from the issue. Project `reviewers` are GitHub logins to request. Repository CODEOWNERS rules can also nominate reviewers.                                             |
+| A human leaves inline feedback                       | The worker reads the entire unresolved thread, path, diff hunk and outdated status. It answers in that thread, asks for clarification there or pushes a verified correction to the same PR and explains the change in one or two sentences. It leaves resolution to the reviewer. |
+| A human leaves a review summary or top-level comment | The answer appears in the PR conversation. Authorised feedback comes from repository owners, members, collaborators, the operator or configured reviewers. Bot posts and the harness's own receipts do not trigger work.                                                          |
+| The base conflicts with the branch                   | The worker merges the current base into the ticket branch in its own worktree, resolves the conflict, tests and reviews the result, then uses a normal fast-forward push. Ambiguous intent goes to the PR.                                                                        |
+| A check fails on the PR head                         | With `watchCI` enabled, the worker reads check-run summaries and legacy commit statuses. It attempts a repair for the current head. Repeated failures from the same checks reach a retry limit and trigger a question.                                                            |
+| Ownership or status changes                          | Reassignment pauses the job. Leaving the configured status pauses pre-PR work. An existing PR continues through review while the ticket remains assigned to the same user. Closing or merging the PR ends the job.                                                                |
 
 The daemon polls for new tickets while existing builds run. `maxParallelWorkstreams` defaults to 2. Additional tickets queue until a slot is free. A ticket has one active operation. Tickets in the same repository share a bare Git object store and use distinct worktrees, branches and indexes. Fetch and worktree registration are serialised per repository. Implementation and verification overlap. Each test container has its own resource limits, so choose a concurrency value your machine can sustain. `once` drains the eligible queue before exiting. Polling can miss a ticket that enters and leaves the configured status between polls. A human approves and merges the PR.
 
@@ -175,8 +174,6 @@ LIAM is optional at runtime. If `liamd` is missing or unavailable, the harness r
 
 Each coding CLI invocation loads the pinned writing-style and engineering-standards instructions. A separate writing pass drafts PR text, issue comments, review replies and Q&A answers. The publishing boundary rejects hash-shaped output and requests a rewrite. Short review replies answer the reviewer directly. For example, “The parser now skips blank lines. I added a regression test for an empty file.” Operational history retains Git object IDs for verification and crash recovery.
 
-
-
 ## Retry and operator recovery
 
 Transient workstream errors retry with jittered exponential backoff, capped at 15 minutes, and honour a supplied `Retry-After` value. Errors that usually need a human change (missing executables, credentials, permissions, images or invalid project routing) put that workstream in **blocked** state instead of retrying on a loop. Fix the cause, then send `/retry` in Conversation or run `bun src/cli.ts retry CLIP-123`; the saved checkpoint is retried. Unknown errors continue with backoff. Startup preflight failures show `needs-attention` and are retried periodically so a corrected local setup can recover without restarting the service.
@@ -190,7 +187,6 @@ A separate SQLite lock permits one writer for the state directory. The daemon jo
 Finished operations remove their linked worktree and temporary local branch. Older journalled operations can finish in their original clone. Preserve the complete state directory during an upgrade or restart. It holds the common Git object store, active worktrees and SQLite journal. A hard kill between worktree creation and journal persistence can leave an orphan. With the daemon stopped, compare `git worktree list` on the managed bare repository with the active operation paths before removing an orphan worktree.
 
 See [docs/backup-restore.md](docs/backup-restore.md) for a consistent backup and restore procedure.
-
 
 ## Development and verification
 
@@ -218,7 +214,7 @@ The dashboard's **Notifications** menu lists the latest 40 clarification request
 Agent traces are exported as OTLP/HTTP when a collector endpoint is configured. The setup wizard adds these optional entries to `.env`; set the base endpoint (for example `http://127.0.0.1:4318`) or set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` directly (for example `http://127.0.0.1:4318/v1/traces`). The worker prints the resolved traces URL on startup and warns when export is disabled.
 
 ```dotenv
-OTEL_SERVICE_NAME=ae-workbench
+OTEL_SERVICE_NAME=ae-automata
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 OTEL_TRACES_SAMPLER=always_on
 ```
