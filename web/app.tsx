@@ -64,6 +64,7 @@ const operatorState = z.object({
 });
 const queuedMessage=z.object({id:z.number(),at:z.string(),kind:z.string(),text:z.string(),status:z.string(),reply:z.string().nullable(),files:z.array(z.object({name:z.string(),type:z.string(),size:z.number()}))});
 const detail = job.extend({messages:z.array(queuedMessage),
+  pendingTicketComment: z.object({id:z.string(),action:z.string(),details:z.string(),fingerprint:z.string()}).nullable(),
   blockedReason: z.string().nullable(),
   runBudgets: z.object({ stageSeconds: z.record(z.string(), z.number()).optional(), totalSeconds: z.number(), extraSeconds: z.number() }),
   conversation: z.array(
@@ -244,6 +245,18 @@ function PlanReview({ ticket, markdown, reviewQueued = false }: { ticket: string
     {status && <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{status}</p>}
   </Card>;
 }
+function TicketCommentApproval({ticket,action}:{ticket:string;action:{id:string;action:string;details:string}}){
+  const [busy,setBusy]=useState(false),[status,setStatus]=useState('');
+  async function decide(decision:'approve'|'reject'){
+    setBusy(true);setStatus('');
+    try{
+      const response=await fetch(`/api/tickets/${ticket}/comment-approval`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:action.id,decision})});
+      if(!response.ok)throw Error((await response.json()).error??'Could not save comment decision');
+      setStatus(decision==='approve'?'Comment approved. The worker can now post it.':'Comment rejected. The worker will not post it.');
+    }catch(error){setStatus(error.message);}finally{setBusy(false);}
+  }
+  return <Card className="gap-3 border-amber-500/50 p-4" aria-labelledby="ticket-comment-approval"><div><h3 id="ticket-comment-approval" className="font-semibold">Ticket comment needs your approval</h3><p className="mt-1 text-sm text-muted-foreground">The harness will not post this comment until you approve it.</p></div><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted p-3 text-sm">{action.details}</pre><div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>decide('approve')}>Approve and post</Button><Button disabled={busy} variant="outline" onClick={()=>decide('reject')}>Reject comment</Button></div>{status&&<p role="status" aria-live="polite" className="text-sm text-muted-foreground">{status}</p>}</Card>;
+}
 function Inspector({ ticket, expanded }: { ticket: string; expanded: boolean }) {
   const { data: d, error } = usePoll("/api/tickets/" + ticket, detail);
   const [tab,setTab]=useState("Activity");
@@ -294,6 +307,7 @@ function Inspector({ ticket, expanded }: { ticket: string; expanded: boolean }) 
           ))}
         </section>
       )}
+      {d.pendingTicketComment && <TicketCommentApproval ticket={ticket} action={d.pendingTicketComment} />}
       {d.checkpoint === "approval" && d.planMarkdown && <PlanReview ticket={ticket} markdown={d.planMarkdown} reviewQueued={!!d.dashboardReview} />}
       {d.blockedReason && <section className="space-y-2 rounded-md border border-amber-500/30 bg-amber-50 p-3 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"><h3 className="text-sm font-semibold">{d.blockedReason.includes("time budget was reached") ? "Run budget reached" : "Action required before retry"}</h3><p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{d.blockedReason}</p>{d.blockedReason.includes("time budget was reached") ? <><p>Base budget: {Math.round(d.runBudgets.totalSeconds/60)} minutes. Added this run: {Math.round(d.runBudgets.extraSeconds/60)} minutes.</p><Button onClick={async()=>{const r=await fetch('/api/tickets/'+ticket+'/budget',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({seconds:1800})});if(r.ok)location.reload();}}>Add 30 minutes &amp; resume</Button>{d.blockedReason.includes("older run did not retain")&&<p>This earlier run has no saved checkpoint; resuming will restart planning.</p>}</> : <p>Resolve the issue described above, then send <code>/retry</code> in Conversation.</p>}</section>}
       <Tabs value={tab} onValueChange={setTab}><TabsList aria-label="Ticket views" className="grid w-full grid-cols-3">

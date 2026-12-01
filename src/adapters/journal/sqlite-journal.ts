@@ -331,7 +331,7 @@ export class Store {
     return this.db.prepare("SELECT coalesce(max(id),0) AS n FROM events").get().n;
   }
   reviewSignalRevision() {
-    return Number(this.db.prepare("SELECT coalesce(max(id),0) AS revision FROM events WHERE kind='dashboard-review'").get().revision);
+    return Number(this.db.prepare("SELECT coalesce(max(id),0) AS revision FROM events WHERE kind IN ('dashboard-review','ticket-comment-approval')").get().revision);
   }
   unexported(ceiling) {
     return this.db

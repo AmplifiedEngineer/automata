@@ -137,6 +137,7 @@ function detail(store, j, c) {
     questions: Object.values(j.waiting ?? {}),
     approval: j.op?.phase === "approval" ? j.op.plan?.report : null,
     dashboardReview: j.op?.dashboardReview ?? null,
+    pendingTicketComment: j.pendingTicketComment ?? null,
     planMarkdown: j.op?.plan ? planMarkdown(j.key, j.op.plan, "draft") : null,
     retryAt: j.errors ? j.retryAfter : null,
     blockedReason: j.blockedReason ?? null,
@@ -254,6 +255,27 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
         if (input.action !== "approve" && !input.comment?.trim()) return send(400, { error: "Add a comment for this decision" });
         j.op.dashboardReview = { action: input.action, comment: input.comment?.trim() };
         store.save(j, "dashboard-review", { action: input.action, comment: input.comment?.trim() ?? "" });
+        return send(200, { saved: true });
+      }
+      const commentApprovalRoute = url.pathname.match(/^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)\/comment-approval$/);
+      if (req.method === "POST" && commentApprovalRoute) {
+        const j = store.job(commentApprovalRoute[1]);
+        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser()) return send(404, { error: "Unknown ticket" });
+        if (req.headers.origin !== "http://" + host || req.headers["content-type"]?.split(";")[0] !== "application/json") return send(403, { error: "Same-origin JSON required" });
+        let body = "";
+        for await (const chunk of req) { body += chunk; if (body.length > 1000) return send(413, { error: "Approval request is too large" }); }
+        let input;
+        try { input = z.strictObject({ id: z.uuid(), decision: z.enum(["approve", "reject"]) }).parse(JSON.parse(body)); }
+        catch { return send(400, { error: "Invalid ticket comment decision" }); }
+        const pending = j.pendingTicketComment;
+        if (!pending || pending.action !== "Post comment to ticket" || pending.id !== input.id) return send(409, { error: "This ticket comment is no longer awaiting approval" });
+        if (input.decision === "approve") j.approvedTicketComment = pending.id;
+        else {
+          j.rejectedTicketComment = pending.fingerprint;
+          delete j.pendingTicketComment;
+          delete j.approvedTicketComment;
+        }
+        store.save(j, "ticket-comment-approval", { decision: input.decision, id: input.id });
         return send(200, { saved: true });
       }
       const route = url.pathname.match(

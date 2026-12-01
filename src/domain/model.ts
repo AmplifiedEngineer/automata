@@ -113,6 +113,12 @@ export interface Delivery {
   attemptedAt?: number;
   sent?: boolean;
 }
+export interface PendingExternalAction {
+  id: string;
+  action: string;
+  details: string;
+  fingerprint: string;
+}
 export interface WorkstreamState {
   key: string;
   project: string;
@@ -140,6 +146,9 @@ export interface WorkstreamState {
   directionThrough?: number;
   waiting?: Record<string, string>;
   deliveries?: Record<string, Delivery>;
+  pendingTicketComment?: PendingExternalAction;
+  approvedTicketComment?: string;
+  rejectedTicketComment?: string;
   ciRuns?: Record<string, number>;
   terminal?: string;
   paused?: boolean;

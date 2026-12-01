@@ -57,6 +57,27 @@ export class Engine {
   save(j: WorkstreamState, k: string, d?: unknown) {
     this.journal.save(j, k, d);
   }
+  ticketCommentApproved(j: WorkstreamState, body: string) {
+    const fingerprint = digest([j.key, body]);
+    if (j.rejectedTicketComment === fingerprint) return false;
+    const pending = j.pendingTicketComment;
+    if (pending?.fingerprint === fingerprint) {
+      if (j.approvedTicketComment !== pending.id) return false;
+      delete j.pendingTicketComment;
+      delete j.approvedTicketComment;
+      this.save(j, "ticket-comment-approved", { id: pending.id });
+      return true;
+    }
+    j.pendingTicketComment = {
+      id: crypto.randomUUID(),
+      action: "Post comment to ticket",
+      details: body,
+      fingerprint,
+    };
+    delete j.approvedTicketComment;
+    this.save(j, "ticket-comment-awaiting-approval", { id: j.pendingTicketComment.id });
+    return false;
+  }
   async snapshot(j: WorkstreamState) {
     const i = await this.tracker.issue(j.key);
     if (i.url) j.url = i.url;
@@ -235,6 +256,7 @@ export class Engine {
     if (delivery.attemptedAt && Date.now() - delivery.attemptedAt < 60000)
       throw Error("Waiting for comment acknowledgement");
     if (this.interrupted(j, j.op?.phase === "receipt")) return false;
+    if (isIssue(target) && !this.ticketCommentApproved(j, delivery.body)) return false;
     delivery.attemptedAt = Date.now();
     this.save(j, "comment-sending", {
       channel: delivery.channel,
