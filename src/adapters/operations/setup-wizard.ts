@@ -11,6 +11,10 @@ const wizardInput = z.strictObject({
   stateDir: z.string().trim().min(1).default("./var/jira"),
   liamBinary: z.string().trim().min(1).optional(),
   container: z.enum(["docker", "podman"]).default("podman"),
+  agentExecution: z.enum(["container", "host"]).default("container"),
+  agentImage: z.string().trim().min(1).default("ae-workbench-agent:1"),
+  agentContainerMemory: z.string().regex(/^\d+[mMgG]$/).default("4g"),
+  agentContainerCpus: z.coerce.number().positive().max(16).default(2),
   dashboardPort: z.coerce.number().int().min(1).max(65535).default(4781),
   tracker: z.enum(["jira", "linear", "github"]),
   trackerUrl: z.string().trim().optional(),
@@ -97,6 +101,10 @@ function definitions(input: z.infer<typeof wizardInput>) {
     stateDir: input.stateDir,
     ...(input.liamBinary ? { liamBinary: input.liamBinary } : {}),
     container: input.container,
+    agentExecution: input.agentExecution,
+    agentImage: input.agentImage,
+    agentContainerMemory: input.agentContainerMemory,
+    agentContainerCpus: input.agentContainerCpus,
     dashboardPort: input.dashboardPort,
   }, "bootstrap configuration");
   return { boot, tenant };
@@ -141,6 +149,9 @@ function setupEnv(tracker: string) {
     "# Private credentials loaded by Bun from this file. Keep permissions restricted.",
     ...(tracker === "jira" ? ["# Jira authentication is handled by TWG CLI or ACLI; no Jira API token is stored."] : []),
     ...(tracker === "linear" ? ["LINEAR_API_KEY="] : []),
+    "# Containerized agents need a provider API key. Add the keys for selected providers.",
+    "OPENAI_API_KEY=",
+    "ANTHROPIC_API_KEY=",
     "# Optional when registryUrl points to a hosted Turso database.",
     "TURSO_AUTH_TOKEN=",
     "",
@@ -183,6 +194,10 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
       stateDir: boot.stateDir,
       ...(boot.liamBinary ? { liamBinary: boot.liamBinary } : {}),
       container: boot.container,
+      agentExecution: boot.agentExecution,
+      agentImage: boot.agentImage,
+      agentContainerMemory: boot.agentContainerMemory,
+      agentContainerCpus: boot.agentContainerCpus,
       dashboardPort: boot.dashboardPort,
       tracker: config.tracker.type,
       ...(config.tracker.type === "jira" ? { trackerUrl: config.tracker.url } : {}),
@@ -328,5 +343,5 @@ export async function runSetupWizard(configPath: string) {
   catch { /* The URL remains available for manual opening. */ }
   try { await completed; }
   finally { server.stop(true); }
-  console.log("Setup saved. Add any required credentials to .env, authenticate the selected CLIs, then run `npm start` again.");
+  console.log("Setup saved. Add any required credentials to .env, then run `npm start` again.");
 }

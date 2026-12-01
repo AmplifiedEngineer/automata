@@ -2,6 +2,7 @@ import type { CodingProvider } from "../../application/ports/workflow.ts";
 import type { ProviderName } from "../../domain/model.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { match } from "ts-pattern";
 import { command, interactiveCommand, workerEnv } from "../runtime/process.ts";
@@ -158,3 +159,19 @@ export const agentProvider = (name: ProviderName): CodingProvider =>
     .with("codex", () => new CodexCli())
     .with("claude", () => new ClaudeCodeCli())
     .exhaustive();
+
+export function containerAgentCommand(runtime: string, image: string, provider: ProviderName, stage: keyof import("../../application/ports/workflow.ts").Stages, cwd: string, tmp: string, uid: number, gid: number, memory = "4g", cpus = 2, images: string[] = []) {
+  const name = "ae-workbench-" + randomUUID();
+  const providerEnv = provider === "claude"
+    ? ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]
+    : ["OPENAI_API_KEY"];
+  const args = ["run", "--rm", "--name", name, "--label=ae-workbench=true", "--network=bridge", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=512", "--memory=" + memory, "--cpus=" + cpus];
+  if (runtime === "podman") args.push("--userns=keep-id");
+  args.push("--user=" + uid + ":" + gid, "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777", "-e", "HOME=/tmp", "-v", cwd + ":/workspace:" + (stage === "implement" ? "rw" : "ro"), "-v", tmp + ":/task:ro");
+  for (const key of providerEnv) if (process.env[key]) args.push("-e", key);
+  const imageArgs = images.map((path) => "--image /task/" + path.split("/").pop()).join(" ");
+  args.push("--entrypoint", "sh", image, "-lc", provider === "codex"
+    ? "codex exec --search --ignore-user-config --ephemeral --skip-git-repo-check -c developer_instructions=\"$(cat /task/system.txt)\" -s danger-full-access -C /workspace " + imageArgs + " --output-schema /task/schema.json -o /tmp/result.json - < /task/prompt.txt && cat /tmp/result.json"
+    : "node /opt/ae-workbench/run-claude.mjs /task/request.json");
+  return { bin: runtime, args, name };
+}

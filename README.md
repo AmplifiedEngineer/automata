@@ -6,7 +6,7 @@ A local TypeScript service that delivers an assigned issue to a GitHub pull requ
 
 Bun is the required JavaScript runtime and package manager; `bun.lock` is committed, and `bun install --frozen-lockfile` installs the locked dependencies. The project pins Bun 1.4.5 in `mise.toml` and `package.json`. With mise, run `mise install`; use `mise exec -- bun …` or initialise mise in your shell so its shims precede Homebrew in `PATH`. Otherwise, `which bun` can continue to resolve to Homebrew.
 
-Install Git, GitHub CLI, TWG CLI (recommended for Jira), ACLI (Jira fallback), Podman or Docker, and the coding CLI(s) you plan to use. Start the container runtime, then run:
+Install Git, GitHub CLI, TWG CLI (recommended for Jira), ACLI (Jira fallback), and Podman or Docker. Container mode builds a local `ae-workbench-agent:1` image and needs an API key for each configured provider. Add `OPENAI_API_KEY` for Codex and `ANTHROPIC_API_KEY` for Claude Code to `.env`. Set `agentExecution` to `host` in `config.json` to use host-installed CLI tools and logins. Start the container runtime, then run:
 
 ```sh
 bun install --frozen-lockfile
@@ -14,8 +14,6 @@ gh auth login --hostname github.com
 gh auth setup-git --hostname github.com
 twg login
 # Optional Jira fallback: acli jira auth login --web
-codex login
-# or: claude auth login
 npm start
 ```
 
@@ -25,7 +23,7 @@ Stop the worker and dashboard before reconfiguring. Run `npm run setup` to repla
 
 The setup wizard also lets you limit parallel verification containers independently of agent workstreams. Checks each use a container capped at 4 GiB; leave the limit at one on smaller hosts.
 
-Set a Git author name and email. The worker automatically pulls each configured verification image through Docker or Podman when it is not already available locally; the first start therefore needs registry access and may take several minutes. If Claude Code is selected and not signed in, an interactive `npm start` runs `claude auth login` and opens the browser for your Claude subscription. For a background service without a terminal, sign in first with `claude auth login`; the worker then reports a clear attention state and resumes checks after login. Jira uses the authenticated TWG CLI first and falls back to authenticated ACLI when TWG is unavailable or unauthenticated; Jira API credentials are not stored by the harness. For Linear, `.env` needs `LINEAR_API_KEY`. Then install and check the supervisors:
+Set a Git author name and email. The worker automatically builds the configured agent image and pulls each verification image through Docker or Podman when needed. The first start needs registry access and may take several minutes. Container mode uses provider API keys from `.env`. Host mode uses CLI login state. Jira uses the authenticated TWG CLI first and falls back to authenticated ACLI when TWG is unavailable or unauthenticated. Jira API credentials are not stored by the harness. For Linear, `.env` needs `LINEAR_API_KEY`. Then install and check the supervisors:
 
 ```sh
 bun src/cli.ts doctor
@@ -150,7 +148,7 @@ The harness commits locally, archives the exact SHA and runs the configured comm
 
 For projects with package dependencies, pre-build an image with the package manager and an offline cache for the target lockfile. For a Bun project, bake Bun and its cache into the image, install from the committed `bun.lock` in frozen mode, then run build, lint and test. Pin production verification images by digest and refresh the cache when dependencies change. For a Rust project, supply Rust, the locked crate dependencies and a suitable offline Cargo configuration. Tests that require network services need a project-specific runner extension.
 
-Codex uses workspace-write sandboxing for implementation and read-only sandboxing for planning, self-review and Q&A. Public documentation research uses the selected CLI’s search tools and instructs the worker to search only generic public API terms. Claude Code uses a stage-specific tool list. Implementation enables Read, Glob, Grep, Edit, Write, WebSearch and WebFetch. The harness supplies the diff for review and runs checks independently. The model provider receives task context including code and review data. Run under a dedicated OS account for the managed repositories. Local Codex read access and Git hooks or credential helpers follow the host environment. The verification container isolates check execution only.
+Agent stages run in short lived containers from `support/agent-runtime/Dockerfile`. Claude runs through Anthropic's Agent SDK with structured results and streaming events. Codex runs through its CLI. Planning, review, writing and Q&A mount a private clone of the active worktree read-only. Implementation can write to its private clone. The harness applies only the resulting patch to the ticket worktree. Task files mount read-only. Containers have a read-only root, dropped Linux capabilities, no-new-privileges, process, memory and CPU limits, and no engine socket or host home mount. The provider API key enters the container as an environment variable. Agent containers need network access to provider APIs. Treat prompt injection as a risk because code running in the agent container can read the provider key and use the container network. Use a dedicated API key with limited spend. Set `agentExecution` to `host` to use installed CLIs and their local login state. `bun run dev` starts the harness dashboard and worker logs. `bun src/cli.ts containers` lists harness containers. Use `containers inspect ID`, `containers logs ID` and `containers stop ID` to manage a harness container.
 
 ## Ask questions and inspect memory
 

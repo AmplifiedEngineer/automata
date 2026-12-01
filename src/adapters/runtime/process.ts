@@ -27,6 +27,7 @@ export function command(
     allow = [0],
     sensitive = false,
     max = 16 * 1024 * 1024,
+    onOutput,
   }: {
     cwd?: string;
     input?: string;
@@ -35,6 +36,7 @@ export function command(
     allow?: number[];
     max?: number;
     sensitive?: boolean;
+    onOutput?: (stream: "stdout" | "stderr", chunk: string) => void;
   } = {},
 ): Promise<{ out: string; err: string; code: number }> {
   return new Promise((ok, fail) => {
@@ -59,10 +61,12 @@ export function command(
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (d) => {
       stdout += d;
+      onOutput?.("stdout", d);
       if (stdout.length > max) stop(bin + " output limit");
     });
     child.stderr.on("data", (d) => {
       stderr = limited(stderr + d);
+      onOutput?.("stderr", d);
     });
     child.once("error", (e) => {
       children.delete(child);

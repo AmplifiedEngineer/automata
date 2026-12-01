@@ -45,7 +45,7 @@ async function main() {
   process.umask(0o077);
   if (cmd === "help") {
     console.log(
-      "Commands: setup, service install|start|stop|restart|status|uninstall, config import FILE, runner serve|dispatch OWNER/REPO REF TASK, run, dev, once, web, status, doctor, history TICKET, ask TICKET QUESTION, start|pause|resume|stop|retry TICKET, context|request TICKET TEXT",
+      "Commands: setup, service install|start|stop|restart|status|uninstall, config import FILE, containers [inspect|logs|stop ID], runner serve|dispatch OWNER/REPO REF TASK, run, dev, once, web, status, doctor, history TICKET, ask TICKET QUESTION, start|pause|resume|stop|retry TICKET, context|request TICKET TEXT",
     );
     return;
   }
@@ -69,6 +69,7 @@ async function main() {
     "request",
     "retry",
     "runner",
+    "containers",
   ]).parse(cmd);
   const path = process.env.AE_CONFIG ?? "config.json";
   const configExists = async () => { try { await access(path); return true; } catch (error) { if (error.code === "ENOENT") return false; throw error; } };
@@ -95,6 +96,22 @@ async function main() {
     throw error;
   }
   await mkdir(c.stateDir, { recursive: true, mode: 0o700 });
+  if (cmd === "containers") {
+    const { command } = await import("./adapters/runtime/process.ts");
+    if (["stop", "inspect", "logs"].includes(key)) {
+      if (words.length !== 1) throw Error("Use containers stop CONTAINER_ID");
+      const owner = await command(c.container, ["inspect", "--format", "{{index .Config.Labels \"ae-workbench\"}}", words[0]], { timeout: 15000 });
+      if (owner.out !== "true") throw Error("That container is not managed by this harness.");
+      const args = key === "stop" ? ["stop", words[0]] : key === "logs" ? ["logs", "--tail", "200", words[0]] : ["inspect", "--format", "{{.Id}} {{.State.Status}} {{.Config.Image}} {{json .Config.Labels}}", words[0]];
+      const result = await command(c.container, args, { timeout: 30000 });
+      console.log(result.out);
+    } else {
+      if (key !== undefined || words.length) throw Error("Use containers, containers inspect ID, containers logs ID, or containers stop ID");
+      const result = await command(c.container, ["ps", "--all", "--filter", "label=ae-workbench=true"], { timeout: 30000 });
+      console.log(result.out);
+    }
+    return;
+  }
   const store = new Store(c.stateDir),
     memory = new ResilientMemory(new Liam(c), new LocalJournalMemory(store));
   const telemetry = tracing();
