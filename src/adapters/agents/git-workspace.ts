@@ -120,6 +120,7 @@ export class Worker implements Workspace {
   repoLocks: Map<string, Promise<unknown>>;
   project: AsyncLocalStorage<string>;
   ticket = new AsyncLocalStorage<string>();
+  outputRun = new AsyncLocalStorage<number>();
   history?: Store;
   telemetry?: ReturnType<typeof tracing>;
   checkSlots: Semaphore;
@@ -223,7 +224,8 @@ export class Worker implements Workspace {
         "pwd", "git status --short", "git diff --check", "git diff --stat", "bun run build", "bun run typecheck",
         ...(project?.checks ?? []).map((argv) => argv.every((part) => /^[A-Za-z0-9_./:@=,+-]+$/.test(part)) ? argv.join(" ") : "").filter(Boolean),
       ] : [];
-      const result = await this.invoke(stage, cwd, data, provider, instructions, Math.min(budgetMs, remaining), allowedCommands);
+      const runAgent = () => this.invoke(stage, cwd, data, provider, instructions, Math.min(budgetMs, remaining), allowedCommands);
+      const result = id ? await this.outputRun.run(id, runAgent) : await runAgent();
       if (id) this.history.endRun(id, "completed", result);
       span?.setStatus({ code: 1 });
       return result;
@@ -305,6 +307,7 @@ export class Worker implements Workspace {
     await chmod(isolatedWorktree, 0o755);
     const { bin, args, name: containerName } = containerAgentCommand(this.c.container, this.c.agentImage, name, input.stage, isolatedWorktree, tmp, process.getuid?.() ?? 1000, process.getgid?.() ?? 1000, this.c.agentContainerMemory, this.c.agentContainerCpus, input.images ?? []);
     const env = name === "claude" ? workerEnv("claude") : workerEnv("codex");
+    let streamBuffer = "";
     let out: string;
     try {
       out = (await command(bin, args, {
@@ -312,6 +315,20 @@ export class Worker implements Workspace {
         env,
         timeout: input.timeout ?? 20 * 60 * 1000,
         max: 16 * 1024 * 1024,
+        onOutput: (stream, chunk) => {
+          if (name !== "claude" || stream !== "stderr") return;
+          const lines = (streamBuffer + chunk).split("\n");
+          streamBuffer = lines.pop() ?? "";
+          for (const line of lines.filter(Boolean)) {
+            try {
+              const event = JSON.parse(line);
+              if (event.type === "text" && typeof event.text === "string") {
+                const runId = this.outputRun.getStore();
+                if (runId) this.history?.appendRunOutput(runId, event.text);
+              }
+            } catch { /* Wait for a complete event line. */ }
+          }
+        },
       })).out;
     } finally {
       await command(this.c.container, ["rm", "-f", containerName], { allow: [0, 1, 125], timeout: 15000 }).catch(() => {});

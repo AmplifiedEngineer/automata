@@ -86,6 +86,8 @@ const detail = job.extend({messages:z.array(queuedMessage),
       outcome: z.string().nullable(),
       budgetMs: z.number().nullable(),
       output: z.unknown().nullable(),
+      stream: z.string(),
+      streamUpdated: z.number().nullable(),
       skillTrace: z.object({ skills: z.array(z.string()), guides: z.array(z.string()) }),
     }),
   ),
@@ -354,7 +356,10 @@ function Inspector({ ticket, expanded }: { ticket: string; expanded: boolean }) 
         <div className="space-y-3 p-3 font-mono text-xs leading-relaxed"><p className="text-zinc-400">$ agent run #{run.id} · started {clock(run.started)}</p>
         <section aria-label={run.stage==='implement'?'Build metrics':'Agent run metrics'} className="space-y-2 rounded border border-zinc-700 bg-black/20 p-2"><div className="grid grid-cols-2 gap-2 sm:grid-cols-3"><div><span className="block text-zinc-500">Elapsed</span><strong>{elapsed(runtime)}</strong></div><div><span className="block text-zinc-500">Stage budget</span><strong>{budget?elapsed(budget):'Not recorded'}</strong></div><div><span className="block text-zinc-500">Response size</span><strong>{responseBytes==null?'Pending':`${responseBytes.toLocaleString()} bytes`}</strong></div></div>{budget>0&&<div role="progressbar" aria-label="Stage budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={budgetPercent} className="h-1 overflow-hidden rounded bg-zinc-700"><div className={`h-full bg-lime-400 ${run.ended==null?'motion-safe:animate-pulse':''}`} style={{width:budgetPercent+'%'}}/></div>}</section>
         {run.skillTrace.skills.length>0&&<details className="rounded border border-zinc-700"><summary className="cursor-pointer px-2 py-1.5 text-zinc-300">$ skills and guides supplied ({run.skillTrace.skills.length} skills, {run.skillTrace.guides.length} guides)</summary><div className="grid gap-3 border-t border-zinc-700 p-2 sm:grid-cols-2"><div><h4 className="text-zinc-400">Skills</h4><ul className="mt-1 list-inside list-disc">{run.skillTrace.skills.map(skill=><li className="break-all" key={skill}>{skill}</li>)}</ul></div><div><h4 className="text-zinc-400">Guides</h4><ul className="mt-1 list-inside list-disc">{run.skillTrace.guides.map(guide=><li className="break-all" key={guide}>{guide}</li>)}</ul></div></div></details>}
-        {run.ended==null?<p role="status" aria-live="polite" className="text-amber-300">Agent process is running. Streaming output is not available for this run.</p>:run.output==null?<p className="text-zinc-400">No structured output was saved for this run.</p>:<div><p className="mb-1 text-emerald-300">$ agent response</p><pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-700 bg-black/30 p-3 text-zinc-100">{JSON.stringify(run.output,null,2)}</pre></div>}
+        {run.stream&&<div><p className="mb-1 text-sky-300">$ live agent output</p><pre aria-live="polite" className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-700 bg-black/30 p-3 text-zinc-100">{run.stream}</pre></div>}
+        {run.ended==null&&!run.stream&&<p role="status" aria-live="polite" className="text-amber-300">Agent process is running. Waiting for output.</p>}
+        {run.ended!=null&&run.output==null&&!run.stream&&<p className="text-zinc-400">No output was captured for this run.</p>}
+        {run.output!=null&&<div><p className="mb-1 text-emerald-300">$ structured agent response</p><pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-700 bg-black/30 p-3 text-zinc-100">{JSON.stringify(run.output,null,2)}</pre></div>}
         </div></article>})}</section>}
       </TabsContent></Tabs>
     </aside>

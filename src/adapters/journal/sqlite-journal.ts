@@ -58,6 +58,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,question TEXT NOT NULL,answer TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP);
       CREATE INDEX IF NOT EXISTS chat_by_ticket ON chat(ticket,id);
       CREATE TABLE IF NOT EXISTS agent_runs(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,stage TEXT NOT NULL,provider TEXT NOT NULL,started INTEGER NOT NULL,ended INTEGER,outcome TEXT,manifest TEXT,budget_ms INTEGER,output TEXT);
+      CREATE TABLE IF NOT EXISTS agent_streams(run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id) ON DELETE CASCADE, text TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS runs_by_ticket ON agent_runs(ticket,id);
       CREATE TABLE IF NOT EXISTS runtime (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS work_control (id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL DEFAULT 'running');
@@ -270,10 +271,14 @@ export class Store {
       .prepare("UPDATE agent_runs SET ended=?,outcome=?,output=? WHERE id=?")
       .run(Date.now(), outcome, output === undefined ? null : JSON.stringify(output), id);
   }
+  appendRunOutput(id: number, chunk: string) {
+    this.db.prepare("INSERT INTO agent_streams(run_id,text,updated) VALUES(?,?,?) ON CONFLICT(run_id) DO UPDATE SET text=substr(agent_streams.text || excluded.text,-200000),updated=excluded.updated")
+      .run(id, chunk, Date.now());
+  }
   runs(ticket: string) {
     return this.db
       .prepare(
-        "SELECT id,stage,provider,started,ended,outcome,manifest,budget_ms,output FROM agent_runs WHERE ticket=? ORDER BY id DESC LIMIT 100",
+        "SELECT r.id,r.stage,r.provider,r.started,r.ended,r.outcome,r.manifest,r.budget_ms,r.output,s.text AS stream,s.updated AS stream_updated FROM agent_runs r LEFT JOIN agent_streams s ON s.run_id=r.id WHERE r.ticket=? ORDER BY r.id DESC LIMIT 100",
       )
       .all(ticket)
       .map((row) => {
@@ -282,6 +287,8 @@ export class Store {
           ...row,
           budgetMs: row.budget_ms == null ? null : Number(row.budget_ms),
           output: row.output == null ? null : JSON.parse(String(row.output)),
+          stream: row.stream == null ? "" : String(row.stream),
+          streamUpdated: row.stream_updated == null ? null : Number(row.stream_updated),
           skillTrace: { skills: manifest?.skills ?? [], guides: manifest?.guides ?? [] },
         };
       });
