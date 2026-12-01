@@ -1,5 +1,5 @@
-import {message} from '../journal/message-schema.ts';
-import {Database as DatabaseSync} from 'bun:sqlite';
+import { message } from "../journal/message-schema.ts";
+import { Database as DatabaseSync } from "bun:sqlite";
 import type { AddressInfo } from "node:net";
 import { controlWorkstream } from "../../application/control.ts";
 import { controlCommand, question as askRequest } from "./message-schema.ts";
@@ -12,23 +12,37 @@ import { match } from "ts-pattern";
 import { z } from "zod";
 import { STALE_MS } from "./daemon.ts";
 import { planMarkdown } from "../../domain/plan-markdown.ts";
+import { readSetupConfiguration, updateSetupConfiguration } from "./setup-wizard.ts";
 
 const root = fileURLToPath(new URL("../../../dist/", import.meta.url));
 const allowedFile = /^\/(?:index\.html|assets\/[\w.-]+\.(?:js|css))$/;
 const mime = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html" };
 const globalModeCommand = z.strictObject({ mode: z.enum(["running", "paused", "stopped"]) });
-const queueOrderCommand = z.strictObject({ keys: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/)).max(500) });
-const layoutPreferenceCommand = z.strictObject({ contentWidth: z.enum(["centered", "full"]) });
+const queueOrderCommand = z.strictObject({
+  keys: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/)).max(500),
+});
+const layoutPreferenceCommand = z
+  .strictObject({
+    contentWidth: z.enum(["centered", "full"]).optional(),
+    drawerSide: z.enum(["left", "right"]).optional(),
+  })
+  .refine((value) => value.contentWidth !== undefined || value.drawerSide !== undefined);
 function brief(j, config, operatorControl, runtime = { queued: [], active: [] }) {
   const waiting = Object.keys(j.waiting ?? {}).length;
   const workflow = config.projects[j.project]?.jiraWorkflow;
   const stage = match(j)
-    .when((v) => v.handedOff && v.trackerStatus !== workflow?.trigger, () => "done")
+    .when(
+      (v) => v.handedOff && v.trackerStatus !== workflow?.trigger,
+      () => "done",
+    )
     .when(
       (v) => !!v.terminal,
       () => "closed",
     )
-    .when((v) => !!v.completed, () => "done")
+    .when(
+      (v) => !!v.completed,
+      () => "done",
+    )
     .when(
       (v) => !!v.blocked,
       () => "blocked",
@@ -61,8 +75,14 @@ function brief(j, config, operatorControl, runtime = { queued: [], active: [] })
       (v) => !!v.pr,
       () => "review",
     )
-    .when((v) => runtime.queued?.includes(v.key), () => "queued")
-    .when((v) => runtime.active?.includes(v.key) || v.claimed, () => "running")
+    .when(
+      (v) => runtime.queued?.includes(v.key),
+      () => "queued",
+    )
+    .when(
+      (v) => runtime.active?.includes(v.key) || v.claimed,
+      () => "running",
+    )
     .otherwise(() => "queued");
   return {
     key: j.key,
@@ -70,7 +90,9 @@ function brief(j, config, operatorControl, runtime = { queued: [], active: [] })
     repo: j.repo,
     stage,
     trackerStatus: j.trackerStatus ?? null,
-    trackerEligible: workflow ? [workflow.trigger, workflow.working, workflow.input].includes(j.trackerStatus) : undefined,
+    trackerEligible: workflow
+      ? [workflow.trigger, workflow.working, workflow.input].includes(j.trackerStatus)
+      : undefined,
     checkpoint: j.op?.phase ?? null,
     assignedToMe: j.assignedToMe !== false,
     queuePriority: j.queuePriority ?? null,
@@ -78,7 +100,9 @@ function brief(j, config, operatorControl, runtime = { queued: [], active: [] })
     stopped: operatorControl.stopped,
     issueUrl:
       j.url ?? (config.tracker?.type === "jira" ? config.jiraUrl + "/browse/" + j.key : null),
-    pr: j.pr ? { number: j.pr, url: "https://" + config.githubHost + "/" + j.repo + "/pull/" + j.pr } : null,
+    pr: j.pr
+      ? { number: j.pr, url: "https://" + config.githubHost + "/" + j.repo + "/pull/" + j.pr }
+      : null,
   };
 }
 function health(store) {
@@ -98,11 +122,11 @@ function detail(store, j, c) {
         id: e.id,
         at: e.at.replace(" ", "T") + "Z",
         kind: e.kind,
-        command: e.kind === "command" ? d.command ?? "Command" : null,
-        exitCode: e.kind === "command" ? d.exitCode ?? null : null,
-        stdout: e.kind === "command" ? d.stdout ?? "" : null,
-        stderr: e.kind === "command" ? d.stderr ?? "" : null,
-        cwd: e.kind === "command" ? d.cwd ?? null : null,
+        command: e.kind === "command" ? (d.command ?? "Command") : null,
+        exitCode: e.kind === "command" ? (d.exitCode ?? null) : null,
+        stdout: e.kind === "command" ? (d.stdout ?? "") : null,
+        stderr: e.kind === "command" ? (d.stderr ?? "") : null,
+        cwd: e.kind === "command" ? (d.cwd ?? null) : null,
         detail:
           {
             error: d.message,
@@ -122,9 +146,14 @@ function detail(store, j, c) {
   const control = store.control(j.key);
   return {
     ...brief(j, c, control, health(store)),
-    conversation: store.conversation(j.key).filter(t=>Number(t.id)>0),messages:store.messages(j.key),
+    conversation: store.conversation(j.key).filter((t) => Number(t.id) > 0),
+    messages: store.messages(j.key),
     agentRuns: store.runs(j.key),
-    runBudgets: { stageSeconds: c.stageBudgetSeconds, totalSeconds: c.runBudgetSeconds, extraSeconds: j.runBudgetExtensionSeconds ?? j.op?.runBudgetExtensionSeconds ?? 0 },
+    runBudgets: {
+      stageSeconds: c.stageBudgetSeconds,
+      totalSeconds: c.runBudgetSeconds,
+      extraSeconds: j.runBudgetExtensionSeconds ?? j.op?.runBudgetExtensionSeconds ?? 0,
+    },
     acceptanceEvidence: j.op?.checks?.evidence ?? [],
     changedPaths: j.changedPaths ?? [],
     latestLesson: store.latestLesson(j.key),
@@ -144,22 +173,50 @@ function detail(store, j, c) {
     events,
   };
 }
-export async function openDashboard({ store, c, askTicket }, port: number = c.dashboardPort) {
-  let busy = false,closed=false,draining:Promise<void>|undefined;
-  function pump(){
-    if(closed||draining||!store.nextQuestion())return;
-    draining=(async()=>{
-      const lock=new DatabaseSync(join(c.stateDir,'conversation-lock.sqlite'));
-      try{
-        try{lock.exec('BEGIN EXCLUSIVE');}catch{return;}
-        while(!closed){
-          const m=store.nextQuestion();if(!m)break;
-          store.db.prepare("UPDATE inbox SET status='processing' WHERE id=?").run(m.id);
-          try{const answer=await askTicket(m.ticket,m.text||'Explain the attached files.',Number(m.id));store.finishQuestion(m.id,answer,true);}
-          catch{store.finishQuestion(m.id,'Could not answer. Check the provider and Liam, then send again.',false);}
+export async function openDashboard(
+  { store, c, askTicket, configPath },
+  port: number = c.dashboardPort,
+) {
+  let busy = false,
+    closed = false,
+    draining: Promise<void> | undefined;
+  function pump() {
+    if (closed || draining || !store.nextQuestion()) return;
+    draining = (async () => {
+      const lock = new DatabaseSync(join(c.stateDir, "conversation-lock.sqlite"));
+      try {
+        try {
+          lock.exec("BEGIN EXCLUSIVE");
+        } catch {
+          return;
         }
-      }finally{lock.close();}
-    })().catch(e=>console.error(e.message)).finally(()=>{draining=undefined;});
+        while (!closed) {
+          const m = store.nextQuestion();
+          if (!m) break;
+          store.db.prepare("UPDATE inbox SET status='processing' WHERE id=?").run(m.id);
+          try {
+            const answer = await askTicket(
+              m.ticket,
+              m.text || "Explain the attached files.",
+              Number(m.id),
+            );
+            store.finishQuestion(m.id, answer, true);
+          } catch {
+            store.finishQuestion(
+              m.id,
+              "Could not answer. Check the provider and Liam, then send again.",
+              false,
+            );
+          }
+        }
+      } finally {
+        lock.close();
+      }
+    })()
+      .catch((e) => console.error(e.message))
+      .finally(() => {
+        draining = undefined;
+      });
   }
   const server = createServer(async (req, res) => {
     const send = (code, data, type = "application/json") => {
@@ -190,14 +247,69 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
           tracker: c.tracker.type,
           activeStatus: c.status,
           globalMode: store.workMode(),
-          preferences: { contentWidth: store.preference("dashboard.contentWidth") ?? "centered" },
-          jobs: store.jobs().filter((j) => !!trackerUser && j.assignedToMe === true && j.trackedBy === trackerUser).map((j) => brief(j, c, store.control(j.key), health(store))),
+          preferences: {
+            contentWidth: store.preference("dashboard.contentWidth") ?? "centered",
+            drawerSide: store.preference("dashboard.drawerSide") ?? "right",
+          },
+          jobs: store
+            .jobs()
+            .filter((j) => !!trackerUser && j.assignedToMe === true && j.trackedBy === trackerUser)
+            .map((j) => brief(j, c, store.control(j.key), health(store))),
         });
       }
       if (req.method === "GET" && url.pathname === "/api/worker-output")
         return send(200, { ...store.workerOutput(), status: health(store).status });
-      if (req.method === "POST" && ["/api/workstreams/control", "/api/queue/reorder", "/api/preferences/layout"].includes(url.pathname)) {
-        if (req.headers.origin !== "http://" + host || req.headers["content-type"]?.split(";")[0] !== "application/json")
+      if (req.method === "GET" && url.pathname === "/api/configuration")
+        return send(200, await readSetupConfiguration(configPath));
+      if (req.method === "POST" && url.pathname === "/api/configuration") {
+        if (
+          req.headers.origin !== "http://" + host ||
+          req.headers["content-type"]?.split(";")[0] !== "application/json"
+        )
+          return send(403, { error: "Same-origin JSON required" });
+        let body = "";
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 16000) return send(413, { error: "Configuration is too large" });
+        }
+        try {
+          const updated = await updateSetupConfiguration(configPath, JSON.parse(body));
+          return send(200, { saved: true, updated, restartRequired: true });
+        } catch (error) {
+          return send(400, { error: error.message ?? "Invalid configuration" });
+        }
+      }
+      if (req.method === "POST" && url.pathname === "/api/queue/remove") {
+        if (
+          req.headers.origin !== "http://" + host ||
+          req.headers["content-type"]?.split(";")[0] !== "application/json"
+        )
+          return send(403, { error: "Same-origin JSON required" });
+        let body = "";
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 1000) return send(413, { error: "Request is too large" });
+        }
+        try {
+          const { key } = z
+            .strictObject({ key: z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/) })
+            .parse(JSON.parse(body));
+          store.removeFromQueue(key);
+          return send(200, { saved: true });
+        } catch (error) {
+          return send(400, { error: error.message ?? "Invalid queue removal" });
+        }
+      }
+      if (
+        req.method === "POST" &&
+        ["/api/workstreams/control", "/api/queue/reorder", "/api/preferences/layout"].includes(
+          url.pathname,
+        )
+      ) {
+        if (
+          req.headers.origin !== "http://" + host ||
+          req.headers["content-type"]?.split(";")[0] !== "application/json"
+        )
           return send(403, { error: "Same-origin JSON required" });
         let body = "";
         for await (const chunk of req) {
@@ -207,7 +319,16 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
         if (url.pathname === "/api/preferences/layout") {
           try {
             const input = layoutPreferenceCommand.parse(JSON.parse(body));
-            return send(200, { contentWidth: store.setPreference("dashboard.contentWidth", input.contentWidth) });
+            return send(200, {
+              ...(input.contentWidth
+                ? {
+                    contentWidth: store.setPreference("dashboard.contentWidth", input.contentWidth),
+                  }
+                : {}),
+              ...(input.drawerSide
+                ? { drawerSide: store.setPreference("dashboard.drawerSide", input.drawerSide) }
+                : {}),
+            });
           } catch {
             return send(400, { error: "Invalid layout preference" });
           }
@@ -231,46 +352,106 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
       const budgetRoute = url.pathname.match(/^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)\/budget$/);
       if (req.method === "POST" && budgetRoute) {
         const j = store.job(budgetRoute[1]);
-        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser()) return send(404, { error: "Unknown ticket" });
-        if (req.headers.origin !== "http://" + host || req.headers["content-type"]?.split(";")[0] !== "application/json") return send(403, { error: "Same-origin JSON required" });
-        let body = ""; for await (const chunk of req) { body += chunk; if (body.length > 4000) return send(413, { error: "Request is too large" }); }
-        let seconds; try { seconds = z.object({ seconds: z.literal(1800) }).parse(JSON.parse(body)).seconds; } catch { return send(400, { error: "Budget extension must be 30 minutes" }); }
+        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser())
+          return send(404, { error: "Unknown ticket" });
+        if (
+          req.headers.origin !== "http://" + host ||
+          req.headers["content-type"]?.split(";")[0] !== "application/json"
+        )
+          return send(403, { error: "Same-origin JSON required" });
+        let body = "";
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 4000) return send(413, { error: "Request is too large" });
+        }
+        let seconds;
+        try {
+          seconds = z.object({ seconds: z.literal(1800) }).parse(JSON.parse(body)).seconds;
+        } catch {
+          return send(400, { error: "Budget extension must be 30 minutes" });
+        }
         j.runBudgetExtensionSeconds = (j.runBudgetExtensionSeconds ?? 0) + seconds;
         if (j.op) j.op.runBudgetExtensionSeconds = (j.op.runBudgetExtensionSeconds ?? 0) + seconds;
-        j.blocked = false; j.blockedReason = undefined; j.errors = 0; j.retryAfter = 0;
+        j.blocked = false;
+        j.blockedReason = undefined;
+        j.errors = 0;
+        j.retryAfter = 0;
         j.retryThrough = store.control(j.key).retryRevision;
-        store.save(j, "budget-extended", { addedSeconds: seconds, totalExtraSeconds: j.runBudgetExtensionSeconds });
+        store.save(j, "budget-extended", {
+          addedSeconds: seconds,
+          totalExtraSeconds: j.runBudgetExtensionSeconds,
+        });
         return send(200, { saved: true, extraSeconds: j.runBudgetExtensionSeconds });
       }
-      const reviewRoute = url.pathname.match(/^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)\/plan-review$/);
+      const reviewRoute = url.pathname.match(
+        /^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)\/plan-review$/,
+      );
       if (req.method === "POST" && reviewRoute) {
         const j = store.job(reviewRoute[1]);
-        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser()) return send(404, { error: "Unknown ticket" });
-        if (req.headers.origin !== "http://" + host || req.headers["content-type"]?.split(";")[0] !== "application/json") return send(403, { error: "Same-origin JSON required" });
+        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser())
+          return send(404, { error: "Unknown ticket" });
+        if (
+          req.headers.origin !== "http://" + host ||
+          req.headers["content-type"]?.split(";")[0] !== "application/json"
+        )
+          return send(403, { error: "Same-origin JSON required" });
         let body = "";
-        for await (const chunk of req) { body += chunk; if (body.length > 5000) return send(413, { error: "Review comment is too long" }); }
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 5000) return send(413, { error: "Review comment is too long" });
+        }
         let input;
-        try { input = z.strictObject({ action: z.enum(["approve", "request-changes", "reject"]), comment: z.string().max(4000).optional() }).parse(JSON.parse(body)); }
-        catch { return send(400, { error: "Invalid plan review" }); }
-        if (j.op?.phase !== "approval" || !j.op.plan) return send(409, { error: "This ticket has no plan awaiting review" });
-        if (j.op.dashboardReview) return send(409, { error: "A plan review decision is already queued" });
-        if (input.action !== "approve" && !input.comment?.trim()) return send(400, { error: "Add a comment for this decision" });
+        try {
+          input = z
+            .strictObject({
+              action: z.enum(["approve", "request-changes", "reject"]),
+              comment: z.string().max(4000).optional(),
+            })
+            .parse(JSON.parse(body));
+        } catch {
+          return send(400, { error: "Invalid plan review" });
+        }
+        if (j.op?.phase !== "approval" || !j.op.plan)
+          return send(409, { error: "This ticket has no plan awaiting review" });
+        if (j.op.dashboardReview)
+          return send(409, { error: "A plan review decision is already queued" });
+        if (input.action !== "approve" && !input.comment?.trim())
+          return send(400, { error: "Add a comment for this decision" });
         j.op.dashboardReview = { action: input.action, comment: input.comment?.trim() };
-        store.save(j, "dashboard-review", { action: input.action, comment: input.comment?.trim() ?? "" });
+        store.save(j, "dashboard-review", {
+          action: input.action,
+          comment: input.comment?.trim() ?? "",
+        });
         return send(200, { saved: true });
       }
-      const commentApprovalRoute = url.pathname.match(/^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)\/comment-approval$/);
+      const commentApprovalRoute = url.pathname.match(
+        /^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)\/comment-approval$/,
+      );
       if (req.method === "POST" && commentApprovalRoute) {
         const j = store.job(commentApprovalRoute[1]);
-        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser()) return send(404, { error: "Unknown ticket" });
-        if (req.headers.origin !== "http://" + host || req.headers["content-type"]?.split(";")[0] !== "application/json") return send(403, { error: "Same-origin JSON required" });
+        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser())
+          return send(404, { error: "Unknown ticket" });
+        if (
+          req.headers.origin !== "http://" + host ||
+          req.headers["content-type"]?.split(";")[0] !== "application/json"
+        )
+          return send(403, { error: "Same-origin JSON required" });
         let body = "";
-        for await (const chunk of req) { body += chunk; if (body.length > 1000) return send(413, { error: "Approval request is too large" }); }
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 1000) return send(413, { error: "Approval request is too large" });
+        }
         let input;
-        try { input = z.strictObject({ id: z.uuid(), decision: z.enum(["approve", "reject"]) }).parse(JSON.parse(body)); }
-        catch { return send(400, { error: "Invalid ticket comment decision" }); }
+        try {
+          input = z
+            .strictObject({ id: z.uuid(), decision: z.enum(["approve", "reject"]) })
+            .parse(JSON.parse(body));
+        } catch {
+          return send(400, { error: "Invalid ticket comment decision" });
+        }
         const pending = j.pendingTicketComment;
-        if (!pending || pending.action !== "Post comment to ticket" || pending.id !== input.id) return send(409, { error: "This ticket comment is no longer awaiting approval" });
+        if (!pending || pending.action !== "Post comment to ticket" || pending.id !== input.id)
+          return send(409, { error: "This ticket comment is no longer awaiting approval" });
         if (input.decision === "approve") j.approvedTicketComment = pending.id;
         else {
           j.rejectedTicketComment = pending.fingerprint;
@@ -285,7 +466,8 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
       );
       if (route) {
         const j = store.job(route[1]);
-        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser()) return send(404, { error: "Unknown ticket" });
+        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser())
+          return send(404, { error: "Unknown ticket" });
         if (req.method === "GET" && !route[2]) return send(200, detail(store, j, c));
         if (req.method === "POST" && route[2]) {
           if (
@@ -296,12 +478,23 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
           let body = "";
           for await (const chunk of req) {
             body += chunk;
-            if (body.length > (route[2]==="/messages"?12*1024*1024:12000)) return send(413, { error: "Question is too long" });
+            if (body.length > (route[2] === "/messages" ? 12 * 1024 * 1024 : 12000))
+              return send(413, { error: "Question is too long" });
           }
-          if(route[2]==='/messages'){
-            let m;try{m=message.parse(JSON.parse(body));}catch{return send(400,{error:'Invalid message or attachment limit exceeded'});}
-            try{store.enqueue(j.key,m);}catch(e){return send(409,{error:e.message});}
-            setImmediate(pump);return send(202,{token:m.token});
+          if (route[2] === "/messages") {
+            let m;
+            try {
+              m = message.parse(JSON.parse(body));
+            } catch {
+              return send(400, { error: "Invalid message or attachment limit exceeded" });
+            }
+            try {
+              store.enqueue(j.key, m);
+            } catch (e) {
+              return send(409, { error: e.message });
+            }
+            setImmediate(pump);
+            return send(202, { token: m.token });
           }
           if (route[2] === "/control") {
             let input;
@@ -316,11 +509,20 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
               return send(409, { error: error.message });
             }
           }
-          if(route[2]==="/lessons/correction"){
+          if (route[2] === "/lessons/correction") {
             let correction;
-            try{correction=z.string().trim().min(1).max(4000).parse(JSON.parse(body).correction);}catch{return send(400,{error:"Enter a correction of up to 4000 characters"});}
-            store.recordOutcome(j.key,"correction",{correction,corrects:store.latestLesson(j.key)?.id??null,source:"operator",status:"corrected"});
-            return send(201,{saved:true});
+            try {
+              correction = z.string().trim().min(1).max(4000).parse(JSON.parse(body).correction);
+            } catch {
+              return send(400, { error: "Enter a correction of up to 4000 characters" });
+            }
+            store.recordOutcome(j.key, "correction", {
+              correction,
+              corrects: store.latestLesson(j.key)?.id ?? null,
+              source: "operator",
+              status: "corrected",
+            });
+            return send(201, { saved: true });
           }
           let question;
           try {
@@ -365,6 +567,14 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
     server.once("error", reject);
     server.listen(port, "127.0.0.1", resolve);
   });
-  const timer=setInterval(pump,1500);server.once("close",()=>{closed=true;clearInterval(timer);});
-  return Object.assign(server,{drainMessages:async()=>{await draining;}});
+  const timer = setInterval(pump, 1500);
+  server.once("close", () => {
+    closed = true;
+    clearInterval(timer);
+  });
+  return Object.assign(server, {
+    drainMessages: async () => {
+      await draining;
+    },
+  });
 }

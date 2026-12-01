@@ -26,14 +26,17 @@ import { access, mkdir } from "node:fs/promises";
 import { spawn } from "node:child_process";
 
 function openBrowser(url: string) {
-  const [bin, args] = process.platform === "darwin"
-    ? ["open", [url]]
-    : process.platform === "win32"
-      ? ["cmd", ["/c", "start", "", url]]
-      : ["xdg-open", [url]];
+  const [bin, args] =
+    process.platform === "darwin"
+      ? ["open", [url]]
+      : process.platform === "win32"
+        ? ["cmd", ["/c", "start", "", url]]
+        : ["xdg-open", [url]];
   try {
     const child = spawn(bin, args, { detached: true, stdio: "ignore" });
-    child.once("error", (error) => console.warn("Could not open browser; visit " + url + " (" + error.message + ")"));
+    child.once("error", (error) =>
+      console.warn("Could not open browser; visit " + url + " (" + error.message + ")"),
+    );
     child.unref();
   } catch (error) {
     console.warn("Could not open browser; visit " + url + " (" + error.message + ")");
@@ -72,11 +75,21 @@ async function main() {
     "containers",
   ]).parse(cmd);
   const path = process.env.AE_CONFIG ?? "config.json";
-  const configExists = async () => { try { await access(path); return true; } catch (error) { if (error.code === "ENOENT") return false; throw error; } };
+  const configExists = async () => {
+    try {
+      await access(path);
+      return true;
+    } catch (error) {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    }
+  };
   if (cmd === "setup") return runSetupWizard(path);
   if ((cmd === "run" || cmd === "dev") && !(await configExists())) return runSetupWizard(path);
   if (cmd !== "runner" && !(await configExists()))
-    throw Error("No config.json was found. Run `npm start` or `npm run setup` to open the first-run setup wizard.");
+    throw Error(
+      "No config.json was found. Run `npm start` or `npm run setup` to open the first-run setup wizard.",
+    );
   if (cmd === "service") return service(key);
   if (cmd === "runner") return runRunnerCommand(key, ...words);
   if (cmd === "config") {
@@ -88,10 +101,26 @@ async function main() {
   let c: Config;
   try {
     c = await configuration(path, {
-      readCache: ["web", "status", "history", "start", "pause", "resume", "stop", "retry", "context", "request"].includes(cmd),
+      readCache: [
+        "web",
+        "status",
+        "history",
+        "start",
+        "pause",
+        "resume",
+        "stop",
+        "retry",
+        "context",
+        "request",
+      ].includes(cmd),
     });
   } catch (error) {
-    if (cmd === "run" && /no configuration|no such table: tenants|Run config import with a tenant definition/i.test(error.message))
+    if (
+      cmd === "run" &&
+      /no configuration|no such table: tenants|Run config import with a tenant definition/i.test(
+        error.message,
+      )
+    )
       return runSetupWizard(path);
     throw error;
   }
@@ -100,14 +129,35 @@ async function main() {
     const { command } = await import("./adapters/runtime/process.ts");
     if (["stop", "inspect", "logs"].includes(key)) {
       if (words.length !== 1) throw Error("Use containers stop CONTAINER_ID");
-      const owner = await command(c.container, ["inspect", "--format", "{{index .Config.Labels \"ae-workbench\"}}", words[0]], { timeout: 15000 });
+      const owner = await command(
+        c.container,
+        ["inspect", "--format", '{{index .Config.Labels "ae-workbench"}}', words[0]],
+        { timeout: 15000 },
+      );
       if (owner.out !== "true") throw Error("That container is not managed by this harness.");
-      const args = key === "stop" ? ["stop", words[0]] : key === "logs" ? ["logs", "--tail", "200", words[0]] : ["inspect", "--format", "{{.Id}} {{.State.Status}} {{.Config.Image}} {{json .Config.Labels}}", words[0]];
+      const args =
+        key === "stop"
+          ? ["stop", words[0]]
+          : key === "logs"
+            ? ["logs", "--tail", "200", words[0]]
+            : [
+                "inspect",
+                "--format",
+                "{{.Id}} {{.State.Status}} {{.Config.Image}} {{json .Config.Labels}}",
+                words[0],
+              ];
       const result = await command(c.container, args, { timeout: 30000 });
       console.log(result.out);
     } else {
-      if (key !== undefined || words.length) throw Error("Use containers, containers inspect ID, containers logs ID, or containers stop ID");
-      const result = await command(c.container, ["ps", "--all", "--filter", "label=ae-workbench=true"], { timeout: 30000 });
+      if (key !== undefined || words.length)
+        throw Error(
+          "Use containers, containers inspect ID, containers logs ID, or containers stop ID",
+        );
+      const result = await command(
+        c.container,
+        ["ps", "--all", "--filter", "label=ae-workbench=true"],
+        { timeout: 30000 },
+      );
       console.log(result.out);
     }
     return;
@@ -115,10 +165,10 @@ async function main() {
   const store = new Store(c.stateDir),
     memory = new ResilientMemory(new Liam(c), new LocalJournalMemory(store));
   const telemetry = tracing();
-  const worker = new Worker(c, store, telemetry,()=>configuration(path)),
+  const worker = new Worker(c, store, telemetry, () => configuration(path)),
     gh = new Github(c.githubHost),
     tracker = createTracker(c, gh),
-    deps = { store, c, memory, worker, gh, tracker };
+    deps = { store, c, memory, worker, gh, tracker, configPath: path };
   try {
     if (["start", "pause", "resume", "stop", "retry", "context", "request"].includes(cmd)) {
       const input = controlCommand.parse({
@@ -131,7 +181,10 @@ async function main() {
       return;
     }
     if (cmd === "web") {
-      const server = await openDashboard({ ...deps, askTicket: (k, q, id?:number) => ask(deps, k, q,id) });
+      const server = await openDashboard({
+        ...deps,
+        askTicket: (k, q, id?: number) => ask(deps, k, q, id),
+      });
       const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
       console.log("Dashboard " + url);
       if (process.stdout.isTTY) openBrowser(url);
@@ -141,14 +194,18 @@ async function main() {
       };
       process.once("SIGTERM", stop);
       process.once("SIGINT", stop);
-      await once(server, "close");await server.drainMessages();
+      await once(server, "close");
+      await server.drainMessages();
       return;
     }
     if (cmd === "run" || cmd === "dev") {
       let dashboard;
       let vite;
       if (key !== "--worker-only") {
-        dashboard = await openDashboard({ ...deps, askTicket: (k, q, id?:number) => ask(deps, k, q,id) });
+        dashboard = await openDashboard({
+          ...deps,
+          askTicket: (k, q, id?: number) => ask(deps, k, q, id),
+        });
         const url = "http://127.0.0.1:" + (dashboard.address() as AddressInfo).port;
         if (cmd === "dev") {
           const frontendUrl = "http://127.0.0.1:5173";
@@ -170,8 +227,18 @@ async function main() {
           if (process.stdout.isTTY) openBrowser(frontendUrl);
         } else {
           console.log("Dashboard " + url);
-          if (telemetry.endpoint) console.log("OpenTelemetry traces " + telemetry.endpoint + "; sampler " + telemetry.sampler + (telemetry.samplerArg ? " (" + telemetry.samplerArg + ")" : ""));
-          else console.log("OpenTelemetry trace export is disabled; set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT in .env to enable it.");
+          if (telemetry.endpoint)
+            console.log(
+              "OpenTelemetry traces " +
+                telemetry.endpoint +
+                "; sampler " +
+                telemetry.sampler +
+                (telemetry.samplerArg ? " (" + telemetry.samplerArg + ")" : ""),
+            );
+          else
+            console.log(
+              "OpenTelemetry trace export is disabled; set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT in .env to enable it.",
+            );
           openBrowser(url);
         }
       }
@@ -196,7 +263,11 @@ async function main() {
             ? "stopped"
             : store.control(j.key).paused
               ? "operator-paused"
-              : (j.blocked ? "blocked" : j.terminal ?? j.op?.phase ?? (j.errors ? "retrying" : j.pr ? "review" : "watching")),
+              : j.blocked
+                ? "blocked"
+                : (j.terminal ??
+                  j.op?.phase ??
+                  (j.errors ? "retrying" : j.pr ? "review" : "watching")),
         })),
       );
       return;

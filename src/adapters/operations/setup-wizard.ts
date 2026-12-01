@@ -3,7 +3,15 @@ import { dirname, resolve, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { configuration } from "../configuration/libsql-config.ts";
-import { bootstrap, parse, projectKey, repo, spec, tenantId, trackerConfig } from "../configuration/schema.ts";
+import {
+  bootstrap,
+  parse,
+  projectKey,
+  repo,
+  spec,
+  tenantId,
+  trackerConfig,
+} from "../configuration/schema.ts";
 
 const wizardInput = z.strictObject({
   tenant: tenantId.default("default"),
@@ -14,13 +22,20 @@ const wizardInput = z.strictObject({
   agentExecution: z.enum(["container", "host"]).default("container"),
   agentImage: z.string().trim().min(1).default("ae-workbench-agent:1"),
   agentImageSource: z.enum(["build", "pull"]).default("build"),
-  agentContainerMemory: z.string().regex(/^\d+[mMgG]$/).default("4g"),
+  agentContainerMemory: z
+    .string()
+    .regex(/^\d+[mMgG]$/)
+    .default("4g"),
   agentContainerCpus: z.coerce.number().positive().max(16).default(2),
   dashboardPort: z.coerce.number().int().min(1).max(65535).default(4781),
   tracker: z.enum(["jira", "linear", "github"]),
   trackerUrl: z.string().trim().optional(),
   githubHost: z.string().trim().min(1).max(253).default("github.com"),
-  githubOrg: z.string().trim().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/).optional(),
+  githubOrg: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/)
+    .optional(),
   status: z.string().trim().min(1).max(100),
   jiraWorking: z.string().trim().max(100).optional(),
   jiraInput: z.string().trim().max(100).optional(),
@@ -42,14 +57,41 @@ const wizardInput = z.strictObject({
 
 function tokenize(command: string): string[] {
   const args: string[] = [];
-  let word = "", quote = "", escape = false, started = false;
+  let word = "",
+    quote = "",
+    escape = false,
+    started = false;
   for (const char of command) {
-    if (escape) { word += char; escape = false; started = true; continue; }
-    if (char === "\\" && quote !== "'") { escape = true; started = true; continue; }
-    if (quote) { if (char === quote) quote = ""; else word += char; started = true; continue; }
-    if (char === "'" || char === '"') { quote = char; started = true; continue; }
-    if (/\s/.test(char)) { if (started) args.push(word); word = ""; started = false; continue; }
-    word += char; started = true;
+    if (escape) {
+      word += char;
+      escape = false;
+      started = true;
+      continue;
+    }
+    if (char === "\\" && quote !== "'") {
+      escape = true;
+      started = true;
+      continue;
+    }
+    if (quote) {
+      if (char === quote) quote = "";
+      else word += char;
+      started = true;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      started = true;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (started) args.push(word);
+      word = "";
+      started = false;
+      continue;
+    }
+    word += char;
+    started = true;
   }
   if (escape || quote) throw Error("The check command has an unfinished quote or escape.");
   if (started) args.push(word);
@@ -72,56 +114,80 @@ function definitions(input: z.infer<typeof wizardInput>) {
   };
   if (input.githubOrg && input.repo.split("/")[0].toLowerCase() !== input.githubOrg.toLowerCase())
     throw Error("The repository owner must match the GitHub organisation.");
-  const jiraWorkflow = input.tracker === "jira" ? { trigger: input.status, working: input.jiraWorking || "In Progress", input: input.jiraInput || "Blocked", review: input.jiraReview || "Peer Review" } : undefined;
-  const tenant = parse(spec, {
-    tracker,
-    githubHost: input.githubHost,
-    ...(input.githubOrg ? { githubOrg: input.githubOrg } : {}),
-    status: input.status,
-    agentProvider: input.implementProvider,
-    stages: Object.fromEntries(Object.entries(providers).map(([stage, provider]) => [stage, { provider }])),
-    maxParallelWorkstreams: 1,
-    maxConcurrentChecks: input.maxConcurrentChecks,
-    projects: {
-      [input.projectKey]: {
-        repo: input.repo,
-        ...(jiraWorkflow ? { jiraWorkflow } : {}),
-        ...(input.issueRepo ? { issueRepo: input.issueRepo } : {}),
-        base: input.base,
-        image: input.image,
-        checks: [tokenize(input.checkCommand)],
-        planAuthority: "exact",
-        reviewers: [],
-        watchCI: true,
+  const jiraWorkflow =
+    input.tracker === "jira"
+      ? {
+          trigger: input.status,
+          working: input.jiraWorking || "In Progress",
+          input: input.jiraInput || "Blocked",
+          review: input.jiraReview || "Peer Review",
+        }
+      : undefined;
+  const tenant = parse(
+    spec,
+    {
+      tracker,
+      githubHost: input.githubHost,
+      ...(input.githubOrg ? { githubOrg: input.githubOrg } : {}),
+      status: input.status,
+      agentProvider: input.implementProvider,
+      stages: Object.fromEntries(
+        Object.entries(providers).map(([stage, provider]) => [stage, { provider }]),
+      ),
+      maxParallelWorkstreams: input.maxParallelWorkstreams ?? 1,
+      maxConcurrentChecks: input.maxConcurrentChecks,
+      projects: {
+        [input.projectKey]: {
+          repo: input.repo,
+          ...(jiraWorkflow ? { jiraWorkflow } : {}),
+          ...(input.issueRepo ? { issueRepo: input.issueRepo } : {}),
+          base: input.base,
+          image: input.image,
+          checks: [tokenize(input.checkCommand)],
+          planAuthority: "exact",
+          reviewers: [],
+          watchCI: true,
+        },
       },
     },
-  }, "first-run settings");
-  const boot = parse(bootstrap, {
-    tenant: input.tenant,
-    registryUrl: input.registryUrl,
-    stateDir: input.stateDir,
-    ...(input.liamBinary ? { liamBinary: input.liamBinary } : {}),
-    container: input.container,
-    agentExecution: input.agentExecution,
-    agentImage: input.agentImage,
-    agentImageSource: input.agentImageSource,
-    agentContainerMemory: input.agentContainerMemory,
-    agentContainerCpus: input.agentContainerCpus,
-    dashboardPort: input.dashboardPort,
-  }, "bootstrap configuration");
+    "first-run settings",
+  );
+  const boot = parse(
+    bootstrap,
+    {
+      tenant: input.tenant,
+      registryUrl: input.registryUrl,
+      stateDir: input.stateDir,
+      ...(input.liamBinary ? { liamBinary: input.liamBinary } : {}),
+      container: input.container,
+      agentExecution: input.agentExecution,
+      agentImage: input.agentImage,
+      agentImageSource: input.agentImageSource,
+      agentContainerMemory: input.agentContainerMemory,
+      agentContainerCpus: input.agentContainerCpus,
+      dashboardPort: input.dashboardPort,
+    },
+    "bootstrap configuration",
+  );
   return { boot, tenant };
 }
 
 async function exists(path: string) {
-  try { await access(path); return true; }
-  catch (error) { if (error.code === "ENOENT") return false; throw error; }
+  try {
+    await access(path);
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 export function recommendSetup(tools: Record<string, string | null>) {
   return {
     recommendedTracker: tools.twg || tools.acli ? "jira" : tools.gh ? "github" : "jira",
     recommendedContainer: tools.podman ? "podman" : tools.docker ? "docker" : "podman",
-    recommendedProvider: tools.codex && !tools.claude ? "codex" : tools.claude && !tools.codex ? "claude" : null,
+    recommendedProvider:
+      tools.codex && !tools.claude ? "codex" : tools.claude && !tools.codex ? "claude" : null,
   };
 }
 
@@ -135,9 +201,14 @@ async function detectLocalTools(host = "github.com") {
   if (gh) {
     try {
       const { command } = await import("../runtime/process.ts");
-      const result = await command(gh, ["auth", "status", "--hostname", host], { timeout: 3000, allow: [0, 1] });
+      const result = await command(gh, ["auth", "status", "--hostname", host], {
+        timeout: 3000,
+        allow: [0, 1],
+      });
       githubAuthenticated = result.code === 0;
-    } catch { /* Authentication can be completed after setup. */ }
+    } catch {
+      /* Authentication can be completed after setup. */
+    }
   }
   return {
     tools: { twg, acli, liamd, gh, codex, claude, podman, docker },
@@ -149,7 +220,9 @@ async function detectLocalTools(host = "github.com") {
 function setupEnv(tracker: string) {
   return [
     "# Private credentials loaded by Bun from this file. Keep permissions restricted.",
-    ...(tracker === "jira" ? ["# Jira authentication is handled by TWG CLI or ACLI; no Jira API token is stored."] : []),
+    ...(tracker === "jira"
+      ? ["# Jira authentication is handled by TWG CLI or ACLI; no Jira API token is stored."]
+      : []),
     ...(tracker === "linear" ? ["LINEAR_API_KEY="] : []),
     "# Containerized agents need a provider API key. Add the keys for selected providers.",
     "OPENAI_API_KEY=",
@@ -188,7 +261,11 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
     const boot = parse(bootstrap, raw, "bootstrap");
     const config = await configuration(path, { readCache: true });
     const [projectKey, project] = Object.entries(config.projects)[0] ?? [];
-    const provider = (stage: string) => project?.stages?.[stage]?.provider ?? config.stages?.[stage]?.provider ?? project?.agentProvider ?? config.agentProvider;
+    const provider = (stage: string) =>
+      project?.stages?.[stage]?.provider ??
+      config.stages?.[stage]?.provider ??
+      project?.agentProvider ??
+      config.agentProvider;
     const check = project?.checks?.[0] ?? ["bun", "test"];
     return {
       tenant: boot.tenant,
@@ -211,13 +288,15 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
       jiraInput: project?.jiraWorkflow?.input,
       jiraReview: project?.jiraWorkflow?.review,
       ...(projectKey ? { projectKey } : {}),
-      ...(project ? {
-        repo: project.repo,
-        ...(project.issueRepo ? { issueRepo: project.issueRepo } : {}),
-        base: project.base,
-        image: project.image,
-        checkCommand: check.join(" "),
-      } : {}),
+      ...(project
+        ? {
+            repo: project.repo,
+            ...(project.issueRepo ? { issueRepo: project.issueRepo } : {}),
+            base: project.base,
+            image: project.image,
+            checkCommand: check.join(" "),
+          }
+        : {}),
       planProvider: provider("plan"),
       implementProvider: provider("implement"),
       reviewProvider: provider("review"),
@@ -251,19 +330,38 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
 
 async function saveSetup(path: string, raw: unknown) {
   let input = wizardInput.parse(raw);
-  const absolute = resolve(path), base = dirname(absolute), suffix = randomUUID();
+  const absolute = resolve(path),
+    base = dirname(absolute),
+    suffix = randomUUID();
   const existed = await exists(absolute);
   const previous = existed ? await readFile(absolute, "utf8") : null;
   const oldSetup = await previousSetup(absolute);
-  if (oldSetup.tenant === input.tenant && oldSetup.tracker && oldSetup.tracker !== input.tracker && input.stateDir === oldSetup.stateDir)
-    input = { ...input, stateDir: stateDirForTracker(input.stateDir, oldSetup.tracker, input.tracker) };
+  if (
+    oldSetup.tenant === input.tenant &&
+    oldSetup.tracker &&
+    oldSetup.tracker !== input.tracker &&
+    input.stateDir === oldSetup.stateDir
+  )
+    input = {
+      ...input,
+      stateDir: stateDirForTracker(input.stateDir, oldSetup.tracker, input.tracker),
+    };
   if (!existed && input.stateDir === "./var/jira" && input.tracker !== "jira")
     input = { ...input, stateDir: stateDirForTracker(input.stateDir, "jira", input.tracker) };
   const { boot, tenant: freshTenant } = definitions(input);
   const sameTenant = oldSetup.tenant === input.tenant;
-  const tenant = sameTenant && oldSetup.tenantConfig
-    ? parse(spec, { ...oldSetup.tenantConfig, ...freshTenant, projects: { ...oldSetup.tenantConfig.projects, ...freshTenant.projects } }, "updated tenant settings")
-    : freshTenant;
+  const tenant =
+    sameTenant && oldSetup.tenantConfig
+      ? parse(
+          spec,
+          {
+            ...oldSetup.tenantConfig,
+            ...freshTenant,
+            projects: { ...oldSetup.tenantConfig.projects, ...freshTenant.projects },
+          },
+          "updated tenant settings",
+        )
+      : freshTenant;
   const configTemp = absolute + "." + suffix + ".tmp";
   const tenantTemp = join(base, ".ae-setup-" + suffix + ".json");
   const envPath = resolve(process.env.AE_ENV_FILE ?? ".env");
@@ -276,7 +374,9 @@ async function saveSetup(path: string, raw: unknown) {
       try {
         await writeFile(envPath, setupEnv(input.tracker), { mode: 0o600, flag: "wx" });
         envCreated = true;
-      } catch (error) { if (error.code !== "EEXIST") throw error; }
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+      }
     }
     await rename(configTemp, absolute);
     await configuration(absolute, { importFile: tenantTemp });
@@ -296,13 +396,68 @@ async function saveSetup(path: string, raw: unknown) {
   }
 }
 
+const setupFields = [
+  "tenant",
+  "registryUrl",
+  "stateDir",
+  "liamBinary",
+  "container",
+  "agentExecution",
+  "agentImage",
+  "agentImageSource",
+  "agentContainerMemory",
+  "agentContainerCpus",
+  "dashboardPort",
+  "tracker",
+  "trackerUrl",
+  "githubHost",
+  "githubOrg",
+  "status",
+  "jiraWorking",
+  "jiraInput",
+  "jiraReview",
+  "projectKey",
+  "repo",
+  "issueRepo",
+  "base",
+  "image",
+  "checkCommand",
+  "planProvider",
+  "implementProvider",
+  "reviewProvider",
+  "writeProvider",
+  "askProvider",
+  "maxParallelWorkstreams",
+  "maxConcurrentChecks",
+] as const;
+
+export async function readSetupConfiguration(path: string) {
+  const saved = await previousSetup(resolve(path));
+  return Object.fromEntries(
+    setupFields.flatMap((field) => (saved[field] === undefined ? [] : [[field, saved[field]]])),
+  );
+}
+
+export function updateSetupConfiguration(path: string, input: unknown) {
+  return saveSetup(resolve(path), input);
+}
+
 export async function runSetupWizard(configPath: string) {
   const absolute = resolve(configPath);
   const page = await readFile(new URL("../../../web/setup.html", import.meta.url), "utf8");
-  const bun = (globalThis as typeof globalThis & { Bun?: { serve(options: unknown): { hostname: string; port: number; stop(force?: boolean): void } } }).Bun;
-  if (!bun) throw Error("The setup wizard requires Bun. Run it with `npm start` or `bun run setup`.");
+  const bun = (
+    globalThis as typeof globalThis & {
+      Bun?: {
+        serve(options: unknown): { hostname: string; port: number; stop(force?: boolean): void };
+      };
+    }
+  ).Bun;
+  if (!bun)
+    throw Error("The setup wizard requires Bun. Run it with `npm start` or `bun run setup`.");
   let complete!: () => void;
-  const completed = new Promise<void>((resolve) => { complete = resolve; });
+  const completed = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
   let server: { hostname: string; port: number; stop(force?: boolean): void };
   server = bun.serve({
     hostname: "127.0.0.1",
@@ -313,20 +468,35 @@ export async function runSetupWizard(configPath: string) {
         return new Response("Local access only", { status: 403 });
       const url = new URL(request.url);
       if (request.method === "GET" && ["/", "/setup"].includes(url.pathname))
-        return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'" } });
+        return new Response(page, {
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+            "content-security-policy":
+              "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+          },
+        });
       if (request.method === "GET" && url.pathname === "/api/setup") {
         const saved = await previousSetup(absolute);
         const detected = await detectLocalTools(String(saved.githubHost ?? "github.com"));
         return Response.json({ saved, detected }, { headers: { "cache-control": "no-store" } });
       }
       if (request.method === "POST" && url.pathname === "/api/setup") {
-        if (request.headers.get("origin") !== `http://${host}` || request.headers.get("content-type")?.split(";")[0] !== "application/json")
+        if (
+          request.headers.get("origin") !== `http://${host}` ||
+          request.headers.get("content-type")?.split(";")[0] !== "application/json"
+        )
           return Response.json({ error: "Same-origin JSON is required." }, { status: 403 });
         const body = await request.arrayBuffer();
-        if (body.byteLength > 16000) return Response.json({ error: "Setup form is too large." }, { status: 413 });
+        if (body.byteLength > 16000)
+          return Response.json({ error: "Setup form is too large." }, { status: 413 });
         let data: unknown;
-        try { data = JSON.parse(new TextDecoder().decode(body)); }
-        catch { return Response.json({ error: "The setup form contains invalid data." }, { status: 400 }); }
+        try {
+          data = JSON.parse(new TextDecoder().decode(body));
+        } catch {
+          return Response.json({ error: "The setup form contains invalid data." }, { status: 400 });
+        }
         try {
           const updated = await saveSetup(absolute, data);
           setTimeout(complete, 150);
@@ -341,10 +511,21 @@ export async function runSetupWizard(configPath: string) {
   const url = `http://127.0.0.1:${server.port}/setup`;
   console.log("First-run setup: " + url);
   console.log("The page is local to this computer. Complete it in your browser.");
-  const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
-  try { await (await import("../runtime/process.ts")).command(opener, process.platform === "win32" ? ["/c", "start", "", url] : [url], { timeout: 5000 }); }
-  catch { /* The URL remains available for manual opening. */ }
-  try { await completed; }
-  finally { server.stop(true); }
+  const opener =
+    process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
+  try {
+    await (
+      await import("../runtime/process.ts")
+    ).command(opener, process.platform === "win32" ? ["/c", "start", "", url] : [url], {
+      timeout: 5000,
+    });
+  } catch {
+    /* The URL remains available for manual opening. */
+  }
+  try {
+    await completed;
+  } finally {
+    server.stop(true);
+  }
   console.log("Setup saved. Add any required credentials to .env, then run `npm start` again.");
 }

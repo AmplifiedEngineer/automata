@@ -1,5 +1,5 @@
-import type {Message} from './message-schema.ts';
-import {createHash} from 'node:crypto';
+import type { Message } from "./message-schema.ts";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { key as ticketKey, repo as repository } from "../configuration/schema.ts";
 import type { WorkstreamState } from "../../domain/model.ts";
@@ -72,10 +72,16 @@ export class Store {
       CREATE INDEX IF NOT EXISTS events_by_ticket ON events(key,id);
       CREATE INDEX IF NOT EXISTS events_by_kind ON events(key,kind,id);
       DROP TRIGGER IF EXISTS index_event;`);
-    const runColumns=this.db.prepare("PRAGMA table_info(agent_runs)").all().map(c=>c.name);
-    if(!runColumns.includes("manifest"))this.db.exec("ALTER TABLE agent_runs ADD COLUMN manifest TEXT");
-    if(!runColumns.includes("budget_ms"))this.db.exec("ALTER TABLE agent_runs ADD COLUMN budget_ms INTEGER");
-    if(!runColumns.includes("output"))this.db.exec("ALTER TABLE agent_runs ADD COLUMN output TEXT");
+    const runColumns = this.db
+      .prepare("PRAGMA table_info(agent_runs)")
+      .all()
+      .map((c) => c.name);
+    if (!runColumns.includes("manifest"))
+      this.db.exec("ALTER TABLE agent_runs ADD COLUMN manifest TEXT");
+    if (!runColumns.includes("budget_ms"))
+      this.db.exec("ALTER TABLE agent_runs ADD COLUMN budget_ms INTEGER");
+    if (!runColumns.includes("output"))
+      this.db.exec("ALTER TABLE agent_runs ADD COLUMN output TEXT");
     this.db.prepare("INSERT OR IGNORE INTO liam_export VALUES (1,?,0)").run(randomUUID());
     this.memoryOrigin = String(this.db.prepare("SELECT origin FROM liam_export").get().origin);
   }
@@ -94,7 +100,10 @@ export class Store {
     );
     if (JSON.stringify(binding.slice(0, 2)) !== identity)
       throw Error("Use a separate stateDir for this tracker");
-    if (operator) this.db.prepare("UPDATE tracker_binding SET identity=? WHERE id=1").run(JSON.stringify([tracker.type, tracker.namespace, operator]));
+    if (operator)
+      this.db
+        .prepare("UPDATE tracker_binding SET identity=? WHERE id=1")
+        .run(JSON.stringify([tracker.type, tracker.namespace, operator]));
     if (tracker.type === "github")
       for (const j of this.jobs()) {
         const p = c.projects[j.project];
@@ -103,7 +112,10 @@ export class Store {
           j.url &&
           !j.url
             .toLowerCase()
-            .startsWith(("https://" + c.githubHost + "/" + (p.issueRepo ?? p.repo)).toLowerCase() + "/issues/")
+            .startsWith(
+              ("https://" + c.githubHost + "/" + (p.issueRepo ?? p.repo)).toLowerCase() +
+                "/issues/",
+            )
         )
           throw Error("Issue repository changed for " + j.key);
       }
@@ -112,7 +124,7 @@ export class Store {
     const row = this.db.prepare("SELECT identity FROM tracker_binding WHERE id=1").get();
     if (!row) return null;
     const parsed = z.array(z.string()).safeParse(JSON.parse(String(row.identity)));
-    return parsed.success ? parsed.data[2] ?? null : null;
+    return parsed.success ? (parsed.data[2] ?? null) : null;
   }
   control(key: string): ControlState {
     const state = this.db
@@ -137,14 +149,20 @@ export class Store {
     };
   }
   workMode(): "running" | "paused" | "stopped" {
-    return z.enum(["running", "paused", "stopped"]).parse(this.db.prepare("SELECT mode FROM work_control WHERE id=1").get()?.mode);
+    return z
+      .enum(["running", "paused", "stopped"])
+      .parse(this.db.prepare("SELECT mode FROM work_control WHERE id=1").get()?.mode);
   }
   preference(key: string): string | null {
     const row = this.db.prepare("SELECT value FROM preferences WHERE key=?").get(key);
     return row ? String(row.value) : null;
   }
   setPreference(key: string, value: string) {
-    this.db.prepare("INSERT INTO preferences(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key, value);
+    this.db
+      .prepare(
+        "INSERT INTO preferences(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      )
+      .run(key, value);
     return value;
   }
   setWorkMode(mode: "running" | "paused" | "stopped") {
@@ -160,7 +178,8 @@ export class Store {
         }
       }
       this.db.prepare("UPDATE work_control SET mode=? WHERE id=1").run(mode);
-      this.db.prepare("INSERT INTO events(key,repo,kind,body) VALUES(NULL,'','global-control',?)")
+      this.db
+        .prepare("INSERT INTO events(key,repo,kind,body) VALUES(NULL,'','global-control',?)")
         .run(JSON.stringify({ mode }));
       this.db.exec("COMMIT");
       return mode;
@@ -177,7 +196,8 @@ export class Store {
     try {
       keys.forEach((key, index) => {
         const job = this.job(key);
-        if (!job || job.assignedToMe !== true || job.trackedBy !== trackerUser) throw Error("Unknown or unassigned ticket: " + key);
+        if (!job || job.assignedToMe !== true || job.trackedBy !== trackerUser)
+          throw Error("Unknown or unassigned ticket: " + key);
         job.queuePriority = index;
         update.run(JSON.stringify(job), key);
       });
@@ -187,10 +207,17 @@ export class Store {
       throw error;
     }
   }
-  recordOperatorCommand(key: string, input: OperatorCommand, nested=false) {
+  removeFromQueue(key: string) {
+    const job = this.job(key);
+    if (!job || job.assignedToMe !== true || job.trackedBy !== this.trackerUser())
+      throw Error("Unknown or unassigned ticket: " + key);
+    delete job.queuePriority;
+    this.db.prepare("UPDATE jobs SET body=? WHERE key=?").run(JSON.stringify(job), key);
+  }
+  recordOperatorCommand(key: string, input: OperatorCommand, nested = false) {
     const { kind, token } = input;
     const text = "text" in input ? input.text : "";
-    if(!nested)this.db.exec("BEGIN IMMEDIATE");
+    if (!nested) this.db.exec("BEGIN IMMEDIATE");
     try {
       const job = this.job(key);
       if (!job) throw Error("Unknown ticket");
@@ -209,45 +236,91 @@ export class Store {
           .run(key, job.repo, "operator-" + kind, JSON.stringify({ text }));
       }
       const state = this.control(key);
-      if(!nested)this.db.exec("COMMIT");
+      if (!nested) this.db.exec("COMMIT");
       return state;
     } catch (error) {
-      if(!nested)this.db.exec("ROLLBACK");
+      if (!nested) this.db.exec("ROLLBACK");
       throw error;
     }
   }
-  enqueue(ticket:string,m:Message){
-    const fingerprint=createHash('sha256').update(JSON.stringify([m.kind,m.text,m.files])).digest('hex');
-    this.db.exec('BEGIN IMMEDIATE');
-    try{
-      if(!this.job(ticket))throw Error('Unknown ticket');
-      const old=this.db.prepare('SELECT id,fingerprint FROM inbox WHERE ticket=? AND token=?').get(ticket,m.token);
-      if(old && old.fingerprint!==fingerprint)throw Error('Message ID already used');
-      if(!old){
-        const id=this.db.prepare('INSERT INTO inbox(ticket,token,kind,text,status,fingerprint) VALUES(?,?,?,?,?,?)').run(ticket,m.token,m.kind,m.text,m.kind==='ask'?'queued':'recorded',fingerprint).lastInsertRowid;
-        for(const f of m.files)this.db.prepare('INSERT INTO uploads(message,name,type,bytes) VALUES(?,?,?,?)').run(id,f.name,f.type,Buffer.from(f.base64,'base64'));
-        if(m.kind!=='ask'){
-          const text=m.text||'See attached files.';
-        const input: OperatorCommand = ['start','pause','resume','stop','retry'].includes(m.kind)
-          ? { kind: m.kind as "start" | "pause" | "resume" | "stop" | "retry", token: m.token }
-          : { kind: m.kind as "context" | "request", token: m.token, text };
-          this.recordOperatorCommand(ticket,input,true);
+  enqueue(ticket: string, m: Message) {
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify([m.kind, m.text, m.files]))
+      .digest("hex");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!this.job(ticket)) throw Error("Unknown ticket");
+      const old = this.db
+        .prepare("SELECT id,fingerprint FROM inbox WHERE ticket=? AND token=?")
+        .get(ticket, m.token);
+      if (old && old.fingerprint !== fingerprint) throw Error("Message ID already used");
+      if (!old) {
+        const id = this.db
+          .prepare(
+            "INSERT INTO inbox(ticket,token,kind,text,status,fingerprint) VALUES(?,?,?,?,?,?)",
+          )
+          .run(
+            ticket,
+            m.token,
+            m.kind,
+            m.text,
+            m.kind === "ask" ? "queued" : "recorded",
+            fingerprint,
+          ).lastInsertRowid;
+        for (const f of m.files)
+          this.db
+            .prepare("INSERT INTO uploads(message,name,type,bytes) VALUES(?,?,?,?)")
+            .run(id, f.name, f.type, Buffer.from(f.base64, "base64"));
+        if (m.kind !== "ask") {
+          const text = m.text || "See attached files.";
+          const input: OperatorCommand = ["start", "pause", "resume", "stop", "retry"].includes(
+            m.kind,
+          )
+            ? { kind: m.kind as "start" | "pause" | "resume" | "stop" | "retry", token: m.token }
+            : { kind: m.kind as "context" | "request", token: m.token, text };
+          this.recordOperatorCommand(ticket, input, true);
         }
       }
-      this.db.exec('COMMIT');
-    }catch(e){this.db.exec('ROLLBACK');throw e;}
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
-  messages(ticket:string){
-    return this.db.prepare('SELECT id,kind,text,status,reply,at FROM inbox WHERE ticket=? ORDER BY id DESC LIMIT 100').all(ticket).reverse().map(row=>({...row,files:this.db.prepare('SELECT name,type,length(bytes) AS size FROM uploads WHERE message=? ORDER BY id').all(row.id)}));
+  messages(ticket: string) {
+    return this.db
+      .prepare(
+        "SELECT id,kind,text,status,reply,at FROM inbox WHERE ticket=? ORDER BY id DESC LIMIT 100",
+      )
+      .all(ticket)
+      .reverse()
+      .map((row) => ({
+        ...row,
+        files: this.db
+          .prepare(
+            "SELECT name,type,length(bytes) AS size FROM uploads WHERE message=? ORDER BY id",
+          )
+          .all(row.id),
+      }));
   }
-  attachments(ticket:string,questionId:number|undefined,revision:number){
-    return this.db.prepare(`SELECT u.id,u.name,u.type,u.bytes FROM uploads u JOIN inbox i ON i.id=u.message
+  attachments(ticket: string, questionId: number | undefined, revision: number) {
+    return this.db
+      .prepare(`SELECT u.id,u.name,u.type,u.bytes FROM uploads u JOIN inbox i ON i.id=u.message
       LEFT JOIN commands c ON c.ticket=i.ticket AND c.token=i.token
-      WHERE i.ticket=? AND (i.id=? OR (c.kind IN ('context','request') AND c.id<=?)) ORDER BY u.id`).all(ticket,questionId??0,revision);
+      WHERE i.ticket=? AND (i.id=? OR (c.kind IN ('context','request') AND c.id<=?)) ORDER BY u.id`)
+      .all(ticket, questionId ?? 0, revision);
   }
-  nextQuestion(){return this.db.prepare("SELECT id,ticket,text FROM inbox WHERE kind='ask' AND status IN ('queued','processing') ORDER BY id LIMIT 1").get();}
-  finishQuestion(id:number,answer:string,ok:boolean){
-    this.db.prepare('UPDATE inbox SET status=?,reply=? WHERE id=?').run(ok?'answered':'failed',answer,id);
+  nextQuestion() {
+    return this.db
+      .prepare(
+        "SELECT id,ticket,text FROM inbox WHERE kind='ask' AND status IN ('queued','processing') ORDER BY id LIMIT 1",
+      )
+      .get();
+  }
+  finishQuestion(id: number, answer: string, ok: boolean) {
+    this.db
+      .prepare("UPDATE inbox SET status=?,reply=? WHERE id=?")
+      .run(ok ? "answered" : "failed", answer, id);
   }
   rememberTurn(ticket: string, question: string, answer: string) {
     this.db
@@ -256,15 +329,26 @@ export class Store {
   }
   conversation(ticket: string, limit = 100) {
     return this.db
-      .prepare("SELECT * FROM (SELECT id,at,question,answer FROM chat WHERE ticket=? UNION ALL SELECT -id,at,text AS question,reply AS answer FROM inbox WHERE ticket=? AND status='answered') ORDER BY at DESC,abs(id) DESC LIMIT ?")
-      .all(ticket,ticket, limit)
+      .prepare(
+        "SELECT * FROM (SELECT id,at,question,answer FROM chat WHERE ticket=? UNION ALL SELECT -id,at,text AS question,reply AS answer FROM inbox WHERE ticket=? AND status='answered') ORDER BY at DESC,abs(id) DESC LIMIT ?",
+      )
+      .all(ticket, ticket, limit)
       .reverse();
   }
   startRun(ticket: string, stage: string, provider: string, manifest?: unknown, budgetMs?: number) {
     return Number(
       this.db
-        .prepare("INSERT INTO agent_runs(ticket,stage,provider,started,manifest,budget_ms) VALUES(?,?,?,?,?,?)")
-        .run(ticket, stage, provider, Date.now(), manifest ? JSON.stringify(manifest) : null, budgetMs ?? null).lastInsertRowid,
+        .prepare(
+          "INSERT INTO agent_runs(ticket,stage,provider,started,manifest,budget_ms) VALUES(?,?,?,?,?,?)",
+        )
+        .run(
+          ticket,
+          stage,
+          provider,
+          Date.now(),
+          manifest ? JSON.stringify(manifest) : null,
+          budgetMs ?? null,
+        ).lastInsertRowid,
     );
   }
   endRun(id: number, outcome: string, output?: unknown) {
@@ -273,7 +357,10 @@ export class Store {
       .run(Date.now(), outcome, output === undefined ? null : JSON.stringify(output), id);
   }
   appendRunOutput(id: number, chunk: string) {
-    this.db.prepare("INSERT INTO agent_streams(run_id,text,updated) VALUES(?,?,?) ON CONFLICT(run_id) DO UPDATE SET text=substr(agent_streams.text || excluded.text,-200000),updated=excluded.updated")
+    this.db
+      .prepare(
+        "INSERT INTO agent_streams(run_id,text,updated) VALUES(?,?,?) ON CONFLICT(run_id) DO UPDATE SET text=substr(agent_streams.text || excluded.text,-200000),updated=excluded.updated",
+      )
       .run(id, chunk, Date.now());
   }
   runs(ticket: string) {
@@ -295,28 +382,53 @@ export class Store {
       });
   }
   overlapping(repo: string, base: string, except: string) {
-    return this.jobs().filter(j=>j.key!==except && j.repo.toLowerCase()===repo.toLowerCase() && j.base===base && !!j.op && !j.terminal).map(j=>({key:j.key,phase:j.op!.phase,paths:j.changedPaths??[]}));
+    return this.jobs()
+      .filter(
+        (j) =>
+          j.key !== except &&
+          j.repo.toLowerCase() === repo.toLowerCase() &&
+          j.base === base &&
+          !!j.op &&
+          !j.terminal,
+      )
+      .map((j) => ({ key: j.key, phase: j.op!.phase, paths: j.changedPaths ?? [] }));
   }
   latestLesson(ticket: string) {
-    const row=this.db.prepare("SELECT id,body FROM events WHERE key=? AND kind IN ('lesson','correction') ORDER BY id DESC LIMIT 1").get(ticket);
+    const row = this.db
+      .prepare(
+        "SELECT id,body FROM events WHERE key=? AND kind IN ('lesson','correction') ORDER BY id DESC LIMIT 1",
+      )
+      .get(ticket);
     return row ? { id: Number(row.id), ...JSON.parse(String(row.body)) } : null;
   }
   recordChangedPaths(ticket: string, paths: string[]) {
-    const job=this.job(ticket);
-    if(!job)return;
-    job.changedPaths=[...new Set(paths)];
-    this.db.prepare("UPDATE jobs SET body=? WHERE key=?").run(JSON.stringify(job),ticket);
+    const job = this.job(ticket);
+    if (!job) return;
+    job.changedPaths = [...new Set(paths)];
+    this.db.prepare("UPDATE jobs SET body=? WHERE key=?").run(JSON.stringify(job), ticket);
   }
   recordOutcome(ticket: string, kind: "lesson" | "correction", data: unknown) {
-    const job=this.job(ticket);
-    this.db.prepare("INSERT INTO events(key,repo,kind,body) VALUES(?,?,?,?)").run(ticket,job?.repo??"",kind,JSON.stringify(data));
+    const job = this.job(ticket);
+    this.db
+      .prepare("INSERT INTO events(key,repo,kind,body) VALUES(?,?,?,?)")
+      .run(ticket, job?.repo ?? "", kind, JSON.stringify(data));
   }
   notifications() {
     return this.db
       .prepare(
-        "SELECT id,key,kind,at FROM events WHERE kind IN ('question','approval-requested','completed-change','error','blocked') ORDER BY id DESC LIMIT 40",
+        "SELECT id,key,kind,at,body FROM events WHERE kind IN ('question','approval-requested','completed-change','error','blocked') ORDER BY id DESC LIMIT 40",
       )
-      .all();
+      .all()
+      .map((row) => {
+        const body = JSON.parse(String(row.body));
+        return {
+          id: row.id,
+          key: row.key,
+          kind: row.kind,
+          at: row.at,
+          message: body.message ?? body.failure ?? body.text ?? null,
+        };
+      });
   }
   heartbeat(state) {
     this.db
@@ -328,12 +440,17 @@ export class Store {
     return row ? JSON.parse(String(row.body)) : null;
   }
   appendWorkerOutput(line: string) {
-    this.db.prepare("INSERT INTO worker_output(id,text,updated) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET text=substr(worker_output.text || excluded.text,-200000),updated=excluded.updated")
+    this.db
+      .prepare(
+        "INSERT INTO worker_output(id,text,updated) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET text=substr(worker_output.text || excluded.text,-200000),updated=excluded.updated",
+      )
       .run(line, Date.now());
   }
   workerOutput() {
     const row = this.db.prepare("SELECT text,updated FROM worker_output WHERE id=1").get();
-    return row ? { text: String(row.text), updated: Number(row.updated) } : { text: "", updated: null };
+    return row
+      ? { text: String(row.text), updated: Number(row.updated) }
+      : { text: "", updated: null };
   }
   job(key: string): WorkstreamState | null {
     const row = this.db.prepare("SELECT body FROM jobs WHERE key=?").get(key);
@@ -348,7 +465,13 @@ export class Store {
     return this.db.prepare("SELECT coalesce(max(id),0) AS n FROM events").get().n;
   }
   reviewSignalRevision() {
-    return Number(this.db.prepare("SELECT coalesce(max(id),0) AS revision FROM events WHERE kind IN ('dashboard-review','ticket-comment-approval')").get().revision);
+    return Number(
+      this.db
+        .prepare(
+          "SELECT coalesce(max(id),0) AS revision FROM events WHERE kind IN ('dashboard-review','ticket-comment-approval')",
+        )
+        .get().revision,
+    );
   }
   unexported(ceiling) {
     return this.db
@@ -366,7 +489,11 @@ export class Store {
       .prepare("SELECT body FROM jobs ORDER BY key")
       .all()
       .map((row) => restore(row.body))
-      .sort((a,b) => (a.queuePriority ?? Number.MAX_SAFE_INTEGER) - (b.queuePriority ?? Number.MAX_SAFE_INTEGER) || a.key.localeCompare(b.key));
+      .sort(
+        (a, b) =>
+          (a.queuePriority ?? Number.MAX_SAFE_INTEGER) -
+            (b.queuePriority ?? Number.MAX_SAFE_INTEGER) || a.key.localeCompare(b.key),
+      );
   }
   save(job, kind, data = {}) {
     this.db.exec("BEGIN IMMEDIATE");
@@ -383,7 +510,8 @@ export class Store {
   }
   recordCommand(ticket: string, detail: unknown) {
     const job = this.job(ticket);
-    this.db.prepare("INSERT INTO events(key,repo,kind,body) VALUES(?,?,?,?)")
+    this.db
+      .prepare("INSERT INTO events(key,repo,kind,body) VALUES(?,?,?,?)")
       .run(ticket, job?.repo ?? "", "command", JSON.stringify(detail));
   }
   events(key: string, n = 60): JournalEvent[] {
@@ -394,7 +522,9 @@ export class Store {
   }
   memoryEvents(repo: string, n = 200) {
     return this.db
-      .prepare("SELECT id,key,kind,at,body FROM events WHERE lower(repo)=lower(?) AND kind IN ('plan','repair','question','answer','lesson','completed-change','self-review','correction') ORDER BY id DESC LIMIT ?")
+      .prepare(
+        "SELECT id,key,kind,at,body FROM events WHERE lower(repo)=lower(?) AND kind IN ('plan','repair','question','answer','lesson','completed-change','self-review','correction') ORDER BY id DESC LIMIT ?",
+      )
       .all(repo, n)
       .reverse() as Array<{ id: number; key: string; kind: string; at: string; body: string }>;
   }

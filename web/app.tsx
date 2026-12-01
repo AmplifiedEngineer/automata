@@ -7,27 +7,39 @@ import { WorkstreamBoard } from "./features/workstream-board";
 import { usePoll } from "./features/data";
 import { Inspector } from "./features/ticket-inspector";
 import { WorkerOutput } from "./features/worker-output";
+import { ConfigurationScreen } from "./features/configuration-screen";
 import { attention, clock, done, isReadyForReview, overview, title } from "./features/model";
 import "./style.css";
 
 function App() {
   const { data, error } = usePoll("/api/overview", overview);
-  const [theme, setTheme] = useState(() => localStorage.getItem("ae-theme") || localStorage.getItem("ae-setup-theme") || "system");
+  const [theme, setTheme] = useState(
+    () => localStorage.getItem("ae-theme") || localStorage.getItem("ae-setup-theme") || "system",
+  );
   useEffect(() => {
-    const root = document.documentElement, media = window.matchMedia("(prefers-color-scheme: dark)");
-    const sync = () => { root.dataset.theme = theme; root.classList.toggle("dark", theme === "dark" || (theme === "system" && media.matches)); };
-    sync(); localStorage.setItem("ae-theme", theme);
-    if (theme === "system") { media.addEventListener("change", sync); return () => media.removeEventListener("change", sync); }
+    const root = document.documentElement,
+      media = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => {
+      root.dataset.theme = theme;
+      root.classList.toggle("dark", theme === "dark" || (theme === "system" && media.matches));
+    };
+    sync();
+    localStorage.setItem("ae-theme", theme);
+    if (theme === "system") {
+      media.addEventListener("change", sync);
+      return () => media.removeEventListener("change", sync);
+    }
   }, [theme]);
   const [filter, setFilter] = useState("All"),
     [search, searchFor] = useState(""),
     [selection, select] = useState<string | null>(null),
     [inspectorOpen, setInspectorOpen] = useState(false),
     [workerOutputOpen, setWorkerOutputOpen] = useState(false),
+    [configurationOpen, setConfigurationOpen] = useState(false),
     [inspectorExpanded, setInspectorExpanded] = useState(false),
     [controlMessage, setControlMessage] = useState(""),
     [contentWidth, setContentWidth] = useState<"centered" | "full">("centered"),
-    [savingLayout, setSavingLayout] = useState(false);
+    [drawerSide, setDrawerSide] = useState<"left" | "right">("right");
   const dialogRef = useRef<HTMLElement | null>(null);
   const selectionTrigger = useRef<HTMLElement | null>(null);
   const workerOutputTrigger = useRef<HTMLElement | null>(null);
@@ -39,7 +51,12 @@ function App() {
     const body = document.body;
     const root = document.documentElement;
     const scrollY = window.scrollY;
-    const bodyStyles = { position: body.style.position, top: body.style.top, width: body.style.width, overflow: body.style.overflow };
+    const bodyStyles = {
+      position: body.style.position,
+      top: body.style.top,
+      width: body.style.width,
+      overflow: body.style.overflow,
+    };
     const rootOverflow = root.style.overflow;
     body.style.position = "fixed";
     body.style.top = `-${scrollY}px`;
@@ -56,19 +73,36 @@ function App() {
     };
   }, [inspectorOpen]);
   useEffect(() => {
-    if (!inspectorOpen) { selectionTrigger.current?.focus(); return; }
+    if (!inspectorOpen) {
+      selectionTrigger.current?.focus();
+      return;
+    }
     const dialog = dialogRef.current;
     if (!dialog) return;
-    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])'));
+    const focusable = () =>
+      Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])',
+        ),
+      );
     focusable()[0]?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); setInspectorOpen(false); }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setInspectorOpen(false);
+      }
       if (event.key === "Tab") {
         const items = focusable();
         if (!items.length) return;
-        const first = items[0], last = items.at(-1);
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+        const first = items[0],
+          last = items.at(-1);
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
     document.addEventListener("keydown", onKeyDown);
@@ -76,87 +110,188 @@ function App() {
       if (event.target instanceof Node && !dialog.contains(event.target)) focusable()[0]?.focus();
     };
     document.addEventListener("focusin", onFocusIn);
-    return () => { document.removeEventListener("keydown", onKeyDown); document.removeEventListener("focusin", onFocusIn); };
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("focusin", onFocusIn);
+    };
   }, [inspectorOpen]);
   const jobs = data?.jobs ?? [],
     daemon = data?.daemon ?? { active: [], queued: [], status: "connecting" };
-  useEffect(() => { if (data) setContentWidth(data.preferences.contentWidth); }, [data?.preferences.contentWidth]);
-  const isBacklog = (j) => !done(j) && !j.pr &&
-    (j.trackerEligible === undefined ? !!j.trackerStatus && j.trackerStatus !== data?.activeStatus : !j.trackerEligible);
+  useEffect(() => {
+    if (data) {
+      setContentWidth(data.preferences.contentWidth);
+      setDrawerSide(data.preferences.drawerSide);
+    }
+  }, [data?.preferences.contentWidth, data?.preferences.drawerSide]);
+  const isBacklog = (j) =>
+    !done(j) &&
+    !j.pr &&
+    j.queuePriority == null &&
+    (j.trackerEligible === undefined
+      ? !!j.trackerStatus && j.trackerStatus !== data?.activeStatus
+      : !j.trackerEligible);
   const isOrdered = (j) => !done(j) && !isBacklog(j) && j.stage === "queued";
   const isInProgress = (j) => !done(j) && !isBacklog(j) && !isOrdered(j);
-  const list = jobs.filter((j) => !done(j)).filter((j) => {
-    const matchesFilter = filter === "All" ||
-      (filter === "Active" && (isOrdered(j) || isInProgress(j))) ||
-      (filter === "Attention" && attention(j)) ||
-      (filter === "Ready for review" && isReadyForReview(j));
-    return matchesFilter && [j.key, j.repo, j.summary].join(" ").toLowerCase().includes(search.toLowerCase());
-  });
+  const list = jobs
+    .filter((j) => !done(j))
+    .filter((j) => {
+      const matchesFilter =
+        filter === "All" ||
+        (filter === "Active" && (isOrdered(j) || isInProgress(j))) ||
+        (filter === "Attention" && attention(j)) ||
+        (filter === "Ready for review" && isReadyForReview(j));
+      return (
+        matchesFilter &&
+        [j.key, j.repo, j.summary].join(" ").toLowerCase().includes(search.toLowerCase())
+      );
+    });
   const selected = list.some((j) => j.key === selection) ? selection : null;
   async function ticketControl(key: string, kind: string) {
     try {
-      const r = await fetch("/api/tickets/" + key + "/control", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, token: crypto.randomUUID() }) });
+      const r = await fetch("/api/tickets/" + key + "/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, token: crypto.randomUUID() }),
+      });
       if (!r.ok) throw Error((await r.json()).error ?? "Could not update workstream");
-      setControlMessage(key + " · " + (kind === "retry" ? "Retry started" : title(kind) + " recorded"));
-    } catch (e) { setControlMessage(e.message); }
+      setControlMessage(
+        key + " · " + (kind === "retry" ? "Retry started" : title(kind) + " recorded"),
+      );
+    } catch (e) {
+      setControlMessage(e.message);
+    }
   }
   async function globalControl(mode: "running" | "paused" | "stopped") {
     try {
-      const r = await fetch("/api/workstreams/control", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode }) });
+      const r = await fetch("/api/workstreams/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
       if (!r.ok) throw Error((await r.json()).error ?? "Could not update all workstreams");
       setControlMessage("All workstreams · " + (mode === "running" ? "Start" : title(mode)));
-    } catch (e) { setControlMessage(e.message); }
+    } catch (e) {
+      setControlMessage(e.message);
+    }
   }
-  async function toggleContentWidth() {
-    const next = contentWidth === "centered" ? "full" : "centered";
-    setSavingLayout(true);
+  async function savePreference(
+    name: "contentWidth" | "drawerSide",
+    value: "centered" | "full" | "left" | "right",
+  ) {
     try {
-      const response = await fetch("/api/preferences/layout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contentWidth: next }) });
-      if (!response.ok) throw Error((await response.json()).error ?? "Could not save layout preference");
-      setContentWidth(next);
-      setControlMessage(next === "full" ? "Full-width layout saved" : "Centered layout saved");
-    } catch (error) { setControlMessage(error.message); }
-    finally { setSavingLayout(false); }
+      const response = await fetch("/api/preferences/layout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [name]: value }),
+      });
+      if (!response.ok)
+        throw Error((await response.json()).error ?? "Could not save layout preference");
+      if (name === "contentWidth") setContentWidth(value as "centered" | "full");
+      else setDrawerSide(value as "left" | "right");
+    } catch (error) {
+      setControlMessage(error.message);
+    }
   }
+  const notifications = [
+    ...(data?.notifications ?? []),
+    ...(error
+      ? [{ id: -1, key: "Dashboard", kind: "error", at: new Date().toISOString(), message: error }]
+      : []),
+    ...(daemon.error && !error
+      ? [
+          {
+            id: -2,
+            key: "Dashboard",
+            kind: "error",
+            at: new Date().toISOString(),
+            message: daemon.error,
+          },
+        ]
+      : []),
+  ];
   async function moveQueued(key: string, direction: number) {
     const queued = jobs.filter((j) => isOrdered(j));
-    const index = queued.findIndex((j) => j.key === key), target = Math.max(0, Math.min(queued.length - 1, index + direction));
+    const index = queued.findIndex((j) => j.key === key),
+      target = Math.max(0, Math.min(queued.length - 1, index + direction));
     if (index < 0 || target === index) return;
     [queued[index], queued[target]] = [queued[target], queued[index]];
     try {
-      const r = await fetch("/api/queue/reorder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys: queued.map((j) => j.key) }) });
+      const r = await fetch("/api/queue/reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keys: queued.map((j) => j.key) }),
+      });
       if (!r.ok) throw Error((await r.json()).error ?? "Could not reorder the queue");
       setControlMessage("Queue order saved");
-    } catch (e) { setControlMessage(e.message); }
+    } catch (e) {
+      setControlMessage(e.message);
+    }
   }
   async function promoteToQueue(key: string) {
     const keys = [...jobs.filter((j) => isOrdered(j)).map((j) => j.key), key];
     try {
-      const r = await fetch("/api/queue/reorder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys }) });
+      const r = await fetch("/api/queue/reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keys }),
+      });
       if (!r.ok) throw Error((await r.json()).error ?? "Could not promote the ticket");
       setControlMessage(key + " added to To Do");
-    } catch (e) { setControlMessage(e.message); }
+    } catch (e) {
+      setControlMessage(e.message);
+    }
+  }
+  async function removeFromQueue(key: string) {
+    try {
+      const response = await fetch("/api/queue/remove", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key }),
+      });
+      if (!response.ok)
+        throw Error((await response.json()).error ?? "Could not remove the ticket from To Do");
+      setControlMessage(key + " removed from To Do");
+    } catch (error) {
+      setControlMessage(error.message);
+    }
   }
   return (
     <>
-      <WorkbenchHeader theme={theme} setTheme={setTheme} notifications={data?.notifications ?? []} daemon={daemon} error={error} onOpenTicket={(key) => { setFilter("All"); searchFor(""); select(key); setInspectorOpen(true); }} onOpenWorkerOutput={(trigger) => { workerOutputTrigger.current = trigger; setWorkerOutputOpen(true); }}/>
-      <main className={(contentWidth === "centered" ? "mx-auto w-full max-w-[1800px] " : "w-full ") + "space-y-6 px-4 py-6 md:px-6 md:py-8 xl:px-8"}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">Workstreams</h1>
-            <p className="mt-2 text-sm text-muted-foreground">
-              {data
-                ? { jira: "Jira", linear: "Linear", github: "GitHub Issues" }[data.tracker]
-                : "Issue tracker"}{" "}
-              <span className="px-1"> / </span> {data?.tenant ?? "Workspace"}
-            </p>
-          </div>
-          <Button variant="outline" onClick={toggleContentWidth} disabled={savingLayout} aria-pressed={contentWidth === "full"}>
-            {contentWidth === "full" ? "Use centered layout" : "Expand to full width"}
-          </Button>
-        </div>
+      <WorkbenchHeader
+        theme={theme}
+        setTheme={setTheme}
+        notifications={notifications}
+        daemon={daemon}
+        error={error}
+        drawerSide={drawerSide}
+        onDrawerSide={(value) => savePreference("drawerSide", value)}
+        contentWidth={contentWidth}
+        onContentWidth={() =>
+          savePreference("contentWidth", contentWidth === "centered" ? "full" : "centered")
+        }
+        onOpenConfiguration={() => setConfigurationOpen(true)}
+        onOpenTicket={(key) => {
+          setFilter("All");
+          searchFor("");
+          select(key);
+          setInspectorOpen(true);
+        }}
+        onOpenWorkerOutput={(trigger) => {
+          workerOutputTrigger.current = trigger;
+          setWorkerOutputOpen(true);
+        }}
+      />
+      <main
+        className={
+          (contentWidth === "centered" ? "mx-auto w-full max-w-[1800px] " : "w-full ") +
+          "space-y-6 px-4 py-6 md:px-6 md:py-8 xl:px-8"
+        }
+      >
         {(error || daemon.status === "retrying" || daemon.status === "needs-attention") && (
-          <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
+          >
             {error ?? daemon.error ?? "Retrying connection to the issue tracker."}
           </div>
         )}
@@ -171,31 +306,79 @@ function App() {
           isReadyForReview={isReadyForReview}
           attention={attention}
           filter={filter}
-          onFilterChange={(next) => { setFilter(next); select(null); setInspectorOpen(false); }}
+          onFilterChange={(next) => {
+            setFilter(next);
+            select(null);
+            setInspectorOpen(false);
+          }}
           search={search}
           searchFor={searchFor}
           controlMessage={controlMessage}
           globalControl={globalControl}
           moveQueued={moveQueued}
           promoteToQueue={promoteToQueue}
+          removeFromQueue={removeFromQueue}
           ticketControl={ticketControl}
           selection={selection}
-          onSelectTicket={(item) => { selectionTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; select(item.key); setInspectorExpanded(false); setInspectorOpen(true); }}
+          onSelectTicket={(item) => {
+            selectionTrigger.current =
+              document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            select(item.key);
+            setInspectorExpanded(false);
+            setInspectorOpen(true);
+          }}
         />
-        {inspectorOpen && selected && <div className="fixed inset-0 z-50 flex h-dvh w-screen justify-end overflow-hidden overscroll-none bg-black/40 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setInspectorOpen(false); }}>
-          <section ref={dialogRef} className={`relative ${inspectorExpanded ? "h-dvh w-screen bg-card" : "h-dvh w-[min(720px,94vw)] max-sm:w-full bg-background"} overflow-y-auto overscroll-contain shadow-2xl`} role="dialog" aria-modal="true" aria-label={"Ticket details: " + selected}>
-            <div className="absolute right-3 top-3 flex gap-2">
-              <Button variant="outline" size="icon-sm" aria-label={inspectorExpanded ? "Restore ticket panel size" : "Expand ticket panel to full screen"} aria-pressed={inspectorExpanded} onClick={() => setInspectorExpanded((expanded) => !expanded)}>{inspectorExpanded ? <Minimize2 size={18}/> : <Maximize2 size={18}/>}</Button>
-              <Button variant="outline" size="icon-sm" aria-label="Close ticket details" onClick={() => setInspectorOpen(false)}><X size={18}/></Button>
-            </div>
-            <div className={`min-h-full ${inspectorExpanded ? "px-5 pb-6 pt-14 sm:px-8" : "px-5 pb-6 pt-14 max-sm:px-3"}`}><Inspector key={selected} ticket={selected} expanded={inspectorExpanded}/></div>
-          </section>
-        </div>}
+        {inspectorOpen && selected && (
+          <div
+            className="fixed inset-0 z-50 flex h-dvh w-screen justify-end overflow-hidden overscroll-none bg-black/40 backdrop-blur-sm"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setInspectorOpen(false);
+            }}
+          >
+            <section
+              ref={dialogRef}
+              className={`relative ${inspectorExpanded ? "h-dvh w-screen bg-card" : "h-dvh w-[min(720px,94vw)] max-sm:w-full bg-background"} overflow-y-auto overscroll-contain shadow-2xl`}
+              role="dialog"
+              aria-modal="true"
+              aria-label={"Ticket details: " + selected}
+            >
+              <div className="absolute right-3 top-3 flex gap-2">
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label={
+                    inspectorExpanded
+                      ? "Restore ticket panel size"
+                      : "Expand ticket panel to full screen"
+                  }
+                  aria-pressed={inspectorExpanded}
+                  onClick={() => setInspectorExpanded((expanded) => !expanded)}
+                >
+                  {inspectorExpanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label="Close ticket details"
+                  onClick={() => setInspectorOpen(false)}
+                >
+                  <X size={18} />
+                </Button>
+              </div>
+              <div
+                className={`min-h-full ${inspectorExpanded ? "px-5 pb-6 pt-14 sm:px-8" : "px-5 pb-6 pt-14 max-sm:px-3"}`}
+              >
+                <Inspector key={selected} ticket={selected} expanded={inspectorExpanded} />
+              </div>
+            </section>
+          </div>
+        )}
         <footer className="text-xs text-muted-foreground">
           Last successful poll <time className="ml-1 font-mono">{clock(daemon.lastPoll)}</time>
         </footer>
       </main>
-      {workerOutputOpen && <WorkerOutput onClose={() => setWorkerOutputOpen(false)}/>}
+      {workerOutputOpen && <WorkerOutput onClose={() => setWorkerOutputOpen(false)} />}
+      {configurationOpen && <ConfigurationScreen onClose={() => setConfigurationOpen(false)} />}
     </>
   );
 }

@@ -14,9 +14,12 @@
     "web": "bun src/cli.ts web",
     "bdd": "bun run --bun cucumber-js --import features/steps/workstream.mjs",
     "verify": "bun run typecheck && bun test && bun run bdd && bun run build",
-    "typecheck": "bun run --bun tsc --noEmit && bun run --bun tsc -p tsconfig.domain.json"
+    "typecheck": "bun run --bun tsc --noEmit && bun run --bun tsc -p tsconfig.domain.json",
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "format:staged": "node scripts/format-staged.mjs",
+    "prepare": "git config core.hooksPath .githooks"
   },
-  "packageManager": "bun@1.4.5",
   "dependencies": {
     "@libsql/client": "^0.18.0",
     "@linear/sdk": "^104.0.0",
@@ -44,7 +47,9 @@
     "@types/node": "24",
     "@types/react": "19",
     "@types/react-dom": "19",
+    "oxfmt": "0.79.0",
     "typescript": "6",
     "vite": "8.4.0"
-  }
+  },
+  "packageManager": "bun@1.4.5"
 }

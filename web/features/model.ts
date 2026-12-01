@@ -32,7 +32,10 @@ export const overview = z.object({
   capacity: z.number(),
   checkCapacity: z.number(),
   globalMode: z.enum(["running", "paused", "stopped"]),
-  preferences: z.object({ contentWidth: z.enum(["centered", "full"]) }),
+  preferences: z.object({
+    contentWidth: z.enum(["centered", "full"]),
+    drawerSide: z.enum(["left", "right"]),
+  }),
   daemon: z.object({
     status: z.string(),
     error: z.string().nullish(),
@@ -42,7 +45,13 @@ export const overview = z.object({
     checks: z.object({ active: z.number(), waiting: z.number(), capacity: z.number() }).optional(),
   }),
   notifications: z.array(
-    z.object({ id: z.number(), key: z.string(), kind: z.string(), at: z.string() }),
+    z.object({
+      id: z.number(),
+      key: z.string(),
+      kind: z.string(),
+      at: z.string(),
+      message: z.string().nullable().optional(),
+    }),
   ),
   jobs: z.array(job),
 });
@@ -55,11 +64,26 @@ const operatorState = z.object({
     z.object({ id: z.number(), kind: z.enum(["context", "request"]), body: z.string() }),
   ),
 });
-const queuedMessage=z.object({id:z.number(),at:z.string(),kind:z.string(),text:z.string(),status:z.string(),reply:z.string().nullable(),files:z.array(z.object({name:z.string(),type:z.string(),size:z.number()}))});
-export const detail = job.extend({messages:z.array(queuedMessage),
-  pendingTicketComment: z.object({id:z.string(),action:z.string(),details:z.string(),fingerprint:z.string()}).nullable(),
+const queuedMessage = z.object({
+  id: z.number(),
+  at: z.string(),
+  kind: z.string(),
+  text: z.string(),
+  status: z.string(),
+  reply: z.string().nullable(),
+  files: z.array(z.object({ name: z.string(), type: z.string(), size: z.number() })),
+});
+export const detail = job.extend({
+  messages: z.array(queuedMessage),
+  pendingTicketComment: z
+    .object({ id: z.string(), action: z.string(), details: z.string(), fingerprint: z.string() })
+    .nullable(),
   blockedReason: z.string().nullable(),
-  runBudgets: z.object({ stageSeconds: z.record(z.string(), z.number()).optional(), totalSeconds: z.number(), extraSeconds: z.number() }),
+  runBudgets: z.object({
+    stageSeconds: z.record(z.string(), z.number()).optional(),
+    totalSeconds: z.number(),
+    extraSeconds: z.number(),
+  }),
   conversation: z.array(
     z.object({ id: z.number(), at: z.string(), question: z.string(), answer: z.string() }),
   ),
@@ -85,13 +109,29 @@ export const detail = job.extend({messages:z.array(queuedMessage),
   worktree: z.string().nullable(),
   questions: z.array(z.string()),
   approval: z.string().nullish(),
-  dashboardReview: z.object({ action: z.enum(["approve", "request-changes", "reject"]), comment: z.string().optional() }).nullable(),
+  dashboardReview: z
+    .object({
+      action: z.enum(["approve", "request-changes", "reject"]),
+      comment: z.string().optional(),
+    })
+    .nullable(),
   planMarkdown: z.string().nullable(),
   events: z.array(
-    z.object({ at: z.string(), kind: z.string(), id: z.number(), detail: z.string().nullish(), command:z.string().nullish(), exitCode:z.number().nullable().nullish(), stdout:z.string().nullable().nullish(), stderr:z.string().nullable().nullish(), cwd:z.string().nullable().nullish() }),
+    z.object({
+      at: z.string(),
+      kind: z.string(),
+      id: z.number(),
+      detail: z.string().nullish(),
+      command: z.string().nullish(),
+      exitCode: z.number().nullable().nullish(),
+      stdout: z.string().nullable().nullish(),
+      stderr: z.string().nullable().nullish(),
+      cwd: z.string().nullable().nullish(),
+    }),
   ),
 });
-export const attention = (j) => ["waiting", "retrying", "blocked", "paused", "operator-paused", "stopped"].includes(j.stage);
+export const attention = (j) =>
+  ["waiting", "retrying", "blocked", "paused", "operator-paused", "stopped"].includes(j.stage);
 export const done = (j) => ["done", "closed"].includes(j.stage);
 function hasPullRequest(job) {
   return Boolean(job.pr);
@@ -108,5 +148,17 @@ export const isReadyForReview = allOf(hasPullRequest, isUnfinished);
 export const filterNames = ["All", "Active", "Attention", "Ready for review"];
 export function progressIndex(j) {
   const phase = j.checkpoint ?? (j.stage === "review" ? "receipt" : j.stage);
-  return ({ running: 0, plan: 0, approval: 0, build: 1, checks: 2, review: 2, publish: 3, receipt: 3, closed: 4 })[phase] ?? -1;
+  return (
+    {
+      running: 0,
+      plan: 0,
+      approval: 0,
+      build: 1,
+      checks: 2,
+      review: 2,
+      publish: 3,
+      receipt: 3,
+      closed: 4,
+    }[phase] ?? -1
+  );
 }
