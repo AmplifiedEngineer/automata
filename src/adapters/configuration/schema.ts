@@ -85,6 +85,7 @@ export const bootstrap = z.object({
   skillsCheckout: text.default("./vendor/skills"),
   container: z.enum(["docker", "podman"]).default("podman"),
   agentImage: z.string().trim().min(1).default("ae-workbench-agent:1"),
+  agentImageSource: z.enum(["build", "pull"]).default("build"),
   agentExecution: z.enum(["container", "host"]).default("container"),
   agentContainerMemory: z.string().regex(/^\d+[mMgG]$/).default("4g"),
   agentContainerCpus: z.number().positive().max(16).default(2),

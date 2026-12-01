@@ -194,6 +194,8 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
           jobs: store.jobs().filter((j) => !!trackerUser && j.assignedToMe === true && j.trackedBy === trackerUser).map((j) => brief(j, c, store.control(j.key), health(store))),
         });
       }
+      if (req.method === "GET" && url.pathname === "/api/worker-output")
+        return send(200, { ...store.workerOutput(), status: health(store).status });
       if (req.method === "POST" && ["/api/workstreams/control", "/api/queue/reorder", "/api/preferences/layout"].includes(url.pathname)) {
         if (req.headers.origin !== "http://" + host || req.headers["content-type"]?.split(";")[0] !== "application/json")
           return send(403, { error: "Same-origin JSON required" });

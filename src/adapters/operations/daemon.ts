@@ -30,6 +30,20 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
     throw Error("Another daemon or polling cycle owns this state directory", { cause: error });
   }
   const controller = new AbortController();
+  const originalConsole = Object.fromEntries(["log", "info", "warn", "error", "debug"].map((level) => [level, console[level]]));
+  for (const level of Object.keys(originalConsole)) {
+    console[level] = (...values) => {
+      const line = values.map((value) => {
+        if (value instanceof Error) return value.stack ?? value.message;
+        if (typeof value === "string") return value;
+        try { return JSON.stringify(value); }
+        catch { return String(value); }
+      }).join(" ");
+      try { store.appendWorkerOutput(new Date().toISOString() + " " + level.toUpperCase() + " " + line + "\n"); }
+      catch { /* Keep console output available if the local journal is unavailable. */ }
+      originalConsole[level].apply(console, values);
+    };
+  }
   const state = {
     pid: process.pid,
     startedAt: Date.now(),
@@ -49,6 +63,7 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
       queued: [...(engine?.queue.keys() ?? [])],
       checks: worker.checkCapacity,
     });
+  console.info("Master orchestrator started", { pid: state.pid, tenant: c.tenant, tracker: c.tracker.type });
   const stop = () => {
     if (controller.signal.aborted) return;
     state.status = "stopping";
@@ -73,6 +88,7 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
       let wait = c.intervalSeconds * 1000;
       try {
         if (!engine) {
+          console.info("Preflight started");
           await worker.preflight();
           const [me] = await Promise.all([identity(tracker), gh.init()]);
           if (controller.signal.aborted) break;
@@ -83,7 +99,9 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
             { journal: store, tracker, pullRequests: gh, workspace: worker, memory },
             me.value,
           );
+          console.info("Preflight complete. Workstream engine is ready.");
         }
+        console.info("Polling tracker and scheduling work");
         await engine.tick({ background: true });
         if (controller.signal.aborted) break;
         if (engine.discoveryError) throw Error(engine.discoveryError);
@@ -91,6 +109,7 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
         state.status = "running";
         state.error = null;
         state.lastPoll = Date.now();
+        console.info("Poll complete", { active: engine.active.size, queued: engine.queue.size });
       } catch (error) {
         if (controller.signal.aborted) break;
         const operatorAction = needsOperatorAction(error);
@@ -115,6 +134,7 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
     clearTimeout(deadline);
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
+    for (const [level, output] of Object.entries(originalConsole)) console[level] = output;
     state.status = "stopped";
     state.retryAt = null;
     try {

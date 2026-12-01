@@ -168,7 +168,11 @@ export class Worker implements Workspace {
       try {
         await command(this.c.container, ["image", "inspect", image], { timeout: 15000 });
       } catch {
-        await command(this.c.container, ["build", "-t", image, fileURLToPath(new URL("../../../support/agent-runtime/", import.meta.url))], { timeout: 900000 });
+        if (this.c.agentImageSource === "pull") {
+          await command(this.c.container, ["image", "pull", image], { timeout: 600000 });
+        } else {
+          await command(this.c.container, ["build", "-t", image, fileURLToPath(new URL("../../../support/agent-runtime/", import.meta.url))], { timeout: 900000 });
+        }
       }
       await Promise.all([...providers].map(async (provider) => {
         const key = provider === "claude" ? process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_CODE_OAUTH_TOKEN : process.env.OPENAI_API_KEY;

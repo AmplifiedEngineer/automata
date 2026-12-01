@@ -6,7 +6,7 @@ A local TypeScript service that delivers an assigned issue to a GitHub pull requ
 
 Bun is the required JavaScript runtime and package manager; `bun.lock` is committed, and `bun install --frozen-lockfile` installs the locked dependencies. The project pins Bun 1.4.5 in `mise.toml` and `package.json`. With mise, run `mise install`; use `mise exec -- bun …` or initialise mise in your shell so its shims precede Homebrew in `PATH`. Otherwise, `which bun` can continue to resolve to Homebrew.
 
-Install Git, GitHub CLI, TWG CLI (recommended for Jira), ACLI (Jira fallback), and Podman or Docker. Container mode builds a local `ae-workbench-agent:1` image and needs an API key for each configured provider. Add `OPENAI_API_KEY` for Codex and `ANTHROPIC_API_KEY` for Claude Code to `.env`. Set `agentExecution` to `host` in `config.json` to use host-installed CLI tools and logins. Start the container runtime, then run:
+Install Git, GitHub CLI, TWG CLI (recommended for Jira), ACLI (Jira fallback), and Podman or Docker. Container mode needs an API key for each configured provider. Add `OPENAI_API_KEY` for Codex and `ANTHROPIC_API_KEY` for Claude Code to `.env`. Set `agentExecution` to `host` in `config.json` to use host-installed CLI tools and logins. Start the container runtime, then run:
 
 ```sh
 bun install --frozen-lockfile
@@ -21,9 +21,11 @@ On first run, `npm start` opens a local browser wizard. It detects TWG, ACLI, `l
 
 Stop the worker and dashboard before reconfiguring. Run `npm run setup` to replace the bootstrap and selected tenant/project configuration; the wizard pre-fills the current settings and preserves existing `.env` values. Changing trackers selects a separate state directory so each tracker keeps its own journal and worktrees. Restart the worker and dashboard after setup. The screen follows your system appearance by default; choose light or dark in the wizard to override it.
 
-The setup wizard also lets you limit parallel verification containers independently of agent workstreams. Checks each use a container capped at 4 GiB; leave the limit at one on smaller hosts.
+The setup wizard also lets you choose whether to build the agent image locally or pull a prebuilt image, and limit parallel verification containers independently of agent workstreams. Checks each use a container capped at 4 GiB; leave the limit at one on smaller hosts.
 
-Set a Git author name and email. The worker automatically builds the configured agent image and pulls each verification image through Docker or Podman when needed. The first start needs registry access and may take several minutes. Container mode uses provider API keys from `.env`. Host mode uses CLI login state. Jira uses the authenticated TWG CLI first and falls back to authenticated ACLI when TWG is unavailable or unauthenticated. Jira API credentials are not stored by the harness. For Linear, `.env` needs `LINEAR_API_KEY`. Then install and check the supervisors:
+For networks that block public npm access, point Bun installs at your JFrog npm virtual repository with `bun install --registry="$JFROG_NPM_REGISTRY"`, where the value is the repository URL supplied by your company. To avoid building the agent image on developer machines, build and publish `support/agent-runtime/Dockerfile` once from CI to your JFrog Docker repository. Log in with `podman login` or `docker login`, then set `agentImageSource` to `pull` and `agentImage` to the fully qualified JFrog image path in the setup wizard. Startup pulls that image through the configured runtime and does not access npm to build it. The image itself still needs to be rebuilt and published when the pinned Codex or Claude Agent SDK version changes.
+
+Set a Git author name and email. The worker builds the configured agent image in `build` mode or pulls it in `pull` mode. It also pulls each verification image through Docker or Podman when needed. Container mode uses provider API keys from `.env`. Host mode uses CLI login state. Jira uses the authenticated TWG CLI first and falls back to authenticated ACLI when TWG is unavailable or unauthenticated. Jira API credentials are not stored by the harness. For Linear, `.env` needs `LINEAR_API_KEY`. Then install and check the supervisors:
 
 ```sh
 bun src/cli.ts doctor
@@ -31,11 +33,11 @@ bun src/cli.ts service install
 bun src/cli.ts service status
 ```
 
-`npm start` builds the web assets, starts the worker and dashboard together, prints the dashboard URL, and opens it in your default browser. The dashboard shows only tickets assigned to the authenticated tracker user in a kanban from queue through human review. Ticket cards show workflow progress, start/pause/stop actions and queue ordering; global controls apply to all workstreams. Selecting a card opens its checkpoint, conversation, worktree, PR and event history. Stop preserves the checkpoint. The dashboard can display local state and accept control commands while the worker is stopped.
+`npm start` builds the web assets, starts the worker and dashboard together, prints the dashboard URL, and opens it in your default browser. The dashboard shows only tickets assigned to the authenticated tracker user in a kanban from queue through human review. Ticket cards show workflow progress, start/pause/stop actions and queue ordering; global controls apply to all workstreams. Selecting a card opens its checkpoint, conversation, worktree, PR and event history. Agent output shows streaming Claude text and structured results. The Worker output button opens a terminal view of the master orchestrator log, refreshed every second and capped at 200 KB. Stop preserves the checkpoint. The dashboard can display local state and accept control commands while the worker is stopped.
 
 `service install` installs and starts two per-user launchd jobs on macOS, or two systemd user units on Linux. macOS user agents run while the account is logged in. Both supervisors restart failed processes. Use `service stop`, `start`, `restart` and `uninstall` for the pair. Installation captures the current executable, working directory, PATH, `.env` file path and optional LIAM_CONFIG. Set `AE_CONFIG` and `AE_ENV_FILE` to select different files. For a foreground worker without a dashboard, use `bun src/cli.ts run --worker-only`; `bun src/cli.ts web` runs only the dashboard. Bun loads `.env` automatically. `once` runs one live polling cycle.
 
-At service startup the worker preflights the bundled skills, each configured agent CLI and its authentication, the container runtime and configured images (pulling missing images), and the Git author identity. It does not pick up tickets while preflight is failing. Tracker identity and GitHub API access are checked before work starts; use `doctor` to check repository access and configured base branches as well.
+At service startup the worker preflights the bundled skills, the configured agent runtime and its credentials, the container runtime and configured images (building or pulling the agent image, then pulling missing verification images), and the Git author identity. It does not pick up tickets while preflight is failing. Tracker identity and GitHub API access are checked before work starts; use `doctor` to check repository access and configured base branches as well.
 
 ## Configuration and credentials
 
@@ -93,7 +95,7 @@ The harness runs on Bun and uses Bun’s native `bun:sqlite` driver for its loca
 | Journal | `src/adapters/journal` | Durable SQLite workstream state, events and queued messages |
 | Operations | `src/adapters/operations` | Daemon, dashboard HTTP API, message validation and OS supervision |
 | Runtime and telemetry | `src/adapters/runtime`, `src/adapters/telemetry` | Managed subprocesses and OpenTelemetry |
-| Composition and UI | `src/cli.ts`, `web/app.tsx` | Wire the ports and serve the React interface built with Vite |
+| Composition and UI | `src/cli.ts`, `web/app.tsx`, `web/features` | Wire the ports and serve the React interface built with Vite |
 
 An SQLite transaction persists a ticket snapshot with its journal event. Operator commands use a separate transactional inbox, so a worker saving an older in-memory snapshot cannot overwrite newer direction. A repeat delivery with the same command ID is idempotent. An exclusive lock admits one worker per state directory. Liam handles scoped recall and learning. The local journal is authoritative for restart and delivery reconciliation. Back up the entire state directory, the registry and Liam's storage.
 
@@ -199,7 +201,7 @@ bun run verify
 
 Executable Gherkin features in `features/workstream.feature` drive the application through its ports. Scenarios cover verified delivery, clarification in the same review thread, reassignment, interruption after a push, pause and resume across restart, and a side request during verification. Integration tests use real local Git repositories, worktrees, journals and libSQL databases. Tracker services, coding responses, Liam and hosted CI are simulated in the offline suite. `doctor` checks the configured live integrations.
 
-Run `bun run dev` to start the daemon, dashboard API and Vite development server together. Frontend and daemon logs stay in the terminal, and the Vite server proxies dashboard API requests to the configured dashboard port. Use `bun run web` to run only the dashboard backend.
+Run `bun run dev` to start the daemon, dashboard API and Vite development server together. Frontend and daemon logs stay in the terminal, and the dashboard Worker output view mirrors the master orchestrator log. The Vite server proxies dashboard API requests to the configured dashboard port. Use `bun run web` to run only the dashboard backend.
 
 [Amplified Engineer skills](https://github.com/AmplifiedEngineer/skills) · [Liam](https://github.com/protocortex/liam) · [Codex CLI](https://developers.openai.com/codex/noninteractive/) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) · [Turso](https://docs.turso.tech/sdk/ts/reference)
 

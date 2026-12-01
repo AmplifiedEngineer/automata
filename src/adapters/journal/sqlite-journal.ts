@@ -61,6 +61,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS agent_streams(run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id) ON DELETE CASCADE, text TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS runs_by_ticket ON agent_runs(ticket,id);
       CREATE TABLE IF NOT EXISTS runtime (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS worker_output (id INTEGER PRIMARY KEY CHECK(id=1), text TEXT NOT NULL, updated INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS work_control (id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL DEFAULT 'running');
       CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       INSERT OR IGNORE INTO work_control(id,mode) VALUES(1,'running');
@@ -325,6 +326,14 @@ export class Store {
   runtime() {
     const row = this.db.prepare("SELECT body FROM runtime WHERE id=1").get();
     return row ? JSON.parse(String(row.body)) : null;
+  }
+  appendWorkerOutput(line: string) {
+    this.db.prepare("INSERT INTO worker_output(id,text,updated) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET text=substr(worker_output.text || excluded.text,-200000),updated=excluded.updated")
+      .run(line, Date.now());
+  }
+  workerOutput() {
+    const row = this.db.prepare("SELECT text,updated FROM worker_output WHERE id=1").get();
+    return row ? { text: String(row.text), updated: Number(row.updated) } : { text: "", updated: null };
   }
   job(key: string): WorkstreamState | null {
     const row = this.db.prepare("SELECT body FROM jobs WHERE key=?").get(key);
