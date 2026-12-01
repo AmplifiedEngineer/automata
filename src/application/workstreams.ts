@@ -405,6 +405,7 @@ export class Engine {
       pr: j.pr,
       request: e,
       operatorDirection: control.notes,
+      reviewFeedback: o.feedback,
       directionAlreadyHandledThrough: j.directionThrough ?? 0,
       priorWork: this.journal.events(j.key, 16),
       memory: o.memory,
@@ -465,25 +466,53 @@ export class Engine {
           o.plan.report += "\n\nThe acceptance evidence map contains invalid criterion IDs or references to checks that are not configured. Clarify the criteria or add the missing checks.";
         }
       }
+      if (o.plan.decision === "build" && !o.plan.acceptanceCriteria?.length) {
+        o.plan.decision = "question";
+        o.plan.report += "\n\nThe plan has no acceptance criteria, so it cannot be submitted for approval. Add verifiable acceptance criteria and evidence.";
+      }
+      if (o.plan.decision === "build" && o.plan.questions?.length) {
+        o.plan.decision = "question";
+        o.plan.report += "\n\nThe plan still has open decisions. Resolve them before requesting approval.";
+      }
       this.save(j, "plan", o.plan);
       if (o.plan.decision !== "build") {
         if (o.target === "conflict" && o.plan.decision === "answer")
           throw Error("Conflict requires repair or a question");
         this.setMessage(j, o, o.plan.report, o.plan.decision, o.plan.lesson);
-      } else if (this.c.projects[j.project].planAuthority === "exact") {
+      } else {
         new Workstream(j).requestApproval(commentsFor(o.target, ss.i, ss.pr) ?? []);
         this.save(j, "approval-requested", {
           token: o.approval,
-        });
-      } else {
-        transition(o, "build");
-        this.save(j, "standing-authority", {
-          version: o.version,
         });
       }
     }
     if (this.interrupted(j, delivered)) return;
     if (o.phase === "approval") {
+      if (o.dashboardReview) {
+        const review = o.dashboardReview;
+        delete o.dashboardReview;
+        if (review.action === "approve") {
+          transition(o, "build");
+          this.save(j, "plan-approved-in-dashboard", { comment: review.comment ?? "" });
+        } else if (review.action === "request-changes") {
+          o.feedback = review.comment;
+          o.plan = undefined;
+          o.approval = undefined;
+          o.approvalBaseline = undefined;
+          transition(o, "plan");
+          this.save(j, "plan-changes-requested", { comment: review.comment });
+          return;
+        } else {
+          o.feedback = review.comment;
+          o.approval = undefined;
+          o.approvalBaseline = undefined;
+          transition(o, "plan");
+          j.blocked = true;
+          j.blockedReason = "Plan rejected by the reviewer. Add direction and retry to generate a revised plan.";
+          this.save(j, "plan-rejected-in-dashboard", { comment: review.comment });
+          return;
+        }
+      }
       const authorised = isIssue(o.target)
         ? this.me
         : this.c.operatorGithubLogin || this.pullRequests.login;
@@ -496,16 +525,18 @@ export class Engine {
           number: o.approval,
         });
       }
-      const approved = new Workstream(j).hasApproval(replies, authorised);
+      const approved = o.phase === "build" || new Workstream(j).hasApproval(replies, authorised);
       if (!approved) {
         await this.note(j, o.target, o.plan.report, digest(["approval", j.key, o.approval]), ss);
         return;
       }
-      transition(o, "build");
-      this.save(j, "exact-authority", {
-        token: o.approval,
-        actor: authorised,
-      });
+      if (o.phase === "approval") {
+        transition(o, "build");
+        this.save(j, "exact-authority", {
+          token: o.approval,
+          actor: authorised,
+        });
+      }
     }
     while (["build", "checks", "review"].includes(o.phase)) {
       if (this.interrupted(j)) return;
@@ -528,7 +559,7 @@ export class Engine {
           o.plan,
           o.approval
             ? "Exact approval " + o.approval
-            : "Operator standing authority for " + j.project,
+            : "Exact reviewer approval " + (o.approval ?? "from dashboard"),
         );
         if (o.target === "conflict" && !o.sha) await this.workspace.merge(o.w);
         const result = await this.workspace.agent("implement", o.w.dir, {

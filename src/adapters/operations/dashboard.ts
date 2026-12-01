@@ -11,6 +11,7 @@ import { ResultAsync } from "neverthrow";
 import { match } from "ts-pattern";
 import { z } from "zod";
 import { STALE_MS } from "./daemon.ts";
+import { planMarkdown } from "../../domain/plan-markdown.ts";
 
 const root = fileURLToPath(new URL("../../../dist/", import.meta.url));
 const allowedFile = /^\/(?:index\.html|assets\/[\w.-]+\.(?:js|css))$/;
@@ -134,6 +135,7 @@ function detail(store, j, c) {
     worktree: j.op?.w?.dir ?? null,
     questions: Object.values(j.waiting ?? {}),
     approval: j.op?.phase === "approval" ? j.op.plan?.report : null,
+    planMarkdown: j.op?.plan ? planMarkdown(j.key, j.op.plan, "draft") : null,
     retryAt: j.errors ? j.retryAfter : null,
     blockedReason: j.blockedReason ?? null,
     events,
@@ -225,6 +227,23 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
         j.retryThrough = store.control(j.key).retryRevision;
         store.save(j, "budget-extended", { addedSeconds: seconds, totalExtraSeconds: j.runBudgetExtensionSeconds });
         return send(200, { saved: true, extraSeconds: j.runBudgetExtensionSeconds });
+      }
+      const reviewRoute = url.pathname.match(/^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)\/plan-review$/);
+      if (req.method === "POST" && reviewRoute) {
+        const j = store.job(reviewRoute[1]);
+        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser()) return send(404, { error: "Unknown ticket" });
+        if (req.headers.origin !== "http://" + host || req.headers["content-type"]?.split(";")[0] !== "application/json") return send(403, { error: "Same-origin JSON required" });
+        let body = "";
+        for await (const chunk of req) { body += chunk; if (body.length > 5000) return send(413, { error: "Review comment is too long" }); }
+        let input;
+        try { input = z.strictObject({ action: z.enum(["approve", "request-changes", "reject"]), comment: z.string().max(4000).optional() }).parse(JSON.parse(body)); }
+        catch { return send(400, { error: "Invalid plan review" }); }
+        if (j.op?.phase !== "approval" || !j.op.plan) return send(409, { error: "This ticket has no plan awaiting review" });
+        if (j.op.dashboardReview) return send(409, { error: "A plan review decision is already queued" });
+        if (input.action !== "approve" && !input.comment?.trim()) return send(400, { error: "Add a comment for this decision" });
+        j.op.dashboardReview = { action: input.action, comment: input.comment?.trim() };
+        store.save(j, "dashboard-review", { action: input.action, comment: input.comment?.trim() ?? "" });
+        return send(200, { saved: true });
       }
       const route = url.pathname.match(
         /^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)(\/(?:ask|control|messages|lessons\/correction))?$/,

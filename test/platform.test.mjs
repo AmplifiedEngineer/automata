@@ -158,9 +158,18 @@ test("plan output accepts structured acceptance criteria from agent CLIs", () =>
   const plan = {
     decision: "build",
     report: "Implement the requested behaviour.",
+    objective: "Implement the requested behaviour.",
+    scope: [],
+    requirements: [],
+    decisions: [],
+    components: [],
+    interfaceChanges: [],
     acceptanceCriteria: [{ id: "AC-1", criterion: "Empty input is handled.", checkIds: ["CHECK-1"], manual: "" }],
     implementationSteps: ["Update the parser."],
     verificationPlan: ["Run the parser tests."],
+    dependencies: [],
+    documentationUpdates: [],
+    questions: [],
     risks: [],
     sources: [],
     optimisations: [],
@@ -386,7 +395,7 @@ test('an existing worker changes role and provider between calls and separates t
 const fs=require('node:fs'),args=process.argv.slice(2);let user='';process.stdin.on('data',s=>user+=s);
 process.stdin.on('end',()=>{const codex=args.includes('exec'),system=codex?args[args.indexOf('-c')+1]:args[args.indexOf('--append-system-prompt')+1];
 fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({codex,user,system})+'\\n');
-const result={decision:'build',report:'plan',acceptanceCriteria:[],implementationSteps:[],verificationPlan:[],risks:[],sources:[],optimisations:[],lesson:''};
+const result={decision:'build',report:'plan',objective:'Implement requested change.',scope:[],requirements:[],decisions:[],components:[],interfaceChanges:[],acceptanceCriteria:[],implementationSteps:[],verificationPlan:[],dependencies:[],documentationUpdates:[],questions:[],risks:[],sources:[],optimisations:[],lesson:''};
 if(codex)fs.writeFileSync(args[args.indexOf('-o')+1],JSON.stringify(result));else console.log(JSON.stringify({type:'result',subtype:'success',structured_output:result}));});`;
   for(const name of ['codex','claude']){await writeFile(join(bin,name),script);await chmod(join(bin,name),0o755);}
   const old=process.env.PATH;process.env.PATH=bin+':'+old;t.after(()=>process.env.PATH=old);

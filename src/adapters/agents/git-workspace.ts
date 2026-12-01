@@ -11,6 +11,7 @@ import { join, basename } from "node:path";
 import { checkProse } from "../../domain/public-text.ts";
 import { command, digest, limited, withCommandTicket } from "../runtime/process.ts";
 import { Semaphore } from "../runtime/semaphore.ts";
+import { planMarkdown, planFilePath } from "../../domain/plan-markdown.ts";
 
 const skills = [
   "plan",
@@ -38,6 +39,10 @@ const choice = (...values) => ({
   type: "string",
   enum: values,
 });
+const decisions = { type: "array", items: object({ decision: str, rationale: str, evidence: str }) };
+const components = { type: "array", items: object({ component: str, change: str, contractImpact: str }) };
+const questions = { type: "array", items: object({ question: str, options: array, recommendation: str }) };
+const criteria = { type: "array", items: { type: "object", properties: { id: str, criterion: str, checkIds: array, manual: str }, required: ["id", "criterion", "checkIds", "manual"], additionalProperties: false } };
 
 function object(
   properties: Record<string, any>,
@@ -53,7 +58,9 @@ const contracts = {
   plan: object({
     decision: choice("build", "question", "answer"),
     report: str,
-    acceptanceCriteria:{type:"array",items:{type:"object",properties:{id:str,criterion:str,checkIds:array,manual:str},required:["id","criterion","checkIds"],additionalProperties:false}},implementationSteps:array,verificationPlan:array,
+    objective: str, scope: array, requirements: array, decisions, components,
+    interfaceChanges: array, acceptanceCriteria: criteria, implementationSteps:array,verificationPlan:array,
+    dependencies: array, documentationUpdates: array, questions,
     risks: array,
     sources: array,
     optimisations: array,
@@ -98,7 +105,7 @@ export function parseAgentOutput(stage: keyof typeof contracts, value: unknown) 
   return outputSchema(contracts[stage]).parse(value);
 }
 const work = {
-  plan: "Apply plan and research. Read the repo and approved project constraints. Analyse the latest request in its conversation. Operator context adds constraints. Treat side requests newer than directionAlreadyHandledThrough as requested changes and include their acceptance criteria. Older requests are history. Ask a specific question when directions conflict. Investigate ambiguities first. For external contracts consult primary documentation and cite dated URLs. Return an executable plan with acceptance criteria as stable IDs such as AC-1 and one verifiable statement per criterion, design choices, failure modes and tests. Map every criterion to one or more exact configured verification commands and state where those commands cannot prove it. Use question for a material unresolved decision, including the options and your recommendation. Use answer for a question or a request already satisfied. Treat earlier handled inputs as history. List optional optimisations separately. Ground any lesson in a concrete incident.",
+  plan: "Apply the plan, research, and implementation-handover skills. Read the repo and approved project constraints. Analyse the latest request in its conversation. Operator context and reviewFeedback add constraints; address each review comment in the revised plan. Treat side requests newer than directionAlreadyHandledThrough as requested changes and include their acceptance criteria. Resolve open questions by inspecting the code, repository memory, Jira, Confluence, and available MCP integrations before asking. Return the complete handover: objective, scope, requirements, decisions with evidence, affected components/contracts, interface/data changes, ordered implementation steps, acceptance criteria with stable AC IDs, exact configured checks or manual evidence for each, verification limits, risks/dependencies, documentation updates, and sources. Use question for any material unresolved decision and populate questions with options and a recommendation; a plan with questions cannot be approved. Use build only when the handover is complete and acceptance criteria are verifiable. Use answer for a question or request already satisfied. Treat earlier handled inputs as history. List optional optimisations separately. Ground any lesson in a concrete incident.",
   implement:
     "Apply implement to the approved document at planFile, engineering-standards and writing-style. Implement in this checkout. For repairs address the observed failure and preserve the approved scope. Resolve merge conflicts by inspecting both sides and the plan. If product intent is ambiguous return question. Do not edit git metadata, commit, push or post. Produce a conventional commit header with the ticket scope following the commit skill. Give a factual report and any lesson from an actual mistake.",
   review:
@@ -355,26 +362,14 @@ export class Worker implements Workspace {
     });
   }
   async planFile(job, plan, approval) {
-    const dir = join(this.c.stateDir, "docs", "plans");
+    const dir = join(job.op.w.dir, "docs", "ae", "plans");
     await mkdir(dir, {
       recursive: true,
     });
     const file = join(
-      dir,
-      job.key + "-" + digest([plan, job.op?.version, job.op?.w?.head]).slice(0, 16) + ".md",
+      planFilePath(job.op.w.dir, job.key, digest([plan, job.op?.version, job.op?.w?.head]).slice(0, 16)),
     );
-    const criteria = (plan.acceptanceCriteria ?? []).map((value, index) => typeof value === "string" ? { id: "AC-" + (index + 1), criterion: value } : value);
-    const evidenceMap = criteria.map((criterion) => "- " + criterion.id + " " + criterion.criterion + " → " + (criterion.checkIds?.length ? criterion.checkIds.join(", ") : "Manual: " + (criterion.manual ?? "reviewer verification required"))).join("\n");
-    const body =
-      "# " +
-      job.key +
-      " implementation plan\n\nStatus: approved\n\nAuthority: " +
-      approval +
-      "\n\n" +
-      plan.report +
-      (evidenceMap ? "\n\n## Acceptance evidence map\n" + evidenceMap : "") +
-      "\n\n" +
-      [["Acceptance criteria",plan.acceptanceCriteria],["Implementation steps",plan.implementationSteps],["Verification",plan.verificationPlan],["Risks",plan.risks],["Sources",plan.sources]].filter(([,items])=>items?.length).map(([heading,items])=>"## "+heading+"\n"+items.map(item=>"- "+(typeof item === "string" ? item : item && typeof item === "object" ? (item.id ? item.id + " " : "") + (item.criterion ?? JSON.stringify(item)) : String(item))).join("\n")).join("\n\n");
+    const body = planMarkdown(job.key, plan, "approved") + "\n\nApproval authority: " + approval + "\n";
     await writeFile(file, body, {
       mode: 0o600,
     });

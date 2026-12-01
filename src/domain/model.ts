@@ -40,8 +40,15 @@ export interface Checks {
   evidence?: Array<{ criterionId: string; command: string[]; result: "passed" | "failed" }>;
 }
 export interface Plan {
+  objective?: string;
+  scope?: string[];
+  requirements?: string[];
+  decisions?: Array<{ decision: string; rationale: string; evidence: string }>;
+  components?: Array<{ component: string; change: string; contractImpact: string }>;
+  interfaceChanges?: string[];
   acceptanceCriteria?: Array<{ id: string; criterion: string; checkIds: string[]; manual?: string }>;
-  implementationSteps?:string[];verificationPlan?:string[];
+  implementationSteps?:string[];verificationPlan?:string[]; dependencies?:string[]; documentationUpdates?:string[];
+  questions?: Array<{ question: string; options: string[]; recommendation: string }>;
   decision: "build" | "question" | "answer";
   report: string;
   risks?: string[];
@@ -81,6 +88,7 @@ export interface Operation {
   feedback?: string;
   approval?: string;
   approvalBaseline?: string[];
+  dashboardReview?: { action: "approve" | "request-changes" | "reject"; comment?: string };
   legacyApproval?: string;
   started?: boolean;
   startedAt?: number;

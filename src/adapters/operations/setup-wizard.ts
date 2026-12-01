@@ -85,7 +85,7 @@ function definitions(input: z.infer<typeof wizardInput>) {
         base: input.base,
         image: input.image,
         checks: [tokenize(input.checkCommand)],
-        planAuthority: "standing",
+        planAuthority: "exact",
         reviewers: [],
         watchCI: true,
       },

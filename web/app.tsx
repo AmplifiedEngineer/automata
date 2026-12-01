@@ -1,12 +1,15 @@
 import {Button} from "./components/ui/button";
+import {Badge as ShadcnBadge} from "./components/ui/badge";
 import {Tabs,TabsList,TabsTrigger,TabsContent} from "./components/ui/tabs";
 import {Input} from "./components/ui/input";
 import {Textarea} from "./components/ui/textarea";
 import {Card} from "./components/ui/card";
 import {Activity,ListTodo,CircleAlert,CheckCircle2,Bell,Search,X,ArrowUpRight,Play,Pause,Square,ChevronUp,ChevronDown} from "lucide-react";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import "./style.css";
 
 const title = (s) => s.replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase());
@@ -82,6 +85,7 @@ const detail = job.extend({messages:z.array(queuedMessage),
   worktree: z.string().nullable(),
   questions: z.array(z.string()),
   approval: z.string().nullish(),
+  planMarkdown: z.string().nullable(),
   events: z.array(
     z.object({ at: z.string(), kind: z.string(), id: z.number(), detail: z.string().nullish(), command:z.string().nullish(), exitCode:z.number().nullable().nullish(), stdout:z.string().nullable().nullish(), stderr:z.string().nullable().nullish(), cwd:z.string().nullable().nullish() }),
   ),
@@ -97,21 +101,21 @@ function WorkCard({ item, selected, onSelect, onControl, onMove }) {
   const progress = progressIndex(item);
   const current = attention(item) ? (item.checkpoint ? title(item.checkpoint) : title(item.stage)) : title(item.checkpoint ?? item.stage);
   const isClosed = item.stage === "closed" || item.stage === "done";
-  return <Card className={"gap-3 p-3 py-3 transition-colors hover:border-ring " + (selected ? "border-primary ring-2 ring-primary/20" : "")}>
-    <button className="card-select grid w-full gap-2 border-0 bg-transparent p-0 text-left text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" onClick={onSelect} aria-label={item.key + ": " + item.summary + ", " + current} aria-pressed={selected}>
-      <span className="card-top flex w-full items-center justify-between gap-2"><span className="mono key">{item.key}</span><Badge state={item.stage}/></span>
-      <strong className="card-title line-clamp-3 text-sm font-semibold leading-5">{item.summary}</strong>
-      <span className="card-repo truncate text-xs text-muted-foreground">{item.repo}</span>
-      <span className="progress-steps grid grid-cols-4 gap-1" aria-label={progress < 0 ? "Not started" : "Workflow progress: " + current}>
+  return <Card className={"gap-3 p-3 transition-colors hover:border-ring " + (selected ? "border-primary ring-2 ring-primary/20" : "")}>
+    <button className="grid w-full gap-2 border-0 bg-transparent p-0 text-left text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" onClick={onSelect} aria-label={item.key + ": " + item.summary + ", " + current} aria-pressed={selected}>
+      <span className="flex w-full items-center justify-between gap-2"><span className="font-mono text-xs font-semibold text-primary">{item.key}</span><Badge state={item.stage}/></span>
+      <strong className="line-clamp-3 text-sm font-semibold leading-5">{item.summary}</strong>
+      <span className="truncate text-xs text-muted-foreground">{item.repo}</span>
+      <span className="grid grid-cols-4 gap-1" aria-label={progress < 0 ? "Not started" : "Workflow progress: " + current}>
         {["Plan", "Build", "Verify", "PR"].map((step, index) => <span key={step} className={"flex min-w-0 items-center gap-1 whitespace-nowrap text-[10px] " + (index < progress ? "text-primary" : index === progress ? "text-primary font-medium" : "text-muted-foreground")}><i className={"h-1.5 w-1.5 shrink-0 rounded-full " + (index < progress || index === progress ? "bg-primary" : "bg-border")}/>{step}</span>)}
       </span>
-      <span className="card-bottom flex items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground"><span>{current}</span>{item.pr && <span className="inline-flex items-center gap-1 text-primary">PR #{item.pr.number} <ArrowUpRight size={12}/></span>}</span>
+      <span className="flex items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground"><span>{current}</span>{item.pr && <span className="inline-flex items-center gap-1 text-primary">PR #{item.pr.number} <ArrowUpRight size={12}/></span>}</span>
     </button>
-    {!isClosed && !item.inBacklog && <div className="card-actions flex items-center gap-1 border-t border-border pt-2" aria-label={"Controls for " + item.key}>
+    {!isClosed && !item.inBacklog && <div className="flex items-center gap-1 border-t border-border pt-2" aria-label={"Controls for " + item.key}>
       <Button variant="ghost" size="xs" title="Start or resume" aria-label="Start or resume workstream" disabled={!item.paused && !item.stopped && item.stage !== "blocked" && item.stage !== "queued"} onClick={() => onControl(item.stage === "blocked" ? "retry" : "start")}><Play/><span>Start</span></Button>
       <Button variant="ghost" size="xs" title="Pause at the next safe checkpoint" aria-label="Pause workstream" disabled={item.paused || item.stopped} onClick={() => onControl("pause")}><Pause/><span>Pause</span></Button>
       <Button variant="ghost" size="xs" title="Stop and preserve the checkpoint" aria-label="Stop workstream" disabled={item.stopped} onClick={() => onControl("stop")}><Square/><span>Stop</span></Button>
-      {item.inQueue && <span className="move-actions ml-auto flex items-center gap-1"><Button variant="ghost" size="icon-xs" title="Move earlier in queue" aria-label="Move ticket earlier in queue" onClick={() => onMove(-1)}><ChevronUp/></Button><Button variant="ghost" size="icon-xs" title="Move later in queue" aria-label="Move ticket later in queue" onClick={() => onMove(1)}><ChevronDown/></Button></span>}
+      {item.inQueue && <span className="ml-auto flex items-center gap-1"><Button variant="ghost" size="icon-xs" title="Move earlier in queue" aria-label="Move ticket earlier in queue" onClick={() => onMove(-1)}><ChevronUp/></Button><Button variant="ghost" size="icon-xs" title="Move later in queue" aria-label="Move ticket later in queue" onClick={() => onMove(1)}><ChevronDown/></Button></span>}
     </div>}
   </Card>;
 }
@@ -157,11 +161,13 @@ function usePoll<T>(path: string, schema: z.ZodType<T>) {
 }
 function Badge({ state }: { state: string }) {
   const needsAttention = ["waiting", "retrying", "blocked", "paused", "operator-paused", "stopped"].includes(state);
+  const variant = state === "offline" || state === "stopped" ? "destructive" : needsAttention ? "secondary" : state === "done" || state === "closed" ? "outline" : "default";
+  const tone = needsAttention ? "bg-amber-100 text-amber-950 dark:bg-amber-950 dark:text-amber-100" : ["done", "closed"].includes(state) ? "bg-emerald-100 text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100" : "";
   return (
-    <span className={"badge " + (needsAttention ? "needs-attention" : state)}>
-      <i />
+    <ShadcnBadge variant={variant} className={tone}>
+      <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
       {needsAttention ? "Needs attention" : state === "running" ? "Running" : title(state)}
-    </span>
+    </ShadcnBadge>
   );
 }
 function Composer({ticket,closed}:{ticket:string;closed:boolean}){
@@ -179,77 +185,123 @@ function Composer({ticket,closed}:{ticket:string;closed:boolean}){
       if(!r.ok)throw Error((await r.json()).error);change();setText('');setFiles([]);setFeedback(command==='ask'?'Question queued.':command==='retry'?'Retry requested.':control?'Control recorded.':'Direction recorded.');
     }catch(err){setFeedback(err.message);}finally{setBusy(false);}
   }
-  return <form onSubmit={send}><fieldset disabled={busy}><label>Message intent <select value={kind} onChange={e=>{change();setKind(e.target.value);}}>{!closed&&<><option value="request">Steer the work</option><option value="context">Add context</option></>}<option value="ask">Ask a question</option></select></label>
+  return <form onSubmit={send} className="space-y-3 border-t border-border pt-4"><fieldset disabled={busy} className="space-y-3"><label className="grid gap-2 text-sm font-medium">Message intent <select className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm font-normal text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" value={kind} onChange={e=>{change();setKind(e.target.value);}}>{!closed&&<><option value="request">Steer the work</option><option value="context">Add context</option></>}<option value="ask">Ask a question</option></select></label>
     <Textarea aria-label="Message" placeholder="Write a message, paste a file, or type /start, /pause, /stop or /retry…" value={text} maxLength={4000} onChange={e=>{change();setText(e.target.value);}} onPaste={e=>{const items=Array.from(e.clipboardData.files);if(items.length){e.preventDefault();attach(items);}}}/>
-    <label>Attach files <input type="file" multiple onChange={e=>{attach(Array.from(e.target.files??[]));e.target.value='';}}/></label>
-    {files.map((f,i)=><button type="button" key={i} onClick={()=>{change();setFiles(files.filter((_,n)=>n!==i));}}>{f.name} ×</button>)}
+    <label className="grid gap-2 text-sm font-medium">Attach files <Input type="file" multiple onChange={e=>{attach(Array.from(e.target.files??[]));e.target.value='';}}/></label>
+    {files.map((f,i)=><Button variant="outline" size="sm" type="button" key={i} onClick={()=>{change();setFiles(files.filter((_,n)=>n!==i));}}>{f.name} <X/></Button>)}
     <Button disabled={busy||(!text.trim()&&!files.length)}>Send message</Button></fieldset>
     <p role="status">{feedback}</p></form>;
+}
+function PlanReview({ ticket, markdown }: { ticket: string; markdown: string }) {
+  const [comment, setComment] = useState("");
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function decide(action: "approve" | "request-changes" | "reject") {
+    if (action !== "approve" && !comment.trim()) { setStatus("Add a comment before requesting changes or rejecting this plan."); return; }
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/tickets/${ticket}/plan-review`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, comment: comment.trim() }),
+      });
+      if (!response.ok) throw Error((await response.json()).error ?? "Plan review could not be saved");
+      setStatus(action === "approve" ? "Plan approved. Implementation will start at the next worker cycle." : action === "reject" ? "Plan rejected and the workstream paused." : "Changes requested. The planner will revise the plan.");
+      setComment("");
+    } catch (error) { setStatus(error.message); }
+    finally { setBusy(false); }
+  }
+  return <Card className="gap-4 p-4" aria-labelledby="plan-review-heading">
+    <div><h3 id="plan-review-heading" className="text-base font-semibold">Plan review</h3><p className="mt-1 text-sm text-muted-foreground">Review the proposed work before the implementer starts.</p></div>
+    <div className="max-h-[55vh] overflow-auto rounded-md border bg-background p-4 text-sm leading-6">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+        h1: ({children}) => <h1 className="mb-4 text-2xl font-bold tracking-tight">{children}</h1>,
+        h2: ({children}) => <h2 className="mb-2 mt-6 text-lg font-semibold tracking-tight">{children}</h2>,
+        h3: ({children}) => <h3 className="mb-2 mt-4 font-semibold">{children}</h3>,
+        p: ({children}) => <p className="my-2">{children}</p>,
+        ul: ({children}) => <ul className="my-2 list-disc space-y-1 pl-6">{children}</ul>,
+        ol: ({children}) => <ol className="my-2 list-decimal space-y-1 pl-6">{children}</ol>,
+        li: ({children}) => <li className="pl-1">{children}</li>,
+        table: ({children}) => <div className="my-3 overflow-x-auto"><table className="w-full border-collapse text-left">{children}</table></div>,
+        th: ({children}) => <th className="border px-2 py-1 font-semibold">{children}</th>,
+        td: ({children}) => <td className="border px-2 py-1 align-top">{children}</td>,
+        code: ({children}) => <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.9em]">{children}</code>,
+        a: ({href, children}) => <a className="text-primary underline underline-offset-4" href={href} target="_blank" rel="noreferrer">{children}</a>,
+      }}>{markdown}</ReactMarkdown>
+    </div>
+    <label className="grid gap-2 text-sm font-medium">Review comment <Textarea value={comment} maxLength={4000} onChange={event => setComment(event.target.value)} placeholder="Required when requesting changes or rejecting" /></label>
+    <div className="flex flex-wrap gap-2">
+      <Button disabled={busy} onClick={() => decide("approve")}>Approve plan</Button>
+      <Button variant="outline" disabled={busy || !comment.trim()} onClick={() => decide("request-changes")}>Request changes</Button>
+      <Button variant="destructive" disabled={busy || !comment.trim()} onClick={() => decide("reject")}>Reject plan</Button>
+    </div>
+    {status && <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{status}</p>}
+  </Card>;
 }
 function Inspector({ ticket }: { ticket: string }) {
   const { data: d, error } = usePoll("/api/tickets/" + ticket, detail);
   const [tab,setTab]=useState("Activity");
   if (!d)
     return (
-      <aside className="panel inspector">
+      <aside className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4 text-card-foreground shadow-sm">
         <p>{error ?? "Loading ticket…"}</p>
       </aside>
     );
   return (
-    <aside className="panel inspector">
-      <div className="row">
-        <span className="mono key">{d.key}</span>
+    <aside className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4 text-card-foreground shadow-sm">
+      <div className="flex items-center justify-between gap-3">
+        <span className="font-mono text-xs font-semibold text-primary">{d.key}</span>
         <Badge state={d.stage} />
       </div>
-      <h2>{d.summary}</h2>
-      <div className="links">
+      <h2 className="text-xl font-semibold tracking-tight">{d.summary}</h2>
+      <div className="flex flex-wrap gap-3 text-sm font-medium">
         {d.issueUrl && (
-          <a href={d.issueUrl} target="_blank" rel="noreferrer">
+          <a className="text-primary underline-offset-4 hover:underline" href={d.issueUrl} target="_blank" rel="noreferrer">
             Open issue ↗
           </a>
         )}
         {d.pr && (
-          <a href={d.pr.url} target="_blank" rel="noreferrer">
+          <a className="text-primary underline-offset-4 hover:underline" href={d.pr.url} target="_blank" rel="noreferrer">
             PR #{d.pr.number} ↗
           </a>
         )}
       </div>
-      <dl>
-        <dt>Repository</dt>
-        <dd>{d.repo}</dd>
-        <dt>{d.agentRuns.length?"Latest agent":"Default agent"}</dt>
-        <dd>{(d.agentRuns[0]?.provider??d.provider) === "claude" ? "Claude Code" : "Codex"}</dd>
-        <dt>Branch</dt>
-        <dd>{d.branch}</dd>
+      <dl className="grid grid-cols-[90px_minmax(0,1fr)] gap-x-3 gap-y-2 border-y py-4 text-sm">
+        <dt className="text-muted-foreground">Repository</dt>
+        <dd className="m-0 break-all font-mono text-xs">{d.repo}</dd>
+        <dt className="text-muted-foreground">{d.agentRuns.length?"Latest agent":"Default agent"}</dt>
+        <dd className="m-0">{(d.agentRuns[0]?.provider??d.provider) === "claude" ? "Claude Code" : "Codex"}</dd>
+        <dt className="text-muted-foreground">Branch</dt>
+        <dd className="m-0 break-all font-mono text-xs">{d.branch}</dd>
         {d.worktree && (
           <>
-            <dt>Worktree</dt>
-            <dd>{d.worktree}</dd>
+            <dt className="text-muted-foreground">Worktree</dt>
+            <dd className="m-0 break-all font-mono text-xs">{d.worktree}</dd>
           </>
         )}
       </dl>
       {(d.approval || d.questions.length > 0) && (
-        <section className="question">
-          <h3>Needs your input</h3>
+        <section className="space-y-2 rounded-md border border-amber-500/30 bg-amber-50 p-3 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100">
+          <h3 className="text-sm font-semibold">Needs your input</h3>
           {[d.approval, ...d.questions].filter(Boolean).map((q, i) => (
-            <p key={i}>{q}</p>
+            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed" key={i}>{q}</p>
           ))}
         </section>
       )}
-      {d.blockedReason && <section className="question blocked-notice"><h3>{d.blockedReason.includes("time budget was reached") ? "Run budget reached" : "Action required before retry"}</h3><p>{d.blockedReason}</p>{d.blockedReason.includes("time budget was reached") ? <><p>Base budget: {Math.round(d.runBudgets.totalSeconds/60)} minutes. Added this run: {Math.round(d.runBudgets.extraSeconds/60)} minutes.</p><Button onClick={async()=>{const r=await fetch('/api/tickets/'+ticket+'/budget',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({seconds:1800})});if(r.ok)location.reload();}}>Add 30 minutes &amp; resume</Button>{d.blockedReason.includes("older run did not retain")&&<p>This earlier run has no saved checkpoint; resuming will restart planning.</p>}</> : <p>Resolve the issue described above, then send <code>/retry</code> in Conversation.</p>}</section>}
-      <Tabs value={tab} onValueChange={setTab}><TabsList aria-label="Ticket views" className="ticket-tabs">
+      {d.checkpoint === "approval" && d.planMarkdown && <PlanReview ticket={ticket} markdown={d.planMarkdown} />}
+      {d.blockedReason && <section className="space-y-2 rounded-md border border-amber-500/30 bg-amber-50 p-3 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"><h3 className="text-sm font-semibold">{d.blockedReason.includes("time budget was reached") ? "Run budget reached" : "Action required before retry"}</h3><p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{d.blockedReason}</p>{d.blockedReason.includes("time budget was reached") ? <><p>Base budget: {Math.round(d.runBudgets.totalSeconds/60)} minutes. Added this run: {Math.round(d.runBudgets.extraSeconds/60)} minutes.</p><Button onClick={async()=>{const r=await fetch('/api/tickets/'+ticket+'/budget',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({seconds:1800})});if(r.ok)location.reload();}}>Add 30 minutes &amp; resume</Button>{d.blockedReason.includes("older run did not retain")&&<p>This earlier run has no saved checkpoint; resuming will restart planning.</p>}</> : <p>Resolve the issue described above, then send <code>/retry</code> in Conversation.</p>}</section>}
+      <Tabs value={tab} onValueChange={setTab}><TabsList aria-label="Ticket views" className="w-full">
         {["Activity","Conversation"].map(t=><TabsTrigger key={t} value={t}>{t}</TabsTrigger>)}
       </TabsList><TabsContent key={tab} value={tab}>
       {error && <p role="alert">{error}</p>}
-      {tab==="Activity"?<ol className="timeline">{[
+      {tab==="Activity"?<ol className="max-h-[500px] list-none space-y-0 overflow-auto p-0">{[
         ...d.events.map(e=>({id:'event-'+e.id,at:new Date(e.at).getTime(),label:e.kind==='command'?'Command':title(e.kind),detail:e.detail,terminal:e.kind==='command'?e:null})),
         ...d.agentRuns.map(r=>({id:'run-'+r.id,at:r.started,label:(r.provider==='claude'?'Claude Code':'Codex')+' · '+title(r.stage),detail:(r.outcome??'Awaiting completion')+(r.ended==null?'':' · '+Math.round((r.ended-r.started)/1000)+'s')}))
-      ].sort((a,b)=>b.at-a.at).map(row=><li key={row.id}><time>{clock(row.at)}</time><div><strong>{row.label}</strong>{row.terminal?<details className="terminal"><summary><code>{row.terminal.command}</code><span className={row.terminal.exitCode===0?'terminal-ok':'terminal-failed'}>{row.terminal.exitCode===0?'exit 0':'exit '+row.terminal.exitCode}</span></summary><div className="terminal-meta">{row.terminal.cwd}</div>{row.terminal.stdout&&<><small>stdout</small><pre>{row.terminal.stdout}</pre></>}{row.terminal.stderr&&<><small>stderr</small><pre className="terminal-stderr">{row.terminal.stderr}</pre></>}{!row.terminal.stdout&&!row.terminal.stderr&&<pre>(no output)</pre>}</details>:row.detail&&<p>{row.detail}</p>}</div></li>)}</ol>:<>
+      ].sort((a,b)=>b.at-a.at).map(row=><li className="grid grid-cols-[55px_minmax(0,1fr)] gap-3 border-b py-3 text-sm last:border-0" key={row.id}><time className="font-mono text-xs text-muted-foreground">{clock(row.at)}</time><div><strong>{row.label}</strong>{row.terminal?<details className="mt-2 overflow-hidden rounded-md border bg-zinc-950 text-zinc-100 dark:bg-zinc-900"><summary className="flex items-center gap-3 p-3 font-mono text-xs"><code className="truncate">{row.terminal.command}</code><span className={"ml-auto shrink-0 " + (row.terminal.exitCode===0?'text-emerald-300':'text-red-300')}>{row.terminal.exitCode===0?'exit 0':'exit '+row.terminal.exitCode}</span></summary><div className="break-all px-3 pb-2 font-mono text-[11px] text-zinc-400">{row.terminal.cwd}</div>{row.terminal.stdout&&<><small className="block px-3 pt-2 font-mono text-[10px] uppercase text-zinc-400">stdout</small><pre className="max-h-[280px] overflow-auto whitespace-pre-wrap break-words p-3 pt-1 font-mono text-[11px] leading-relaxed">{row.terminal.stdout}</pre></>}{row.terminal.stderr&&<><small className="block px-3 pt-2 font-mono text-[10px] uppercase text-zinc-400">stderr</small><pre className="max-h-[280px] overflow-auto whitespace-pre-wrap break-words p-3 pt-1 font-mono text-[11px] leading-relaxed text-red-200">{row.terminal.stderr}</pre></>}{!row.terminal.stdout&&!row.terminal.stderr&&<pre className="p-3 pt-1 font-mono text-xs">(no output)</pre>}</details>:row.detail&&<p className="mt-1 whitespace-pre-wrap break-words text-muted-foreground">{row.detail}</p>}</div></li>)}</ol>:<>
         <p>Checkpoint · {title(d.checkpoint??'watching')}{d.control.paused?' · Paused':''}</p>
-        <div className="history transcript">{[
+        <div className="max-h-[500px] space-y-3 overflow-auto">{[
           ...d.conversation.map(t=>({id:'old-'+t.id,at:t.at,label:'Question',text:t.question,reply:t.answer,files:[]})),
           ...d.messages.map(m=>({id:'msg-'+m.id,at:m.at,label:title(m.kind)+' · '+m.status,text:m.text,reply:m.reply,files:m.files})),
-        ].sort((a,b)=>a.at.localeCompare(b.at)).map(m=><article key={m.id}><small>{m.label} · {m.at} UTC</small>{m.text&&<p><b>You</b> · {m.text}</p>}{m.files.map((f,i)=><small key={i}>{f.name} ({Math.ceil(f.size/1024)} KiB) </small>)}{m.reply&&<p><b>Agent</b> · {m.reply}</p>}</article>)}</div>
+        ].sort((a,b)=>a.at.localeCompare(b.at)).map(m=><article className="space-y-2 border-b pb-3 last:border-0" key={m.id}><small className="text-xs text-muted-foreground">{m.label} · {m.at} UTC</small>{m.text&&<p className="whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm leading-relaxed"><b>You</b> · {m.text}</p>}{m.files.map((f,i)=><small className="block text-xs text-muted-foreground" key={i}>{f.name} ({Math.ceil(f.size/1024)} KiB) </small>)}{m.reply&&<p className="whitespace-pre-wrap break-words rounded-md bg-accent p-3 text-sm leading-relaxed"><b>Agent</b> · {m.reply}</p>}</article>)}</div>
         <Composer ticket={ticket} closed={d.stage==='closed'}/>
       </>}
       </TabsContent></Tabs>
@@ -270,6 +322,31 @@ function App() {
     [selection, select] = useState<string | null>(null),
     [inspectorOpen, setInspectorOpen] = useState(false),
     [controlMessage, setControlMessage] = useState("");
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const selectionTrigger = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!inspectorOpen) { selectionTrigger.current?.focus(); return; }
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])'));
+    focusable()[0]?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); setInspectorOpen(false); }
+      if (event.key === "Tab") {
+        const items = focusable();
+        if (!items.length) return;
+        const first = items[0], last = items.at(-1);
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Node && !dialog.contains(event.target)) focusable()[0]?.focus();
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => { document.removeEventListener("keydown", onKeyDown); document.removeEventListener("focusin", onFocusIn); };
+  }, [inspectorOpen]);
   const jobs = data?.jobs ?? [],
     daemon = data?.daemon ?? { active: [], queued: [], status: "connecting" };
   const isBacklog = (j) => !done(j) && !j.pr &&
@@ -311,22 +388,23 @@ function App() {
   }
   return (
     <>
-      <header>
-        <div className="brand">
-          <span className="mark">AE</span>
-          <strong>AMPLIFIED ENGINEER <span className="brand-sub">/ WORKBENCH</span></strong>
+      <header className="flex items-center justify-between gap-4 border-b bg-background px-4 py-3 md:px-8">
+        <div className="flex items-center gap-3 text-sm font-semibold tracking-tight">
+          <span className="grid size-8 place-items-center rounded-md bg-primary text-xs font-bold text-primary-foreground">AE</span>
+          <strong>AMPLIFIED ENGINEER <span className="font-normal text-muted-foreground">/ WORKBENCH</span></strong>
         </div>
-        <div className="headright">
+        <div className="flex items-center gap-2">
           <label className="flex items-center gap-2 text-sm text-muted-foreground">Theme<select className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" aria-label="Theme" value={theme} onChange={e => setTheme(e.target.value)}><option value="system">System default</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-          <details className="alerts">
-            <summary><Bell size={15} aria-hidden="true"/> Notifications
+          <details className="relative text-sm">
+            <summary className="inline-flex cursor-pointer list-none items-center gap-2 rounded-md border px-3 py-2 text-foreground hover:bg-accent"><Bell size={15} aria-hidden="true"/> Notifications
               {data?.notifications.length ? " (" + data.notifications.length + ")" : ""}
             </summary>
-            <div>
-              {!data?.notifications.length && <p>No recent notifications.</p>}
+            <div className="absolute right-0 top-full z-20 mt-2 max-h-[55vh] w-[min(320px,85vw)] overflow-auto rounded-lg border bg-popover p-3 text-popover-foreground shadow-lg">
+              {!data?.notifications.length && <p className="p-2 text-sm text-muted-foreground">No recent notifications.</p>}
               {data?.notifications.map((n) => (
                 <button
                   key={n.id}
+                  className="block w-full border-b py-3 text-left text-sm last:border-0 hover:bg-accent"
                   onClick={(e) => {
                     setFilter("All");
                     searchFor("");
@@ -346,95 +424,95 @@ function App() {
                       blocked: "Operator action required",
                     }[n.kind]
                   }
-                  <small>{n.at} UTC</small>
+                  <small className="mt-1 block text-xs text-muted-foreground">{n.at} UTC</small>
                 </button>
               ))}
             </div>
           </details>
-          <span className="tenant">Worker</span>
+          <span className="hidden font-mono text-xs text-muted-foreground sm:inline">Worker</span>
           <Badge state={error ? "offline" : daemon.status} />
         </div>
       </header>
-      <main>
-        <div className="heading">
+      <main className="mx-auto w-full max-w-[1800px] space-y-6 px-4 py-6 md:px-8 md:py-8">
+        <div className="flex items-center justify-between">
           <div>
-            <h1>Workstreams</h1>
-            <p>
+            <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">Workstreams</h1>
+            <p className="mt-2 text-sm text-muted-foreground">
               {data
                 ? { jira: "Jira", linear: "Linear", github: "GitHub Issues" }[data.tracker]
                 : "Issue tracker"}{" "}
-              <span> / </span> {data?.tenant ?? "Workspace"}
+              <span className="px-1"> / </span> {data?.tenant ?? "Workspace"}
             </p>
           </div>
         </div>
         {(error || daemon.status === "retrying" || daemon.status === "needs-attention") && (
-          <div role="alert" className="notice">
+          <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
             {error ?? daemon.error ?? "Retrying connection to the issue tracker."}
           </div>
         )}
-        <div className="metrics">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {[
             ["Backlog", jobs.filter(isBacklog).length, ""],
             ["Ordered queue", jobs.filter(isOrdered).length, ""],
             ["In Progress", jobs.filter(isInProgress).length, jobs.filter((j) => isInProgress(j) && attention(j)).length + " need attention"],
             ["Done", jobs.filter(done).length, ""],
           ].map(([name, n, extra],index) => (
-            <div key={name}>
-              <span className="metric-label">{React.createElement([ListTodo,Activity,CircleAlert,CheckCircle2][index],{size:16})}{name}</span>
-              <strong>
+            <Card className="gap-2 p-4" key={name}>
+              <span className="flex items-center gap-2 text-sm text-muted-foreground">{React.createElement([ListTodo,Activity,CircleAlert,CheckCircle2][index],{size:16})}{name}</span>
+              <strong className="text-3xl font-semibold tabular-nums">
                 {data ? n : "—"}
-                <small>{extra}</small>
+                {extra && <small className="ml-2 text-xs font-normal text-muted-foreground">{extra}</small>}
               </strong>
-            </div>
+            </Card>
           ))}
         </div>
-        <p className="capacity-note">Verification containers · {daemon.checks?.active ?? 0} active, {daemon.checks?.waiting ?? 0} waiting / {data?.checkCapacity ?? "—"} allowed</p>
-        <section className="board-shell" aria-label="Workstream kanban board">
-          <div className="board-toolbar">
-            <div className="section-heading"><div><h2>Ticket flow</h2><p>Assigned tickets only. Tickets start when moved to {data?.activeStatus ?? "In Progress"} in the tracker; reorder the queue here.</p></div><span className="count">{list.length} {list.length === 1 ? "ticket" : "tickets"}</span></div>
-            <div className="global-controls" aria-label="Workstream controls">
-              <span className="global-label">All workstreams <Badge state={data?.globalMode ?? "offline"}/></span>
+        <p className="-mt-4 text-xs text-muted-foreground">Verification containers · {daemon.checks?.active ?? 0} active, {daemon.checks?.waiting ?? 0} waiting / {data?.checkCapacity ?? "—"} allowed</p>
+        <section className="min-w-0 space-y-4" aria-label="Workstream kanban board">
+          <div className="grid gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold tracking-tight">Ticket flow</h2><p className="mt-1 text-sm text-muted-foreground">Assigned tickets only. Tickets start when moved to {data?.activeStatus ?? "In Progress"} in the tracker; reorder the queue here.</p></div><ShadcnBadge variant="secondary">{list.length} {list.length === 1 ? "ticket" : "tickets"}</ShadcnBadge></div>
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3" aria-label="Workstream controls">
+              <span className="mr-auto flex items-center gap-2 text-sm font-medium">All workstreams <Badge state={data?.globalMode ?? "offline"}/></span>
               <Button variant="outline" size="sm" onClick={() => globalControl("running")} disabled={data?.globalMode === "running" && !jobs.some((j) => j.paused || j.stopped)}><Play size={14}/>Start all</Button>
               <Button variant="outline" size="sm" onClick={() => globalControl("paused")} disabled={data?.globalMode === "paused"}><Pause size={14}/>Pause all</Button>
               <Button variant="outline" size="sm" onClick={() => globalControl("stopped")} disabled={data?.globalMode === "stopped"}><Square size={13}/>Stop all</Button>
             </div>
-            {controlMessage && <p className="control-feedback" role="status">{controlMessage}</p>}
-            <div className="board-controls"><div className="searchbox"><Search size={16} aria-hidden="true"/><Input
+            {controlMessage && <p className="w-full text-xs text-muted-foreground" role="status">{controlMessage}</p>}
+            <div className="flex flex-wrap items-center justify-between gap-3"><div className="relative min-w-[220px] flex-1"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={16} aria-hidden="true"/><Input className="pl-9"
               type="search"
               aria-label="Filter tickets"
               placeholder="Filter by ticket, title or repository…"
               value={search}
               onChange={(e) => searchFor(e.target.value)}
             />
-            </div><div className="tabs filters">
+            </div><Tabs value={filter} onValueChange={f => { setFilter(f); select(null); setInspectorOpen(false); }}><TabsList className="grid h-9 grid-cols-4">
               {filterNames.map((f) => (
-                <button key={f} aria-pressed={filter === f} onClick={() => { setFilter(f); select(null); setInspectorOpen(false); }}>
+                <TabsTrigger key={f} value={f}>
                   {f}
-                </button>
+                </TabsTrigger>
               ))}
-            </div>
+            </TabsList></Tabs>
             </div>
           </div>
-          {!jobs.length && <div className="board-empty"><h3>{data ? "No tickets yet" : "Loading workstreams…"}</h3><p>Assigned tickets appear here when the daemon detects them.</p></div>}
-          {jobs.length > 0 && !list.length && <div className="board-empty"><h3>No matching tickets</h3><p>Adjust your search or status filter.</p></div>}
+          {!jobs.length && <div className="rounded-lg border border-dashed bg-card px-5 py-16 text-center"><h3 className="font-medium">{data ? "No tickets yet" : "Loading workstreams…"}</h3><p className="mt-2 text-sm text-muted-foreground">Assigned tickets appear here when the daemon detects them.</p></div>}
+          {jobs.length > 0 && !list.length && <div className="rounded-lg border border-dashed bg-card px-5 py-16 text-center"><h3 className="font-medium">No matching tickets</h3><p className="mt-2 text-sm text-muted-foreground">Adjust your search or status filter.</p></div>}
           <div className="overflow-x-auto overscroll-x-contain pb-3"><div className="grid min-w-[1050px] grid-cols-4 gap-3">
             {[{id:"backlog",label:"Backlog",hint:"Assigned to you, not yet in progress",accepts:isBacklog},{id:"queue",label:"Ordered queue",hint:"In progress, waiting for an agent slot",accepts:isOrdered},{id:"progress",label:"In Progress",hint:"Running until done or input is needed",accepts:isInProgress},{id:"done",label:"Done",hint:"Already satisfied or completed",accepts:done}].map((column) => {
               const items = list.filter(column.accepts).sort((a,b) => (a.queuePriority ?? 999999)-(b.queuePriority ?? 999999));
-              return <Card className="flex min-h-[450px] max-h-[calc(100vh-310px)] min-w-0 flex-col overflow-hidden rounded-xl bg-muted p-3 py-3 shadow-none max-[800px]:max-h-[calc(100dvh-360px)] max-[520px]:max-h-[calc(100dvh-380px)]" key={column.id} aria-label={column.label}>
+              return <Card className="max-h-[calc(100dvh-310px)] min-h-[450px] min-w-0 flex-col gap-3 overflow-hidden bg-muted p-3 shadow-none" key={column.id} aria-label={column.label}>
                 <div className="flex items-start justify-between gap-2 border-b border-border px-1 pb-3"><div><h3 className="text-sm font-medium text-foreground">{column.label}</h3><p className="mt-1 max-w-[215px] text-xs leading-4 text-muted-foreground">{column.hint}</p></div><span className="inline-flex shrink-0 items-center rounded-full border bg-secondary px-2 py-0.5 text-xs text-secondary-foreground">{items.length}</span></div>
-                <div className="grid min-h-0 content-start gap-2 overflow-y-auto pt-3">{items.map((item) => <WorkCard key={item.key} item={{...item,inQueue:column.id==="queue",inBacklog:column.id==="backlog"}} selected={item.key === selection} onSelect={() => { select(item.key); setInspectorOpen(true); }} onControl={async (kind) => { if (kind === "start" && item.stage === "queued") await moveQueued(item.key, -9999); if (kind === "retry" && item.stopped) await ticketControl(item.key, "start"); await ticketControl(item.key, kind); }} onMove={(direction) => moveQueued(item.key, direction)}/>)}</div>
+              <div className="grid min-h-0 content-start gap-2 overflow-y-auto pt-3">{items.map((item) => <WorkCard key={item.key} item={{...item,inQueue:column.id==="queue",inBacklog:column.id==="backlog"}} selected={item.key === selection} onSelect={() => { selectionTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; select(item.key); setInspectorOpen(true); }} onControl={async (kind) => { if (kind === "start" && item.stage === "queued") await moveQueued(item.key, -9999); if (kind === "retry" && item.stopped) await ticketControl(item.key, "start"); await ticketControl(item.key, kind); }} onMove={(direction) => moveQueued(item.key, direction)}/>)}</div>
               </Card>;
             })}
           </div></div>
         </section>
-        {inspectorOpen && selected && <div className="drawer-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setInspectorOpen(false); }}>
-          <section className="detail-drawer" role="dialog" aria-modal="true" aria-label={"Ticket details: " + selected}>
-            <button className="drawer-close" aria-label="Close ticket details" onClick={() => setInspectorOpen(false)}><X size={18}/></button>
+        {inspectorOpen && selected && <div className="fixed inset-0 z-10 flex justify-end bg-black/40 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setInspectorOpen(false); }}>
+          <section ref={dialogRef} className="relative h-full w-[min(720px,94vw)] overflow-y-auto bg-background px-5 pb-6 pt-14 shadow-2xl max-sm:w-full max-sm:px-3" role="dialog" aria-modal="true" aria-label={"Ticket details: " + selected}>
+            <Button className="absolute right-3 top-3" variant="outline" size="icon-sm" aria-label="Close ticket details" onClick={() => setInspectorOpen(false)}><X size={18}/></Button>
             <Inspector key={selected} ticket={selected}/>
           </section>
         </div>}
-        <footer>
-          Last successful poll <time>{clock(daemon.lastPoll)}</time>
+        <footer className="text-xs text-muted-foreground">
+          Last successful poll <time className="ml-1 font-mono">{clock(daemon.lastPoll)}</time>
         </footer>
       </main>
     </>

@@ -138,10 +138,9 @@ The daemon polls for new tickets while existing builds run. `maxParallelWorkstre
 
 ## Plan authority and GitHub identity
 
-The upstream implement skill expects a plan or spec whose first status line is `Status: approved`. The planner expects user confirmation before that transition. Choose the policy for each project explicitly.
+Plans are saved as Markdown handovers under `docs/ae/plans/` and remain drafts until a reviewer approves them. The dashboard shows the full plan and supports keyboard navigation, approval, change requests with comments, and rejection. The worker implements only an approved plan. Older `planAuthority` settings remain accepted for configuration compatibility, but every plan now requires per-plan review.
 
-- **standing** delegates approval of ticket-scoped plans to the harness as an operator policy. Selecting this setting when you enable the project gives advance authority to proceed. The record identifies standing authority. Unresolved design decisions still go back to a human. This extends the upstream per-document confirmation workflow.
-- **exact** preserves per-document confirmation. Reply with the exact `approve plan <number>` phrase shown in the question. Changed input or a changed candidate invalidates stale work. Issue approval comes from the authenticated assignee. PR approval comes from top-level `operatorGithubLogin` if supplied, otherwise the authenticated GitHub login.
+- **exact** requires per-document confirmation. Review plans in the dashboard or reply with the exact `approve plan <number>` phrase shown in the tracker conversation. Changed input or a changed candidate invalidates stale work. Issue approval comes from the authenticated assignee. PR approval comes from top-level `operatorGithubLogin` if supplied, otherwise the authenticated GitHub login.
 
 Using your personal GitHub login makes it the PR author. If you want to be the approving reviewer yourself, run the GitHub adapter and Git HTTPS pushes as a separate automation identity, set `operatorGithubLogin` to your personal login and add that login to the project reviewers.
 

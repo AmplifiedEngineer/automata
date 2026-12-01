@@ -10,7 +10,7 @@ export type Phase =
   | "message";
 const transitions: Record<Phase, readonly Phase[]> = {
   plan: ["approval", "build", "message"],
-  approval: ["build"],
+  approval: ["build", "plan", "message"],
   build: ["checks", "message"],
   checks: ["review", "build", "message"],
   review: ["publish", "build", "message"],
