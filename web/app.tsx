@@ -39,6 +39,7 @@ const overview = z.object({
   capacity: z.number(),
   checkCapacity: z.number(),
   globalMode: z.enum(["running", "paused", "stopped"]),
+  preferences: z.object({ contentWidth: z.enum(["centered", "full"]) }),
   daemon: z.object({
     status: z.string(),
     error: z.string().nullish(),
@@ -321,7 +322,9 @@ function App() {
     [search, searchFor] = useState(""),
     [selection, select] = useState<string | null>(null),
     [inspectorOpen, setInspectorOpen] = useState(false),
-    [controlMessage, setControlMessage] = useState("");
+    [controlMessage, setControlMessage] = useState(""),
+    [contentWidth, setContentWidth] = useState<"centered" | "full">("centered"),
+    [savingLayout, setSavingLayout] = useState(false);
   const dialogRef = useRef<HTMLElement | null>(null);
   const selectionTrigger = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -349,6 +352,7 @@ function App() {
   }, [inspectorOpen]);
   const jobs = data?.jobs ?? [],
     daemon = data?.daemon ?? { active: [], queued: [], status: "connecting" };
+  useEffect(() => { if (data) setContentWidth(data.preferences.contentWidth); }, [data?.preferences.contentWidth]);
   const isBacklog = (j) => !done(j) && !j.pr &&
     (j.trackerEligible === undefined ? !!j.trackerStatus && j.trackerStatus !== data?.activeStatus : !j.trackerEligible);
   const isOrdered = (j) => !done(j) && !isBacklog(j) && j.stage === "queued";
@@ -374,6 +378,17 @@ function App() {
       if (!r.ok) throw Error((await r.json()).error ?? "Could not update all workstreams");
       setControlMessage("All workstreams · " + (mode === "running" ? "Start" : title(mode)));
     } catch (e) { setControlMessage(e.message); }
+  }
+  async function toggleContentWidth() {
+    const next = contentWidth === "centered" ? "full" : "centered";
+    setSavingLayout(true);
+    try {
+      const response = await fetch("/api/preferences/layout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contentWidth: next }) });
+      if (!response.ok) throw Error((await response.json()).error ?? "Could not save layout preference");
+      setContentWidth(next);
+      setControlMessage(next === "full" ? "Full-width layout saved" : "Centered layout saved");
+    } catch (error) { setControlMessage(error.message); }
+    finally { setSavingLayout(false); }
   }
   async function moveQueued(key: string, direction: number) {
     const queued = jobs.filter((j) => isOrdered(j));
@@ -433,8 +448,8 @@ function App() {
           <Badge state={error ? "offline" : daemon.status} />
         </div>
       </header>
-      <main className="mx-auto w-full max-w-[1800px] space-y-6 px-4 py-6 md:px-8 md:py-8">
-        <div className="flex items-center justify-between">
+      <main className={(contentWidth === "centered" ? "mx-auto w-full max-w-[1800px] " : "w-full ") + "space-y-6 px-4 py-6 md:px-6 md:py-8 xl:px-8"}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">Workstreams</h1>
             <p className="mt-2 text-sm text-muted-foreground">
@@ -444,6 +459,9 @@ function App() {
               <span className="px-1"> / </span> {data?.tenant ?? "Workspace"}
             </p>
           </div>
+          <Button variant="outline" onClick={toggleContentWidth} disabled={savingLayout} aria-pressed={contentWidth === "full"}>
+            {contentWidth === "full" ? "Use centered layout" : "Expand to full width"}
+          </Button>
         </div>
         {(error || daemon.status === "retrying" || daemon.status === "needs-attention") && (
           <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">

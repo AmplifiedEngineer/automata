@@ -18,6 +18,7 @@ const allowedFile = /^\/(?:index\.html|assets\/[\w.-]+\.(?:js|css))$/;
 const mime = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html" };
 const globalModeCommand = z.strictObject({ mode: z.enum(["running", "paused", "stopped"]) });
 const queueOrderCommand = z.strictObject({ keys: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/)).max(500) });
+const layoutPreferenceCommand = z.strictObject({ contentWidth: z.enum(["centered", "full"]) });
 function brief(j, config, operatorControl, runtime = { queued: [], active: [] }) {
   const waiting = Object.keys(j.waiting ?? {}).length;
   const workflow = config.projects[j.project]?.jiraWorkflow;
@@ -187,16 +188,25 @@ export async function openDashboard({ store, c, askTicket }, port: number = c.da
           tracker: c.tracker.type,
           activeStatus: c.status,
           globalMode: store.workMode(),
+          preferences: { contentWidth: store.preference("dashboard.contentWidth") ?? "centered" },
           jobs: store.jobs().filter((j) => !!trackerUser && j.assignedToMe === true && j.trackedBy === trackerUser).map((j) => brief(j, c, store.control(j.key), health(store))),
         });
       }
-      if (req.method === "POST" && ["/api/workstreams/control", "/api/queue/reorder"].includes(url.pathname)) {
+      if (req.method === "POST" && ["/api/workstreams/control", "/api/queue/reorder", "/api/preferences/layout"].includes(url.pathname)) {
         if (req.headers.origin !== "http://" + host || req.headers["content-type"]?.split(";")[0] !== "application/json")
           return send(403, { error: "Same-origin JSON required" });
         let body = "";
         for await (const chunk of req) {
           body += chunk;
           if (body.length > 64_000) return send(413, { error: "Request is too large" });
+        }
+        if (url.pathname === "/api/preferences/layout") {
+          try {
+            const input = layoutPreferenceCommand.parse(JSON.parse(body));
+            return send(200, { contentWidth: store.setPreference("dashboard.contentWidth", input.contentWidth) });
+          } catch {
+            return send(400, { error: "Invalid layout preference" });
+          }
         }
         if (url.pathname === "/api/workstreams/control") {
           try {

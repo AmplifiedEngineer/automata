@@ -61,6 +61,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS runs_by_ticket ON agent_runs(ticket,id);
       CREATE TABLE IF NOT EXISTS runtime (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS work_control (id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL DEFAULT 'running');
+      CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       INSERT OR IGNORE INTO work_control(id,mode) VALUES(1,'running');
       CREATE TABLE IF NOT EXISTS jobs (key TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, key TEXT, repo TEXT, kind TEXT, body TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -134,6 +135,14 @@ export class Store {
   }
   workMode(): "running" | "paused" | "stopped" {
     return z.enum(["running", "paused", "stopped"]).parse(this.db.prepare("SELECT mode FROM work_control WHERE id=1").get()?.mode);
+  }
+  preference(key: string): string | null {
+    const row = this.db.prepare("SELECT value FROM preferences WHERE key=?").get(key);
+    return row ? String(row.value) : null;
+  }
+  setPreference(key: string, value: string) {
+    this.db.prepare("INSERT INTO preferences(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key, value);
+    return value;
   }
   setWorkMode(mode: "running" | "paused" | "stopped") {
     this.db.exec("BEGIN IMMEDIATE");
