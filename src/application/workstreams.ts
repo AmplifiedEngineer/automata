@@ -11,6 +11,18 @@ import { needsOperatorAction, retryAfterMs, retryDelayMs } from "../domain/retry
 const approvalLine = /^approve plan (?:[a-f0-9]{16}|[1-9]\d*)$/i;
 const isIssue = (target) => target === "issue" || target === "jira"; // Existing Jira journals use the earlier channel.
 const receiptChannel = (target) => (["ci", "conflict"].includes(target) ? "pr" : target);
+const heldTargets = (j: WorkstreamState) => Object.keys(j.waiting ?? {});
+const waitingForInput = (j: WorkstreamState) => heldTargets(j).length > 0;
+const hasUnseenEvent = (j: WorkstreamState, events, targets = undefined) =>
+  events.some(
+    (candidate) =>
+      (!targets || targets.includes(candidate.target)) &&
+      j.seen[candidate.target] !== candidate.version &&
+      (isIssue(candidate.target) ||
+        candidate.target === "conflict" ||
+        candidate.target === "ci" ||
+        candidate.data.comments.length > 0),
+  );
 
 function commentsFor(target, issue, pr) {
   if (isIssue(target)) return issue.comments;
@@ -50,7 +62,9 @@ export class Engine {
   interrupted(j, allowNewDirection = false) {
     const control = this.journal.control(j.key);
     return (
-      this.journal.workMode() !== "running" || control.paused || control.stopped ||
+      this.journal.workMode() !== "running" ||
+      control.paused ||
+      control.stopped ||
       (!allowNewDirection && control.revision > (j.op?.directionRevision ?? 0))
     );
   }
@@ -89,11 +103,15 @@ export class Engine {
     }
     const workflow = this.tracker.transition && this.c.projects[j.project]?.jiraWorkflow;
     const allowed = workflow
-      ? assignedToMe && i.project === j.project && (
-          i.status === (j.claimed ? workflow.working : workflow.trigger) ||
-          (j.op?.phase === "receipt" && i.status === workflow.review) ||
-          (j.op?.phase === "message" && j.op.kind === "question" && i.status === workflow.input)
-        )
+      ? assignedToMe &&
+        i.project === j.project &&
+        [
+          j.claimed ? workflow.working : workflow.trigger,
+          ...(waitingForInput(j) ? [workflow.input] : []),
+          ...(j.handedOff ? [workflow.review] : []),
+          ...(j.op?.phase === "receipt" ? [workflow.review] : []),
+          ...(j.op?.phase === "message" && j.op.kind === "question" ? [workflow.input] : []),
+        ].includes(i.status)
       : new Workstream(j).permits(i, this.me, this.c.status);
     if (!allowed)
       return {
@@ -111,8 +129,7 @@ export class Engine {
         at: Date.now(),
       });
     }
-    if (found && found.state !== "OPEN")
-      return { closed: found.state };
+    if (found && found.state !== "OPEN") return { closed: found.state };
     if (i.summary && j.summary !== i.summary) {
       j.summary = i.summary;
       this.save(j, "summary-updated");
@@ -312,7 +329,9 @@ export class Engine {
       this.setMessage(
         j,
         o,
-        (repeated >= (this.c.repeatedFailureLimit ?? 2) ? "The same failure repeated " + repeated + " times" : "I could not verify this change after " + o.attempt + " attempts") +
+        (repeated >= (this.c.repeatedFailureLimit ?? 2)
+          ? "The same failure repeated " + repeated + " times"
+          : "I could not verify this change after " + o.attempt + " attempts") +
           ".\n\n" +
           limited(o.failure, 1800) +
           "\n\nWhat should I change before retrying?",
@@ -324,7 +343,8 @@ export class Engine {
   async step(j) {
     await this.cleanup(j);
     const control = this.journal.control(j.key);
-    if (j.terminal || control.paused || control.stopped || this.journal.workMode() !== "running") return;
+    if (j.terminal || control.paused || control.stopped || this.journal.workMode() !== "running")
+      return;
     const ss = await this.snapshot(j);
     if (ss.paused) {
       if (!j.paused) {
@@ -355,17 +375,36 @@ export class Engine {
             v.data.comments.length),
       );
       if (e?.target === "pr" && e.data.comments?.length) {
-        const accepted = new Set([this.me, this.pullRequests.login, ...(this.c.projects[j.project].reviewers ?? [])].filter(Boolean));
-        const feedback = e.data.comments.filter(c=>accepted.has(c.actor ?? ""));
+        const accepted = new Set(
+          [
+            this.me,
+            this.pullRequests.login,
+            ...(this.c.projects[j.project].reviewers ?? []),
+          ].filter(Boolean),
+        );
+        const feedback = e.data.comments.filter((c) => accepted.has(c.actor ?? ""));
         if (feedback.length) {
           this.journal.recordOutcome(j.key, "lesson", {
             observation: "Human review feedback after publication",
-            feedback: feedback.map(c=>c.body).join("\n").slice(0,3000),
+            feedback: feedback
+              .map((c) => c.body)
+              .join("\n")
+              .slice(0, 3000),
             status: "review-feedback",
             pr: j.pr,
           });
           const latest = this.journal.latestLesson(j.key);
-          if (latest) this.journal.recordOutcome(j.key, "correction", { correction: feedback.map(c => c.body).join("\n").slice(0, 2000), corrects: latest.id, source: "human-review", status: "review-feedback", pr: j.pr });
+          if (latest)
+            this.journal.recordOutcome(j.key, "correction", {
+              correction: feedback
+                .map((c) => c.body)
+                .join("\n")
+                .slice(0, 2000),
+              corrects: latest.id,
+              source: "human-review",
+              status: "review-feedback",
+              pr: j.pr,
+            });
         }
       }
       const pending = control.revision > (j.directionThrough ?? 0);
@@ -375,7 +414,10 @@ export class Engine {
         (ss.events.find((v) => v.target === channel) ?? ss.events.find((v) => v.target === "pr"));
       const input = e || followUp;
       if (!input) return;
-      if (j.completed) { j.completed = false; this.save(j, "work-reopened", { reason: "New tracker activity" }); }
+      if (j.completed) {
+        j.completed = false;
+        this.save(j, "work-reopened", { reason: "New tracker activity" });
+      }
       const begun = new Workstream(j).begin(input, control.revision);
       if (begun.isErr()) return;
       o = begun.value;
@@ -436,10 +478,17 @@ export class Engine {
       overlappingWorkstreams: this.journal.overlapping(j.repo, j.base, j.key),
       previousLesson: this.journal.latestLesson(j.key),
     };
-    const overlaps=this.journal.overlapping(j.repo,j.base,j.key);
-    const ownPaths=j.changedPaths??[];
-    if(overlaps.some(other=>other.phase==="publish"||other.phase==="receipt"||other.paths.some(path=>ownPaths.includes(path)))){
-      this.save(j,"dependency-wait",{workstreams:overlaps.map(other=>other.key)});
+    const overlaps = this.journal.overlapping(j.repo, j.base, j.key);
+    const ownPaths = j.changedPaths ?? [];
+    if (
+      overlaps.some(
+        (other) =>
+          other.phase === "publish" ||
+          other.phase === "receipt" ||
+          other.paths.some((path) => ownPaths.includes(path)),
+      )
+    ) {
+      this.save(j, "dependency-wait", { workstreams: overlaps.map((other) => other.key) });
       return;
     }
     if ((o.phase === "plan" || o.phase === "build") && !o.memory) {
@@ -451,13 +500,22 @@ export class Engine {
       context.memory = o.memory;
     }
     if (o.phase === "plan") {
-      const runBudgetMs=((this.c.runBudgetSeconds??5400)+(j.runBudgetExtensionSeconds??o.runBudgetExtensionSeconds??0))*1000;
-      if(Date.now()-(o.runStartedAt??Date.now())>=runBudgetMs){
-        const elapsedMs=Date.now()-(o.runStartedAt??Date.now());
-        j.blocked=true;
-        j.blockedReason="The workstream reached its configured time budget. Its checkpoint is saved; add 30 minutes for this ticket to resume, or reduce the scope.";
-        j.retryThrough=this.journal.control(j.key).retryRevision;
-        this.save(j,"blocked",{category:"run-budget",elapsedMs,budgetMs:runBudgetMs,checkpoint:o.phase});
+      const runBudgetMs =
+        ((this.c.runBudgetSeconds ?? 5400) +
+          (j.runBudgetExtensionSeconds ?? o.runBudgetExtensionSeconds ?? 0)) *
+        1000;
+      if (Date.now() - (o.runStartedAt ?? Date.now()) >= runBudgetMs) {
+        const elapsedMs = Date.now() - (o.runStartedAt ?? Date.now());
+        j.blocked = true;
+        j.blockedReason =
+          "The workstream reached its configured time budget. Its checkpoint is saved; add 30 minutes for this ticket to resume, or reduce the scope.";
+        j.retryThrough = this.journal.control(j.key).retryRevision;
+        this.save(j, "blocked", {
+          category: "run-budget",
+          elapsedMs,
+          budgetMs: runBudgetMs,
+          checkpoint: o.phase,
+        });
         return;
       }
       const loopKey =
@@ -477,24 +535,33 @@ export class Engine {
       o.feedback = e.data.comments.at(-1)?.body?.slice(0, 2000);
       if (o.plan.acceptanceCriteria?.length) {
         const configured = this.c.projects[j.project].checks;
-        const valid = o.plan.acceptanceCriteria.every((criterion, index) =>
-          /^AC-\d+$/.test(criterion.id) && criterion.criterion.trim() &&
-          criterion.checkIds.every(id => /^CHECK-\d+$/.test(id) && Number(id.slice(6)) <= configured.length) &&
-          (criterion.checkIds.length > 0 || !!criterion.manual?.trim()) &&
-          (index === 0 || Number(criterion.id.slice(3)) > Number(o.plan.acceptanceCriteria[index - 1].id.slice(3)))
+        const valid = o.plan.acceptanceCriteria.every(
+          (criterion, index) =>
+            /^AC-\d+$/.test(criterion.id) &&
+            criterion.criterion.trim() &&
+            criterion.checkIds.every(
+              (id) => /^CHECK-\d+$/.test(id) && Number(id.slice(6)) <= configured.length,
+            ) &&
+            (criterion.checkIds.length > 0 || !!criterion.manual?.trim()) &&
+            (index === 0 ||
+              Number(criterion.id.slice(3)) >
+                Number(o.plan.acceptanceCriteria[index - 1].id.slice(3))),
         );
         if (!valid) {
           o.plan.decision = "question";
-          o.plan.report += "\n\nThe acceptance evidence map contains invalid criterion IDs or references to checks that are not configured. Clarify the criteria or add the missing checks.";
+          o.plan.report +=
+            "\n\nThe acceptance evidence map contains invalid criterion IDs or references to checks that are not configured. Clarify the criteria or add the missing checks.";
         }
       }
       if (o.plan.decision === "build" && !o.plan.acceptanceCriteria?.length) {
         o.plan.decision = "question";
-        o.plan.report += "\n\nThe plan has no acceptance criteria, so it cannot be submitted for approval. Add verifiable acceptance criteria and evidence.";
+        o.plan.report +=
+          "\n\nThe plan has no acceptance criteria, so it cannot be submitted for approval. Add verifiable acceptance criteria and evidence.";
       }
       if (o.plan.decision === "build" && o.plan.questions?.length) {
         o.plan.decision = "question";
-        o.plan.report += "\n\nThe plan still has open decisions. Resolve them before requesting approval.";
+        o.plan.report +=
+          "\n\nThe plan still has open decisions. Resolve them before requesting approval.";
       }
       this.save(j, "plan", o.plan);
       if (o.plan.decision !== "build") {
@@ -530,7 +597,8 @@ export class Engine {
           o.approvalBaseline = undefined;
           transition(o, "plan");
           j.blocked = true;
-          j.blockedReason = "Plan rejected by the reviewer. Add direction and retry to generate a revised plan.";
+          j.blockedReason =
+            "Plan rejected by the reviewer. Add direction and retry to generate a revised plan.";
           this.save(j, "plan-rejected-in-dashboard", { comment: review.comment });
           return;
         }
@@ -591,8 +659,8 @@ export class Engine {
           observedFailure: o.failure ?? null,
         });
         const paths = await this.workspace.changedPaths(o.w);
-        j.changedPaths=paths;
-        this.journal.recordChangedPaths(j.key,paths);
+        j.changedPaths = paths;
+        this.journal.recordChangedPaths(j.key, paths);
         if (result.decision === "question") {
           this.setMessage(j, o, result.report, "question", result.lesson);
           break;
@@ -750,7 +818,10 @@ export class Engine {
       if (e?.data.comments?.length) {
         const latest = this.journal.latestLesson(j.key);
         const feedback = e.data.comments.at(-1)?.body ?? "";
-        if (latest && /wrong|incorrect|missed|regression|revert|should have|failed/i.test(feedback)) {
+        if (
+          latest &&
+          /wrong|incorrect|missed|regression|revert|should have|failed/i.test(feedback)
+        ) {
           this.journal.recordOutcome(j.key, "correction", {
             correction: feedback.slice(0, 2000),
             corrects: latest.id,
@@ -765,7 +836,10 @@ export class Engine {
       }
       const workflow = this.c.projects[j.project].jiraWorkflow;
       if (workflow && this.tracker.transition) {
-        await this.tracker.transition(j.key, workflow.review, { assignee: this.me, source: workflow.working });
+        await this.tracker.transition(j.key, workflow.review, {
+          assignee: this.me,
+          source: workflow.working,
+        });
         j.trackerStatus = workflow.review;
         j.handedOff = true;
         j.claimed = false;
@@ -791,7 +865,10 @@ export class Engine {
       if (o.kind === "question") {
         const workflow = this.c.projects[j.project].jiraWorkflow;
         if (workflow && this.tracker.transition) {
-          await this.tracker.transition(j.key, workflow.input, { assignee: this.me, source: workflow.working });
+          await this.tracker.transition(j.key, workflow.input, {
+            assignee: this.me,
+            source: workflow.working,
+          });
           j.trackerStatus = workflow.input;
           j.claimed = false;
         }
@@ -811,7 +888,9 @@ export class Engine {
       });
       if (o.kind === "answer" && o.target !== "pr" && !j.pr) {
         j.completed = true;
-        this.save(j, "work-satisfied", { reason: "Issue already satisfied; no code change required" });
+        this.save(j, "work-satisfied", {
+          reason: "Issue already satisfied; no code change required",
+        });
       }
     }
   }
@@ -835,15 +914,26 @@ export class Engine {
       if (j) {
         if (this.active.has(j.key)) continue;
         if (!j.completed && !j.op && !j.pr) {
-          const recentAnswer = this.journal.events(j.key, 80).filter((entry) => entry.kind === "answer").at(-1);
+          const recentAnswer = this.journal
+            .events(j.key, 80)
+            .filter((entry) => entry.kind === "answer")
+            .at(-1);
           if (recentAnswer) {
             try {
               const answer = String(JSON.parse(recentAnswer.body).body ?? "");
-              if (/already (?:been )?implemented|no code change (?:is )?needed|already satisfied/i.test(answer)) {
+              if (
+                /already (?:been )?implemented|no code change (?:is )?needed|already satisfied/i.test(
+                  answer,
+                )
+              ) {
                 j.completed = true;
-                this.save(j, "work-satisfied-migrated", { reason: "Existing agent answer confirms no code change is needed" });
+                this.save(j, "work-satisfied-migrated", {
+                  reason: "Existing agent answer confirms no code change is needed",
+                });
               }
-            } catch { /* Ignore malformed historical activity records. */ }
+            } catch {
+              /* Ignore malformed historical activity records. */
+            }
           }
         }
         const statusChanged = j.trackerStatus !== (issue.status ?? j.trackerStatus);
@@ -860,7 +950,9 @@ export class Engine {
       const discovered = Workstream.discover(issue, p, this.tracker.namespace).state;
       discovered.assignedToMe = true;
       discovered.trackedBy = this.me;
-      discovered.queuePriority = this.journal.jobs().reduce((max, value) => Math.max(max, value.queuePriority ?? -1), -1) + 1;
+      discovered.queuePriority =
+        this.journal.jobs().reduce((max, value) => Math.max(max, value.queuePriority ?? -1), -1) +
+        1;
       jobs.set(discovered.key, discovered);
       this.save(discovered, "discovered");
     }
@@ -876,7 +968,8 @@ export class Engine {
         delete j.waiting[oldBudgetQuestion[0]];
         delete j.seen[oldBudgetQuestion[0]];
         j.blocked = true;
-        j.blockedReason = "This older workstream reached its time budget and did not retain a resumable checkpoint. Add 30 minutes to resume planning, which will restart the plan.";
+        j.blockedReason =
+          "This older workstream reached its time budget and did not retain a resumable checkpoint. Add 30 minutes to resume planning, which will restart the plan.";
         j.retryThrough = control.retryRevision;
         this.save(j, "blocked", { category: "run-budget-migration", target: oldBudgetQuestion[0] });
       }
@@ -891,18 +984,48 @@ export class Engine {
           j.runBudgetExtensionSeconds = (j.runBudgetExtensionSeconds ?? 0) + 1800;
           if (j.op) j.op.runBudgetExtensionSeconds = (j.op.runBudgetExtensionSeconds ?? 0) + 1800;
         }
-        this.save(j, "operator-retry", { retryRevision: control.retryRevision, budgetRestarted: budgetRetry && !!j.op });
+        this.save(j, "operator-retry", {
+          retryRevision: control.retryRevision,
+          budgetRestarted: budgetRetry && !!j.op,
+        });
       }
       const doneStatus = /^(done|closed|resolved|complete[sd]?)$/i.test(j.trackerStatus ?? "");
-      if (doneStatus && !j.completed) { j.completed = true; this.save(j, "tracker-completed", { status: j.trackerStatus }); }
-      if (j.blocked || j.assignedToMe === false || control.paused || control.stopped || globalMode !== "running" || doneStatus) continue;
+      if (doneStatus && !j.completed) {
+        j.completed = true;
+        this.save(j, "tracker-completed", { status: j.trackerStatus });
+      }
+      if (
+        j.blocked ||
+        j.assignedToMe === false ||
+        control.paused ||
+        control.stopped ||
+        globalMode !== "running" ||
+        doneStatus
+      )
+        continue;
       const workflow = this.tracker.transition && this.c.projects[j.project]?.jiraWorkflow;
       if (workflow) {
-        if (j.handedOff && j.trackerStatus !== workflow.trigger) continue;
-        const expected = j.claimed ? workflow.working : workflow.trigger;
         if (j.completed) continue;
-        if (j.trackerStatus !== expected && !(j.claimPending && j.trackerStatus === workflow.working) && !(j.op?.phase === "receipt" && j.trackerStatus === workflow.review)
-            && !(j.op?.phase === "message" && j.op.kind === "question" && j.trackerStatus === workflow.input)) continue;
+        const heldTargetsForJob = waitingForInput(j)
+          ? heldTargets(j)
+          : j.handedOff
+            ? ["pr", "conflict", "ci"]
+            : undefined;
+        const directionPending = control.revision > (j.directionThrough ?? 0);
+        if (waitingForInput(j) || j.handedOff) {
+          const current = await this.snapshot(j);
+          const relevantEvent =
+            !current.paused && hasUnseenEvent(j, current.events, heldTargetsForJob);
+          if (!directionPending && !relevantEvent) continue;
+        }
+        const allowedStatuses = [
+          j.claimed ? workflow.working : workflow.trigger,
+          ...(waitingForInput(j) ? [workflow.input] : []),
+          ...(j.handedOff ? [workflow.review] : []),
+          ...(j.op?.phase === "receipt" ? [workflow.review] : []),
+          ...(j.op?.phase === "message" && j.op.kind === "question" ? [workflow.input] : []),
+        ];
+        if (!allowedStatuses.includes(j.trackerStatus ?? "")) continue;
       } else if (!j.pr && j.trackerStatus && j.trackerStatus !== this.c.status) continue;
       if ((j.terminal && !j.cleanup) || j.retryAfter > Date.now() || this.active.has(j.key))
         continue;
@@ -957,7 +1080,10 @@ export class Engine {
       if (workflow && this.tracker.transition && !j.claimed && !j.completed) {
         j.claimPending = true;
         this.save(j, "claim-pending");
-        await this.tracker.transition(j.key, workflow.working, { assignee: this.me, source: workflow.trigger });
+        await this.tracker.transition(j.key, workflow.working, {
+          assignee: this.me,
+          source: j.trackerStatus ?? workflow.trigger,
+        });
         j.claimPending = false;
         j.claimed = true;
         j.handedOff = false;
@@ -967,8 +1093,16 @@ export class Engine {
       do {
         const before = JSON.stringify(j.op);
         await this.step(j);
-        if (!j.op || j.paused || j.blocked || j.op.phase === "approval" || this.stopping ||
-            this.interrupted(j) || JSON.stringify(j.op) === before) break;
+        if (
+          !j.op ||
+          j.paused ||
+          j.blocked ||
+          j.op.phase === "approval" ||
+          this.stopping ||
+          this.interrupted(j) ||
+          JSON.stringify(j.op) === before
+        )
+          break;
       } while (true);
       if (j.errors) {
         j.errors = 0;
@@ -991,7 +1125,14 @@ export class Engine {
         delayMs: blocked ? null : delay,
         retryAfter: j.retryAfter,
       });
-      console.error(j.key + ": " + message + (blocked ? " (operator action required; use /retry after fixing it)" : " (retry scheduled)"));
+      console.error(
+        j.key +
+          ": " +
+          message +
+          (blocked
+            ? " (operator action required; use /retry after fixing it)"
+            : " (retry scheduled)"),
+      );
     }
   }
 }

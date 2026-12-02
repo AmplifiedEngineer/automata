@@ -227,7 +227,9 @@ export function containerAgentCommand(
 ) {
   const name = "ae-automata-" + randomUUID();
   const providerEnv =
-    provider === "claude" ? ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] : ["OPENAI_API_KEY"];
+    provider === "claude"
+      ? [process.env.CLAUDE_CODE_OAUTH_TOKEN ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY"]
+      : ["OPENAI_API_KEY"];
   const args = [
     "run",
     "--rm",

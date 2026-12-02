@@ -29,13 +29,6 @@ export const project = z.strictObject({
   repo,
   jiraWorkflow: z
     .strictObject({ trigger: text, working: text, input: text, review: text })
-    .refine(
-      ({ trigger, working, input, review }) =>
-        input !== review &&
-        ![trigger, working].includes(input) &&
-        ![trigger, working].includes(review),
-      "Input and review must have separate statuses",
-    )
     .optional(),
   stages,
   agentProvider: provider.optional(),

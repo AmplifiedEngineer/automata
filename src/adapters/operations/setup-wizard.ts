@@ -1,6 +1,7 @@
 import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 import { z } from "zod";
 import { configuration } from "../configuration/libsql-config.ts";
 import {
@@ -15,8 +16,16 @@ import {
 
 const wizardInput = z.strictObject({
   tenant: tenantId.default("default"),
-  registryUrl: z.string().trim().min(6).default("file:./configuration.db"),
-  stateDir: z.string().trim().min(1).default("./var/jira"),
+  registryUrl: z
+    .string()
+    .trim()
+    .min(6)
+    .default("file:" + join(homedir(), ".config", "ae", "automata", "configuration.db")),
+  stateDir: z
+    .string()
+    .trim()
+    .min(1)
+    .default(join(homedir(), ".config", "ae", "automata", "var", "jira")),
   liamBinary: z.string().trim().min(1).optional(),
   container: z.enum(["docker", "podman"]).default("podman"),
   agentExecution: z.enum(["container", "host"]).default("container"),
@@ -224,8 +233,9 @@ function setupEnv(tracker: string) {
       ? ["# Jira authentication is handled by TWG CLI or ACLI; no Jira API token is stored."]
       : []),
     ...(tracker === "linear" ? ["LINEAR_API_KEY="] : []),
-    "# Containerized agents need a provider API key. Add the keys for selected providers.",
+    "# Containerized Codex needs OPENAI_API_KEY. Claude Code accepts CLAUDE_CODE_OAUTH_TOKEN for subscription access or ANTHROPIC_API_KEY for API billing.",
     "OPENAI_API_KEY=",
+    "CLAUDE_CODE_OAUTH_TOKEN=",
     "ANTHROPIC_API_KEY=",
     "# Optional when registryUrl points to a hosted Turso database.",
     "TURSO_AUTH_TOKEN=",
@@ -346,7 +356,7 @@ async function saveSetup(path: string, raw: unknown) {
       ...input,
       stateDir: stateDirForTracker(input.stateDir, oldSetup.tracker, input.tracker),
     };
-  if (!existed && input.stateDir === "./var/jira" && input.tracker !== "jira")
+  if (!existed && input.stateDir.endsWith("/var/jira") && input.tracker !== "jira")
     input = { ...input, stateDir: stateDirForTracker(input.stateDir, "jira", input.tracker) };
   const { boot, tenant: freshTenant } = definitions(input);
   const sameTenant = oldSetup.tenant === input.tenant;
@@ -364,7 +374,7 @@ async function saveSetup(path: string, raw: unknown) {
       : freshTenant;
   const configTemp = absolute + "." + suffix + ".tmp";
   const tenantTemp = join(base, ".ae-setup-" + suffix + ".json");
-  const envPath = resolve(process.env.AE_ENV_FILE ?? ".env");
+  const envPath = resolve(process.env.AE_ENV_FILE ?? join(base, ".env"));
   await mkdir(base, { recursive: true });
   await writeFile(configTemp, JSON.stringify(boot, null, 2) + "\n", { mode: 0o600, flag: "wx" });
   await writeFile(tenantTemp, JSON.stringify(tenant, null, 2) + "\n", { mode: 0o600, flag: "wx" });
@@ -443,7 +453,11 @@ export function updateSetupConfiguration(path: string, input: unknown) {
 }
 
 export async function runSetupWizard(configPath: string) {
-  const absolute = resolve(configPath);
+  const absolute = resolve(
+    configPath === "config.json" && process.env.AE_CONFIG === undefined
+      ? join(homedir(), ".config", "ae", "automata", "config.json")
+      : configPath,
+  );
   const page = await readFile(new URL("../../../web/setup.html", import.meta.url), "utf8");
   const bun = (
     globalThis as typeof globalThis & {

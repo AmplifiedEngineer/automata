@@ -5,6 +5,7 @@ import { controlWorkstream } from "./application/control.ts";
 import { controlCommand } from "./adapters/operations/message-schema.ts";
 import { Database as DatabaseSync } from "bun:sqlite";
 import { join } from "node:path";
+import { homedir } from "node:os";
 import { once } from "node:events";
 import { z } from "zod";
 import { configuration } from "./adapters/configuration/libsql-config.ts";
@@ -74,7 +75,10 @@ async function main() {
     "runner",
     "containers",
   ]).parse(cmd);
-  const path = process.env.AE_CONFIG ?? "config.json";
+  const defaultDataDir = join(homedir(), ".config", "ae", "automata");
+  const path = process.env.AE_CONFIG ?? join(defaultDataDir, "config.json");
+  if (process.env.AE_CONFIG === undefined && (cmd === "setup" || cmd === "run" || cmd === "dev"))
+    await mkdir(defaultDataDir, { recursive: true, mode: 0o700 });
   const configExists = async () => {
     try {
       await access(path);

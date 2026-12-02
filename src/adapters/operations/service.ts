@@ -96,8 +96,10 @@ export async function service(action) {
   if (!mac && process.platform !== "linux")
     throw Error("Supported supervisors are launchd and systemd user services");
   const cwd = process.cwd(),
-    config = resolve(process.env.AE_CONFIG ?? "config.json"),
-    envFile = resolve(process.env.AE_ENV_FILE ?? ".env");
+    config = resolve(
+      process.env.AE_CONFIG ?? join(homedir(), ".config", "ae", "automata", "config.json"),
+    ),
+    envFile = resolve(process.env.AE_ENV_FILE ?? join(dirname(config), ".env"));
   const { tenant } = bootstrap.parse(JSON.parse(await readFile(config, "utf8")));
   const jobs = definitions({
     tenant,

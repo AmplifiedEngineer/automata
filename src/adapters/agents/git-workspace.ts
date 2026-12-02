@@ -253,7 +253,9 @@ export class Worker implements Workspace {
               "Containerized " +
                 provider +
                 " needs " +
-                (provider === "claude" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY") +
+                (provider === "claude"
+                  ? "CLAUDE_CODE_OAUTH_TOKEN (Claude subscription) or ANTHROPIC_API_KEY"
+                  : "OPENAI_API_KEY") +
                 " in the service environment.",
             );
         }),
@@ -477,6 +479,9 @@ export class Worker implements Workspace {
         prompt: input.prompt,
         systemPrompt: input.systemPrompt ?? "",
         schema: input.schema,
+        skillsRoot: "/task/skills",
+        attachmentDir: input.attachmentDir ? "/task" : undefined,
+        allowedCommands: input.allowedCommands ?? [],
       }),
       { mode: 0o644 },
     );
