@@ -14,11 +14,64 @@ import {
 } from "../configuration/schema.ts";
 import { automataConfigDir, automataConfigPath } from "../configuration/paths.ts";
 import type { Stages } from "../../application/ports/workflow.ts";
+import { command } from "../runtime/process.ts";
 
 function errorCode(value: unknown): string | undefined {
   return value instanceof Error && "code" in value && typeof value.code === "string"
     ? value.code
     : undefined;
+}
+
+async function createClaudeSubscriptionToken(configPath: string): Promise<void> {
+  const env = { ...process.env };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  const result = await command("claude", ["setup-token"], {
+    env,
+    timeout: 10 * 60 * 1000,
+    max: 64 * 1024,
+    sensitive: true,
+  });
+  const output = result.out + "\n" + result.err;
+  const tokens = output.match(/\bsk-ant-oat\d{2}-[A-Za-z0-9_-]{16,}\b/g) ?? [];
+  const token = tokens.at(-1);
+  if (!token)
+    throw Error(
+      "Claude Code finished without returning a recognizable OAuth token. No credential was saved.",
+    );
+
+  const envPath = resolve(process.env.AE_ENV_FILE ?? join(dirname(resolve(configPath)), ".env"));
+  await mkdir(dirname(envPath), { recursive: true, mode: 0o700 });
+  const current = (await exists(envPath)) ? await readFile(envPath, "utf8") : "";
+  const lines = current.split(/\r?\n/);
+  const assignment = /^\s*(?:export\s+)?CLAUDE_CODE_OAUTH_TOKEN\s*=/;
+  let replaced = false;
+  const updatedLines = lines.flatMap((line) => {
+    if (!assignment.test(line)) return [line];
+    if (replaced) return [];
+    replaced = true;
+    return ["CLAUDE_CODE_OAUTH_TOKEN=" + token];
+  });
+  if (!replaced) {
+    const prefix = current.trimEnd();
+    updatedLines.splice(
+      0,
+      updatedLines.length,
+      ...(prefix ? [prefix] : []),
+      "CLAUDE_CODE_OAUTH_TOKEN=" + token,
+    );
+  }
+  const tempPath = envPath + "." + randomUUID() + ".tmp";
+  try {
+    await writeFile(tempPath, updatedLines.join("\n").replace(/\n*$/, "\n"), {
+      mode: 0o600,
+      flag: "wx",
+    });
+    await rename(tempPath, envPath);
+  } finally {
+    await rm(tempPath, { force: true });
+  }
 }
 
 const wizardInput = z.strictObject({
@@ -474,6 +527,7 @@ export async function runSetupWizard(configPath: string) {
     complete = resolve;
   });
   let server: { hostname: string; port: number; stop(force?: boolean): void };
+  let claudeAuthInProgress = false;
   server = bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -500,6 +554,33 @@ export async function runSetupWizard(configPath: string) {
         };
         const detected = await detectLocalTools(String(saved.githubHost ?? "github.com"));
         return Response.json({ saved, detected }, { headers: { "cache-control": "no-store" } });
+      }
+      if (request.method === "POST" && url.pathname === "/api/setup/claude-auth") {
+        if (
+          request.headers.get("origin") !== `http://${host}` ||
+          request.headers.get("content-type")?.split(";")[0] !== "application/json"
+        )
+          return Response.json({ error: "Same-origin JSON is required." }, { status: 403 });
+        if (claudeAuthInProgress)
+          return Response.json(
+            { error: "Claude subscription setup is already running." },
+            { status: 409 },
+          );
+        claudeAuthInProgress = true;
+        try {
+          await createClaudeSubscriptionToken(absolute);
+          return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
+        } catch {
+          return Response.json(
+            {
+              error:
+                "Claude subscription setup did not finish. Make sure Claude Code is installed, then approve the sign-in in the browser and try again.",
+            },
+            { status: 400, headers: { "cache-control": "no-store" } },
+          );
+        } finally {
+          claudeAuthInProgress = false;
+        }
       }
       if (request.method === "POST" && url.pathname === "/api/setup") {
         if (

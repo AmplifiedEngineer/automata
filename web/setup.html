@@ -758,6 +758,17 @@
                   logins.</small
                 >
               </div>
+              <div id="claudeAuthPanel" class="field full hidden">
+                <label>Claude subscription</label>
+                <button class="button" type="button" id="claudeAuthButton">
+                  Connect Claude subscription
+                </button>
+                <small
+                  >Claude opens its browser sign-in for your approval, then setup saves the
+                  long-lived token to the private <code>.env</code> file. The token is never shown
+                  in this page. Requires an eligible Claude plan.</small
+                >
+              </div>
               <div class="field">
                 <label for="agentImage">Agent image</label
                 ><input
@@ -923,6 +934,52 @@
         }
         const tracker = document.querySelector("#tracker"),
           stateDir = document.querySelector("#stateDir");
+        const claudeAuthPanel = document.querySelector("#claudeAuthPanel"),
+          claudeAuthButton = document.querySelector("#claudeAuthButton"),
+          providerFields = [
+            "planProvider",
+            "implementProvider",
+            "reviewProvider",
+            "writeProvider",
+            "askProvider",
+          ];
+        let claudeOAuthConnected = false;
+        function updateClaudeAuthVisibility() {
+          const usesClaude =
+            form.elements.namedItem("agentExecution").value === "container" &&
+            providerFields.some((name) => form.elements.namedItem(name).value === "claude");
+          claudeAuthPanel.classList.toggle("hidden", !usesClaude);
+        }
+        form.elements
+          .namedItem("agentExecution")
+          .addEventListener("change", updateClaudeAuthVisibility);
+        for (const name of providerFields)
+          form.elements.namedItem(name).addEventListener("change", updateClaudeAuthVisibility);
+        claudeAuthButton.addEventListener("click", async () => {
+          notice.textContent =
+            "Waiting for Claude sign-in. Complete the browser approval to save the token.";
+          claudeAuthButton.disabled = true;
+          claudeAuthButton.textContent = "Waiting for Claude sign-in…";
+          try {
+            const response = await fetch("/api/setup/claude-auth", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: "{}",
+            });
+            const result = await response.json();
+            if (!response.ok) throw Error(result.error || "Claude subscription setup failed.");
+            claudeOAuthConnected = true;
+            notice.textContent =
+              "Claude subscription connected. The token is saved in the private .env file.";
+            claudeAuthButton.textContent = "Claude subscription connected";
+          } catch (error) {
+            notice.textContent =
+              error instanceof Error ? error.message : "Claude subscription setup failed.";
+            claudeAuthButton.textContent = "Connect Claude subscription";
+            claudeAuthButton.disabled = false;
+          }
+        });
+        updateClaudeAuthVisibility();
         let previousTracker = tracker.value,
           stateDirEdited = false;
         function applyTrackerVisibility() {
@@ -1165,7 +1222,9 @@
                 ].includes("claude")
               )
                 lines.push(
-                  "Add CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token) or ANTHROPIC_API_KEY to .env",
+                  claudeOAuthConnected
+                    ? "Claude subscription connected; token saved in the private .env file."
+                    : "Add CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token) or ANTHROPIC_API_KEY to .env",
                 );
             } else
               lines.push("Authenticate the selected agent CLIs (codex login / claude auth login)");
