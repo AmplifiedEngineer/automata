@@ -20,7 +20,7 @@ const wizardInput = z.strictObject({
   liamBinary: z.string().trim().min(1).optional(),
   container: z.enum(["docker", "podman"]).default("podman"),
   agentExecution: z.enum(["container", "host"]).default("container"),
-  agentImage: z.string().trim().min(1).default("ghcr.io/amplifiedengineer/automata-agent:1"),
+  agentImage: z.string().trim().min(1).default("ghcr.io/amplifiedengineer/ae-automata-agent:1"),
   agentImageSource: z.enum(["build", "pull"]).default("pull"),
   agentContainerMemory: z
     .string()

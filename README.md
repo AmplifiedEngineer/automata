@@ -23,11 +23,11 @@ Stop the worker and dashboard before reconfiguring. Run `npm run setup` to repla
 
 The setup wizard also lets you choose whether to build the agent image locally or pull a prebuilt image, and limit parallel verification containers independently of agent workstreams. Checks each use a container capped at 4 GiB; leave the limit at one on smaller hosts.
 
-For networks that block public npm access, point Bun installs at your company npm mirror with `bun install --registry="$NPM_REGISTRY"`. The agent runtime image is built for `linux/amd64` and `linux/arm64` and published to GitHub Container Registry as `ghcr.io/amplifiedengineer/automata-agent:1` when files under `support/agent-runtime/` or the publishing workflow change on `main`. The GHCR package is private. Create a GitHub personal access token (classic) with `read:packages`; the account also needs read access to the package. If the organization uses SSO, authorize the token for it. See [GitHub's GHCR authentication instructions](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry). Log in as the same OS account that runs the worker, and enter the token at the password prompt:
+For networks that block public npm access, point Bun installs at your company npm mirror with `bun install --registry="$NPM_REGISTRY"`. The agent runtime image is built for `linux/amd64` and `linux/arm64` and published to GitHub Container Registry as `ghcr.io/amplifiedengineer/ae-automata-agent:1` when files under `support/agent-runtime/` or the publishing workflow change on `main`. The GHCR package is private. Create a GitHub personal access token (classic) with `read:packages`; the account also needs read access to the package. If the organization uses SSO, authorize the token for it. See [GitHub's GHCR authentication instructions](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry). Log in as the same OS account that runs the worker, and enter the token at the password prompt:
 
 ```sh
 podman login ghcr.io --username YOUR_GITHUB_USERNAME
-podman pull ghcr.io/amplifiedengineer/automata-agent:1
+podman pull ghcr.io/amplifiedengineer/ae-automata-agent:1
 ```
 
 For Docker, replace `podman` with `docker`. Run the login command as the account that starts AE Automata; a service running under another account needs its own registry login. If preflight reports `unauthorized`, log in with the token above, confirm the pull succeeds, then restart the worker. The setup wizard defaults to pulling this prebuilt image, so the work computer does not need npm access to build the agent runtime.

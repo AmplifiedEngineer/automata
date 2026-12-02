@@ -32,8 +32,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/amplifiedengineer/automata-agent:1
-            ghcr.io/amplifiedengineer/automata-agent:latest
+            ghcr.io/amplifiedengineer/ae-automata-agent:1
+            ghcr.io/amplifiedengineer/ae-automata-agent:latest
           labels: |
             org.opencontainers.image.source=https://github.com/AmplifiedEngineer/automata
             org.opencontainers.image.title=AE Automata agent runtime

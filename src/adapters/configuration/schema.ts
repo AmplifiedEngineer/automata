@@ -123,7 +123,7 @@ export const bootstrap = z.object({
   stateDir: text.default("./var"),
   skillsCheckout: text.default("./vendor/skills"),
   container: z.enum(["docker", "podman"]).default("podman"),
-  agentImage: z.string().trim().min(1).default("ghcr.io/amplifiedengineer/automata-agent:1"),
+  agentImage: z.string().trim().min(1).default("ghcr.io/amplifiedengineer/ae-automata-agent:1"),
   agentImageSource: z.enum(["build", "pull"]).default("pull"),
   agentExecution: z.enum(["container", "host"]).default("container"),
   agentContainerMemory: z
