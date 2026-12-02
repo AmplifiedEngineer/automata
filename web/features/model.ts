@@ -34,7 +34,6 @@ export const overview = z.object({
   globalMode: z.enum(["running", "paused", "stopped"]),
   preferences: z.object({
     contentWidth: z.enum(["centered", "full"]),
-    drawerSide: z.enum(["left", "right"]),
   }),
   daemon: z.object({
     status: z.string(),

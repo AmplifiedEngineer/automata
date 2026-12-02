@@ -72,6 +72,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS events_by_ticket ON events(key,id);
       CREATE INDEX IF NOT EXISTS events_by_kind ON events(key,kind,id);
       DROP TRIGGER IF EXISTS index_event;`);
+    this.db.prepare("DELETE FROM preferences WHERE key='dashboard.drawerSide'").run();
     const runColumns = this.db
       .prepare("PRAGMA table_info(agent_runs)")
       .all()

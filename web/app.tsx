@@ -40,8 +40,7 @@ function App() {
     [configurationOpen, setConfigurationOpen] = useState(false),
     [inspectorExpanded, setInspectorExpanded] = useState(false),
     [controlMessage, setControlMessage] = useState(""),
-    [contentWidth, setContentWidth] = useState<"centered" | "full">("centered"),
-    [drawerSide, setDrawerSide] = useState<"left" | "right">("right");
+    [contentWidth, setContentWidth] = useState<"centered" | "full">("centered");
   const dialogRef = useRef<HTMLElement | null>(null);
   const selectionTrigger = useRef<HTMLElement | null>(null);
   const workerOutputTrigger = useRef<HTMLElement | null>(null);
@@ -122,9 +121,8 @@ function App() {
   useEffect(() => {
     if (data) {
       setContentWidth(data.preferences.contentWidth);
-      setDrawerSide(data.preferences.drawerSide);
     }
-  }, [data?.preferences.contentWidth, data?.preferences.drawerSide]);
+  }, [data?.preferences.contentWidth]);
   const isBacklog = (j) =>
     !done(j) &&
     !j.pr &&
@@ -179,21 +177,17 @@ function App() {
       setControlMessage(e.message);
     }
   }
-  async function savePreference(
-    name: "contentWidth" | "drawerSide",
-    value: "centered" | "full" | "left" | "right",
-  ) {
+  async function saveContentWidth(value: "centered" | "full") {
     try {
       const response = await fetch("/api/preferences/layout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [name]: value }),
+        body: JSON.stringify({ contentWidth: value }),
       });
       if (!response.ok)
         throw Error((await response.json()).error ?? "Could not save layout preference");
       void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
-      if (name === "contentWidth") setContentWidth(value as "centered" | "full");
-      else setDrawerSide(value as "left" | "right");
+      setContentWidth(value);
     } catch (error) {
       setControlMessage(error.message);
     }
@@ -272,12 +266,8 @@ function App() {
         notifications={notifications}
         daemon={daemon}
         error={error}
-        drawerSide={drawerSide}
-        onDrawerSide={(value) => savePreference("drawerSide", value)}
         contentWidth={contentWidth}
-        onContentWidth={() =>
-          savePreference("contentWidth", contentWidth === "centered" ? "full" : "centered")
-        }
+        onContentWidth={() => saveContentWidth(contentWidth === "centered" ? "full" : "centered")}
         onOpenConfiguration={() => setConfigurationOpen(true)}
         onOpenTicket={(key) => {
           setFilter("All");

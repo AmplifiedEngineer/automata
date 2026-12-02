@@ -24,9 +24,8 @@ const queueOrderCommand = z.strictObject({
 const layoutPreferenceCommand = z
   .strictObject({
     contentWidth: z.enum(["centered", "full"]).optional(),
-    drawerSide: z.enum(["left", "right"]).optional(),
   })
-  .refine((value) => value.contentWidth !== undefined || value.drawerSide !== undefined);
+  .refine((value) => value.contentWidth !== undefined);
 function brief(j, config, operatorControl, runtime = { queued: [], active: [] }) {
   const waiting = Object.keys(j.waiting ?? {}).length;
   const workflow = config.projects[j.project]?.jiraWorkflow;
@@ -249,7 +248,6 @@ export async function openDashboard(
           globalMode: store.workMode(),
           preferences: {
             contentWidth: store.preference("dashboard.contentWidth") ?? "centered",
-            drawerSide: store.preference("dashboard.drawerSide") ?? "right",
           },
           jobs: store
             .jobs()
@@ -324,9 +322,6 @@ export async function openDashboard(
                 ? {
                     contentWidth: store.setPreference("dashboard.contentWidth", input.contentWidth),
                   }
-                : {}),
-              ...(input.drawerSide
-                ? { drawerSide: store.setPreference("dashboard.drawerSide", input.drawerSide) }
                 : {}),
             });
           } catch {
