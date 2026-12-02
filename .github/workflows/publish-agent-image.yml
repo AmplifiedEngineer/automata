@@ -26,14 +26,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: docker/metadata-action@v6
+        id: metadata
+        with:
+          images: ghcr.io/amplifiedengineer/ae-automata-agent
+          tags: |
+            type=raw,value=1,priority=1000
+            type=raw,value=latest,priority=900
+          labels: |
+            org.opencontainers.image.title=AE Automata agent runtime
+            org.opencontainers.image.description=Isolated Codex and Claude agent runtime for AE Automata
+            org.opencontainers.image.documentation=https://github.com/AmplifiedEngineer/automata#run-it
+            org.opencontainers.image.vendor=Amplified Engineer
+
       - uses: docker/build-push-action@v6
         with:
           context: support/agent-runtime
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: |
-            ghcr.io/amplifiedengineer/ae-automata-agent:1
-            ghcr.io/amplifiedengineer/ae-automata-agent:latest
-          labels: |
-            org.opencontainers.image.source=https://github.com/AmplifiedEngineer/automata
-            org.opencontainers.image.title=AE Automata agent runtime
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}

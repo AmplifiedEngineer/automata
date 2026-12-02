@@ -5,7 +5,11 @@ import { usePoll } from "./data";
 import { clock } from "./model";
 import { z } from "zod";
 
-const workerOutput = z.object({ text: z.string(), updated: z.number().nullable(), status: z.string() });
+const workerOutput = z.object({
+  text: z.string(),
+  updated: z.number().nullable(),
+  status: z.string(),
+});
 
 export function WorkerOutput({ onClose }: { onClose: () => void }) {
   const { data, error } = usePoll("/api/worker-output", workerOutput);
@@ -21,27 +25,104 @@ export function WorkerOutput({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const root = dialog.current;
     if (!root) return;
-    const focusable = () => Array.from(root.querySelectorAll<HTMLElement>('button:not([disabled]),[href],textarea,pre[tabindex]'));
+    const focusable = () =>
+      Array.from(
+        root.querySelectorAll<HTMLElement>("button:not([disabled]),[href],textarea,pre[tabindex]"),
+      );
     focusable()[0]?.focus();
     const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); close.current(); }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close.current();
+      }
       if (event.key !== "Tab") return;
-      const items = focusable(), first = items[0], last = items.at(-1);
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      const items = focusable(),
+        first = items[0],
+        last = items.at(-1);
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
     };
     document.addEventListener("keydown", keydown);
     return () => document.removeEventListener("keydown", keydown);
   }, []);
 
-  return <div className="fixed inset-0 z-[60] flex h-dvh w-screen justify-center bg-black/40 p-3 backdrop-blur-sm sm:p-8" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section ref={dialog} role="dialog" aria-modal="true" aria-label="Master worker output" className="flex h-full w-full max-w-6xl flex-col overflow-hidden rounded-lg border bg-zinc-950 text-zinc-100 shadow-2xl">
-      <header className="flex items-center justify-between border-b border-zinc-700 px-4 py-3 font-mono text-sm">
-        <div><h2 className="font-semibold">Master orchestrator · terminal</h2><p className="text-xs text-zinc-400">{data ? `${data.status.toUpperCase()} · updated ${clock(data.updated)}` : error ?? "Connecting…"}</p></div>
-        <Button variant="outline" size="icon-sm" aria-label="Close worker output" onClick={onClose}><X/></Button>
-      </header>
-      <p className="sr-only" role="status" aria-live="polite">{data?.updated ? `Worker output updated at ${clock(data.updated)}` : "Waiting for worker output"}</p>
-      <pre ref={output} tabIndex={0} aria-label="Master worker terminal output" className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-xs leading-relaxed">{data?.text || "Waiting for worker output…"}</pre>
-    </section>
-  </div>;
+  useEffect(() => {
+    const body = document.body;
+    const documentRoot = document.documentElement;
+    const scrollY = window.scrollY;
+    const previous = {
+      position: body.style.position,
+      top: body.style.top,
+      width: body.style.width,
+      overflow: body.style.overflow,
+      rootOverflow: documentRoot.style.overflow,
+    };
+    body.style.position = "fixed";
+    body.style.top = `-${scrollY}px`;
+    body.style.width = "100%";
+    body.style.overflow = "hidden";
+    documentRoot.style.overflow = "hidden";
+    return () => {
+      body.style.position = previous.position;
+      body.style.top = previous.top;
+      body.style.width = previous.width;
+      body.style.overflow = previous.overflow;
+      documentRoot.style.overflow = previous.rootOverflow;
+      window.scrollTo(0, scrollY);
+    };
+  }, []);
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex h-dvh w-screen items-center justify-center bg-black/40 p-0 backdrop-blur-sm sm:p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Master worker output"
+        className="flex h-dvh w-full max-w-none flex-col overflow-hidden border bg-zinc-950 text-zinc-100 shadow-2xl sm:h-[90dvh] sm:w-[90vw] sm:rounded-lg"
+      >
+        <header className="flex items-center justify-between border-b border-zinc-700 px-4 py-3 font-mono text-sm">
+          <div>
+            <h2 className="font-semibold">Master orchestrator · terminal</h2>
+            <p className="text-xs text-zinc-400">
+              {data
+                ? `${data.status.toUpperCase()} · updated ${clock(data.updated)}`
+                : (error ?? "Connecting…")}
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label="Close worker output"
+            onClick={onClose}
+          >
+            <X />
+          </Button>
+        </header>
+        <p className="sr-only" role="status" aria-live="polite">
+          {data?.updated
+            ? `Worker output updated at ${clock(data.updated)}`
+            : "Waiting for worker output"}
+        </p>
+        <pre
+          ref={output}
+          tabIndex={0}
+          aria-label="Master worker terminal output"
+          className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-xs leading-relaxed"
+        >
+          {data?.text || "Waiting for worker output…"}
+        </pre>
+      </section>
+    </div>
+  );
 }
