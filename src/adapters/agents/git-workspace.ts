@@ -215,7 +215,20 @@ export class Worker implements Workspace {
         await command(this.c.container, ["image", "inspect", image], { timeout: 15000 });
       } catch {
         if (this.c.agentImageSource === "pull") {
-          await command(this.c.container, ["image", "pull", image], { timeout: 600000 });
+          try {
+            await command(this.c.container, ["image", "pull", image], { timeout: 600000 });
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            if (
+              image.startsWith("ghcr.io/") &&
+              /unauthorized|invalid username\/password|authentication required/i.test(detail)
+            )
+              throw Error(
+                `GHCR denied access to ${image}. Authenticate the same OS account that runs AE Automata with \`${this.c.container} login ghcr.io --username <github-username>\`, using a GitHub personal access token (classic) with read:packages. The account also needs read access to the package; authorize the token for organization SSO if required.`,
+                { cause: error },
+              );
+            throw error;
+          }
         } else {
           await command(
             this.c.container,

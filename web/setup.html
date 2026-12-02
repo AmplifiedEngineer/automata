@@ -773,7 +773,9 @@
                   <option value="pull" selected>Pull prebuilt image</option></select
                 ><small
                   >The prebuilt image is published to GitHub Container Registry. Authenticate Podman
-                  or Docker before starting the worker.</small
+                  or Docker as the same OS account that runs the worker. For this private GHCR
+                  package, use a GitHub personal access token (classic) with read:packages and
+                  package access.</small
                 >
               </div>
               <div class="field">
