@@ -1,7 +1,8 @@
-import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { automataConfigDir, automataConfigPath, codexHomeDir } from "../configuration/paths.ts";
 import { configuration } from "../configuration/libsql-config.ts";
 import {
   bootstrap,
@@ -12,9 +13,8 @@ import {
   tenantId,
   trackerConfig,
 } from "../configuration/schema.ts";
-import { automataConfigDir, automataConfigPath } from "../configuration/paths.ts";
 import type { Stages } from "../../application/ports/workflow.ts";
-import { command } from "../runtime/process.ts";
+import { command, interactiveCommand } from "../runtime/process.ts";
 
 function errorCode(value: unknown): string | undefined {
   return value instanceof Error && "code" in value && typeof value.code === "string"
@@ -41,26 +41,63 @@ async function createClaudeSubscriptionToken(configPath: string): Promise<void> 
       "Claude Code finished without returning a recognizable OAuth token. No credential was saved.",
     );
 
+  await writePrivateEnvironment(configPath, { CLAUDE_CODE_OAUTH_TOKEN: token });
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = token;
+  process.env.CLAUDE_AUTH_METHOD = "subscription";
+}
+
+const codexAuth = z
+  .object({
+    auth_mode: z.literal("chatgpt"),
+    tokens: z.object({ refresh_token: z.string().min(1) }).passthrough(),
+  })
+  .passthrough();
+
+async function connectCodexSubscription(configPath: string): Promise<void> {
+  const home = codexHomeDir();
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  await chmod(home, 0o700);
+  const configFile = join(home, "config.toml");
+  if (!(await exists(configFile)))
+    await writeFile(configFile, 'cli_auth_credentials_store = "file"\n', {
+      mode: 0o600,
+      flag: "wx",
+    });
+
+  const env: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: home };
+  delete env.OPENAI_API_KEY;
+  delete env.CODEX_API_KEY;
+  delete env.CODEX_ACCESS_TOKEN;
+  await interactiveCommand("codex", ["login"], { env });
+
+  const authPath = join(home, "auth.json");
+  const auth = codexAuth.parse(JSON.parse(await readFile(authPath, "utf8")));
+  if (!auth.tokens.refresh_token)
+    throw Error("Codex sign-in did not return a refresh token. No credentials were saved.");
+  await chmod(authPath, 0o600);
+  await writePrivateEnvironment(configPath, { CODEX_AUTH_METHOD: "subscription" });
+  process.env.CODEX_AUTH_METHOD = "subscription";
+}
+
+async function writePrivateEnvironment(configPath: string, values: Record<string, string>) {
   const envPath = resolve(process.env.AE_ENV_FILE ?? join(dirname(resolve(configPath)), ".env"));
   await mkdir(dirname(envPath), { recursive: true, mode: 0o700 });
   const current = (await exists(envPath)) ? await readFile(envPath, "utf8") : "";
   const lines = current.split(/\r?\n/);
-  const assignment = /^\s*(?:export\s+)?CLAUDE_CODE_OAUTH_TOKEN\s*=/;
-  let replaced = false;
-  const updatedLines = lines.flatMap((line) => {
-    if (!assignment.test(line)) return [line];
-    if (replaced) return [];
-    replaced = true;
-    return ["CLAUDE_CODE_OAUTH_TOKEN=" + token];
-  });
-  if (!replaced) {
-    const prefix = current.trimEnd();
-    updatedLines.splice(
-      0,
-      updatedLines.length,
-      ...(prefix ? [prefix] : []),
-      "CLAUDE_CODE_OAUTH_TOKEN=" + token,
-    );
+  let updatedLines = lines;
+  for (const [name, value] of Object.entries(values)) {
+    const assignment = new RegExp("^\\s*(?:export\\s+)?" + name + "\\s*=");
+    let replaced = false;
+    updatedLines = updatedLines.flatMap((line) => {
+      if (!assignment.test(line)) return [line];
+      if (replaced) return [];
+      replaced = true;
+      return [name + "=" + JSON.stringify(value)];
+    });
+    if (!replaced) {
+      const prefix = updatedLines.join("\n").trimEnd();
+      updatedLines = [...(prefix ? [prefix] : []), name + "=" + JSON.stringify(value)];
+    }
   }
   const tempPath = envPath + "." + randomUUID() + ".tmp";
   try {
@@ -116,6 +153,20 @@ const wizardInput = z.strictObject({
   reviewProvider: z.enum(["codex", "claude"]),
   writeProvider: z.enum(["codex", "claude"]),
   askProvider: z.enum(["codex", "claude"]),
+  codexAuthMethod: z.enum(["subscription", "api-key"]).optional(),
+  claudeAuthMethod: z.enum(["subscription", "api-key"]).optional(),
+  codexApiKey: z
+    .string()
+    .trim()
+    .max(1000)
+    .regex(/^[^\r\n]*$/)
+    .optional(),
+  claudeApiKey: z
+    .string()
+    .trim()
+    .max(1000)
+    .regex(/^[^\r\n]*$/)
+    .optional(),
   maxParallelWorkstreams: z.coerce.number().int().min(1).max(32).optional(),
   maxConcurrentChecks: z.coerce.number().int().min(1).max(32).default(1),
 });
@@ -289,7 +340,10 @@ function setupEnv(tracker: string) {
       ? ["# Jira authentication is handled by TWG CLI or ACLI; no Jira API token is stored."]
       : []),
     ...(tracker === "linear" ? ["LINEAR_API_KEY="] : []),
-    "# Containerized Codex needs OPENAI_API_KEY. Claude Code accepts CLAUDE_CODE_OAUTH_TOKEN for subscription access or ANTHROPIC_API_KEY for API billing.",
+    "# Choose CODEX_AUTH_METHOD=subscription to use the private Codex OAuth cache, or api-key for OPENAI_API_KEY.",
+    "# Choose CLAUDE_AUTH_METHOD=subscription for CLAUDE_CODE_OAUTH_TOKEN, or api-key for ANTHROPIC_API_KEY.",
+    "CODEX_AUTH_METHOD=api-key",
+    "CLAUDE_AUTH_METHOD=api-key",
     "OPENAI_API_KEY=",
     "CLAUDE_CODE_OAUTH_TOKEN=",
     "ANTHROPIC_API_KEY=",
@@ -396,6 +450,9 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
 
 async function saveSetup(path: string, raw: unknown) {
   let input = wizardInput.parse(raw);
+  const savedMethods = await savedAuthMethods();
+  const codexAuthMethod = input.codexAuthMethod ?? savedMethods.codexAuthMethod;
+  const claudeAuthMethod = input.claudeAuthMethod ?? savedMethods.claudeAuthMethod;
   const absolute = resolve(path),
     base = dirname(absolute),
     suffix = randomUUID();
@@ -444,6 +501,16 @@ async function saveSetup(path: string, raw: unknown) {
     }
     await rename(configTemp, absolute);
     await configuration(absolute, { importFile: tenantTemp });
+    await writePrivateEnvironment(absolute, {
+      CODEX_AUTH_METHOD: codexAuthMethod,
+      CLAUDE_AUTH_METHOD: claudeAuthMethod,
+      ...(codexAuthMethod === "api-key" && input.codexApiKey
+        ? { OPENAI_API_KEY: input.codexApiKey }
+        : {}),
+      ...(claudeAuthMethod === "api-key" && input.claudeApiKey
+        ? { ANTHROPIC_API_KEY: input.claudeApiKey }
+        : {}),
+    });
     return existed;
   } catch (error) {
     if (previous === null) await rm(absolute, { force: true });
@@ -491,15 +558,47 @@ const setupFields = [
   "reviewProvider",
   "writeProvider",
   "askProvider",
+  "codexAuthMethod",
+  "claudeAuthMethod",
   "maxParallelWorkstreams",
   "maxConcurrentChecks",
 ] as const;
 
 export async function readSetupConfiguration(path: string) {
   const saved = await previousSetup(resolve(path));
-  return Object.fromEntries(
-    setupFields.flatMap((field) => (saved[field] === undefined ? [] : [[field, saved[field]]])),
-  );
+  return Object.fromEntries([
+    ...setupFields.flatMap((field) =>
+      saved[field] === undefined ? [] : [[field, saved[field]] as const],
+    ),
+    ...Object.entries(await savedAuthMethods()),
+  ]);
+}
+
+async function hasCodexSubscriptionAuth() {
+  try {
+    const auth = codexAuth.parse(
+      JSON.parse(await readFile(join(codexHomeDir(), "auth.json"), "utf8")),
+    );
+    return !!auth.tokens.refresh_token;
+  } catch {
+    return false;
+  }
+}
+
+async function savedAuthMethods() {
+  const hasCodexSubscription = await hasCodexSubscriptionAuth();
+  return {
+    codexAuthMethod:
+      process.env.CODEX_AUTH_METHOD === "subscription" ||
+      (!process.env.CODEX_AUTH_METHOD && hasCodexSubscription && !process.env.OPENAI_API_KEY)
+        ? "subscription"
+        : "api-key",
+    claudeAuthMethod:
+      process.env.CLAUDE_AUTH_METHOD === "subscription" ||
+      (!process.env.CLAUDE_AUTH_METHOD && !!process.env.CLAUDE_CODE_OAUTH_TOKEN)
+        ? "subscription"
+        : "api-key",
+  };
 }
 
 export function updateSetupConfiguration(path: string, input: unknown) {
@@ -528,6 +627,7 @@ export async function runSetupWizard(configPath: string) {
   });
   let server: { hostname: string; port: number; stop(force?: boolean): void };
   let claudeAuthInProgress = false;
+  let codexAuthInProgress = false;
   server = bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -547,13 +647,24 @@ export async function runSetupWizard(configPath: string) {
           },
         });
       if (request.method === "GET" && url.pathname === "/api/setup") {
+        const authMethods = await savedAuthMethods();
+        const auth = {
+          codexSubscription: await hasCodexSubscriptionAuth(),
+          codexApiKey: !!process.env.OPENAI_API_KEY,
+          claudeSubscription: !!process.env.CLAUDE_CODE_OAUTH_TOKEN,
+          claudeApiKey: !!process.env.ANTHROPIC_API_KEY,
+        };
         const saved: SetupDefaults = {
           registryUrl: "file:" + join(automataConfigDir(), "configuration.db"),
           stateDir: automataConfigDir(),
+          ...authMethods,
           ...(await previousSetup(absolute)),
         };
         const detected = await detectLocalTools(String(saved.githubHost ?? "github.com"));
-        return Response.json({ saved, detected }, { headers: { "cache-control": "no-store" } });
+        return Response.json(
+          { saved, detected, auth },
+          { headers: { "cache-control": "no-store" } },
+        );
       }
       if (request.method === "POST" && url.pathname === "/api/setup/claude-auth") {
         if (
@@ -580,6 +691,33 @@ export async function runSetupWizard(configPath: string) {
           );
         } finally {
           claudeAuthInProgress = false;
+        }
+      }
+      if (request.method === "POST" && url.pathname === "/api/setup/codex-auth") {
+        if (
+          request.headers.get("origin") !== `http://${host}` ||
+          request.headers.get("content-type")?.split(";")[0] !== "application/json"
+        )
+          return Response.json({ error: "Same-origin JSON is required." }, { status: 403 });
+        if (codexAuthInProgress)
+          return Response.json(
+            { error: "Codex subscription setup is already running." },
+            { status: 409 },
+          );
+        codexAuthInProgress = true;
+        try {
+          await connectCodexSubscription(absolute);
+          return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
+        } catch {
+          return Response.json(
+            {
+              error:
+                "Codex sign-in did not finish. Make sure the Codex CLI is installed, then complete its browser sign-in and try again.",
+            },
+            { status: 400, headers: { "cache-control": "no-store" } },
+          );
+        } finally {
+          codexAuthInProgress = false;
         }
       }
       if (request.method === "POST" && url.pathname === "/api/setup") {

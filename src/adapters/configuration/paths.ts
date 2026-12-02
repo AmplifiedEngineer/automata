@@ -8,3 +8,7 @@ export function automataConfigDir() {
 export function automataConfigPath() {
   return join(automataConfigDir(), "config.json");
 }
+
+export function codexHomeDir() {
+  return join(automataConfigDir(), "codex");
+}

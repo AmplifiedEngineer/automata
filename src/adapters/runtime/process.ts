@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 export { digest, limited } from "../../domain/identity.ts";
 import { limited } from "../../domain/identity.ts";
+import { codexHomeDir } from "../configuration/paths.ts";
 import type { ProviderName } from "../../domain/model.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 const commandTicket = new AsyncLocalStorage<{
@@ -141,7 +142,19 @@ export function interactiveCommand(
   });
 }
 
+export function claudeAuthMethod(): "subscription" | "api-key" {
+  if (process.env.CLAUDE_AUTH_METHOD === "subscription") return "subscription";
+  if (process.env.CLAUDE_AUTH_METHOD === "api-key") return "api-key";
+  return process.env.CLAUDE_CODE_OAUTH_TOKEN ? "subscription" : "api-key";
+}
+
+export function codexAuthMethod(): "subscription" | "api-key" {
+  return process.env.CODEX_AUTH_METHOD === "subscription" ? "subscription" : "api-key";
+}
+
 export function workerEnv(provider: ProviderName): NodeJS.ProcessEnv {
+  const claudeApiKey = claudeAuthMethod() === "api-key";
+  const codexApiKey = codexAuthMethod() === "api-key";
   return Object.fromEntries(
     [
       "HOME",
@@ -150,10 +163,16 @@ export function workerEnv(provider: ProviderName): NodeJS.ProcessEnv {
       "LC_ALL",
       "TMPDIR",
       ...(provider === "claude"
-        ? ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]
-        : ["CODEX_HOME", "OPENAI_API_KEY"]),
+        ? [
+            "CLAUDE_CONFIG_DIR",
+            ...(claudeApiKey ? ["ANTHROPIC_API_KEY"] : ["CLAUDE_CODE_OAUTH_TOKEN"]),
+          ]
+        : ["CODEX_HOME", ...(codexApiKey ? ["OPENAI_API_KEY"] : [])]),
     ]
-      .filter((k) => process.env[k])
-      .map((k) => [k, process.env[k]]),
+      .filter((k) => (provider === "codex" && k === "CODEX_HOME") || process.env[k])
+      .map((k) => [
+        k,
+        k === "CODEX_HOME" ? (process.env.CODEX_HOME ?? codexHomeDir()) : process.env[k],
+      ]),
   );
 }

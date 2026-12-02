@@ -28,9 +28,19 @@ import {
 import { join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkProse } from "../../domain/public-text.ts";
-import { command, digest, limited, withCommandTicket, workerEnv } from "../runtime/process.ts";
+import {
+  claudeAuthMethod,
+  codexAuthMethod,
+  command,
+  digest,
+  limited,
+  withCommandTicket,
+  workerEnv,
+} from "../runtime/process.ts";
 import { Semaphore } from "../runtime/semaphore.ts";
 import { planMarkdown, planFilePath } from "../../domain/plan-markdown.ts";
+import { codexHomeDir } from "../configuration/paths.ts";
+import { withCodexSubscriptionSession } from "../runtime/codex-auth-lock.ts";
 
 const skills = [
   "plan",
@@ -261,19 +271,36 @@ export class Worker implements Workspace {
       }
       await Promise.all(
         [...providers].map(async (provider) => {
-          const key =
-            provider === "claude"
-              ? process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_CODE_OAUTH_TOKEN
-              : process.env.OPENAI_API_KEY;
-          if (!key)
+          if (provider === "claude") {
+            const apiKey = claudeAuthMethod() === "api-key";
+            if (!(apiKey ? process.env.ANTHROPIC_API_KEY : process.env.CLAUDE_CODE_OAUTH_TOKEN))
+              throw Error(
+                apiKey
+                  ? "Containerized Claude is set to API key authentication. Add ANTHROPIC_API_KEY to the private .env file."
+                  : "Containerized Claude is set to subscription authentication. Connect Claude during setup or add CLAUDE_CODE_OAUTH_TOKEN to the private .env file.",
+              );
+            return;
+          }
+          if (codexAuthMethod() === "subscription") {
+            try {
+              const auth = z
+                .object({
+                  auth_mode: z.literal("chatgpt"),
+                  tokens: z.object({ refresh_token: z.string().min(1) }).passthrough(),
+                })
+                .passthrough()
+                .parse(JSON.parse(await readFile(join(codexHomeDir(), "auth.json"), "utf8")));
+              if (!auth.tokens.refresh_token) throw Error("missing refresh token");
+            } catch {
+              throw Error(
+                "Containerized Codex is set to subscription authentication. Connect a Codex account during setup to create its private refresh-token file.",
+              );
+            }
+            return;
+          }
+          if (!process.env.OPENAI_API_KEY)
             throw Error(
-              "Containerized " +
-                provider +
-                " needs " +
-                (provider === "claude"
-                  ? "CLAUDE_CODE_OAUTH_TOKEN (Claude subscription) or ANTHROPIC_API_KEY"
-                  : "OPENAI_API_KEY") +
-                " in the service environment.",
+              "Containerized Codex is set to API key authentication. Add OPENAI_API_KEY to the private .env file.",
             );
         }),
       );
@@ -547,30 +574,35 @@ export class Worker implements Workspace {
     let streamBuffer = "";
     let out: string;
     try {
-      out = (
-        await command(bin, args, {
-          cwd: input.cwd,
-          env,
-          timeout: input.timeout ?? 20 * 60 * 1000,
-          max: 16 * 1024 * 1024,
-          onOutput: (stream, chunk) => {
-            if (name !== "claude" || stream !== "stderr") return;
-            const lines = (streamBuffer + chunk).split("\n");
-            streamBuffer = lines.pop() ?? "";
-            for (const line of lines.filter(Boolean)) {
-              try {
-                const event = JSON.parse(line);
-                if (event.type === "text" && typeof event.text === "string") {
-                  const runId = this.outputRun.getStore();
-                  if (runId) this.history?.appendRunOutput(runId, event.text);
+      const runContainer = async () =>
+        (
+          await command(bin, args, {
+            cwd: input.cwd,
+            env,
+            timeout: input.timeout ?? 20 * 60 * 1000,
+            max: 16 * 1024 * 1024,
+            onOutput: (stream, chunk) => {
+              if (name !== "claude" || stream !== "stderr") return;
+              const lines = (streamBuffer + chunk).split("\n");
+              streamBuffer = lines.pop() ?? "";
+              for (const line of lines.filter(Boolean)) {
+                try {
+                  const event = JSON.parse(line);
+                  if (event.type === "text" && typeof event.text === "string") {
+                    const runId = this.outputRun.getStore();
+                    if (runId) this.history?.appendRunOutput(runId, event.text);
+                  }
+                } catch {
+                  /* Wait for a complete event line. */
                 }
-              } catch {
-                /* Wait for a complete event line. */
               }
-            }
-          },
-        })
-      ).out;
+            },
+          })
+        ).out;
+      out =
+        name === "codex" && codexAuthMethod() === "subscription"
+          ? await withCodexSubscriptionSession(runContainer)
+          : await runContainer();
     } finally {
       await command(this.c.container, ["rm", "-f", containerName], {
         allow: [0, 1, 125],

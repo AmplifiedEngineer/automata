@@ -5,7 +5,15 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { match } from "ts-pattern";
-import { command, interactiveCommand, workerEnv } from "../runtime/process.ts";
+import {
+  claudeAuthMethod,
+  codexAuthMethod,
+  command,
+  interactiveCommand,
+  workerEnv,
+} from "../runtime/process.ts";
+import { codexHomeDir } from "../configuration/paths.ts";
+import { withCodexSubscriptionSession } from "../runtime/codex-auth-lock.ts";
 
 const envelope = z.object({
   type: z.literal("result"),
@@ -68,29 +76,31 @@ export class CodexCli implements CodingProvider {
     const schemaFile = join(tmp, "schema.json"),
       result = join(tmp, "result.json");
     await writeFile(schemaFile, JSON.stringify(schema));
-    await this.run(
-      "codex",
-      [
-        "-a",
-        "never",
-        "--search",
-        "exec",
-        "--ignore-user-config",
-        ...(systemPrompt ? ["-c", "developer_instructions=" + JSON.stringify(systemPrompt)] : []),
-        "--ephemeral",
-        "--skip-git-repo-check",
-        "-s",
-        stage === "implement" ? "workspace-write" : "read-only",
-        "-C",
-        cwd,
-        ...images.flatMap((path) => ["--image", path]),
-        "--output-schema",
-        schemaFile,
-        "-o",
-        result,
-        "-",
-      ],
-      { cwd, input: prompt, env: workerEnv("codex"), timeout: budget },
+    await withCodexSubscriptionSession(() =>
+      this.run(
+        "codex",
+        [
+          "-a",
+          "never",
+          "--search",
+          "exec",
+          "--ignore-user-config",
+          ...(systemPrompt ? ["-c", "developer_instructions=" + JSON.stringify(systemPrompt)] : []),
+          "--ephemeral",
+          "--skip-git-repo-check",
+          "-s",
+          stage === "implement" ? "workspace-write" : "read-only",
+          "-C",
+          cwd,
+          ...images.flatMap((path) => ["--image", path]),
+          "--output-schema",
+          schemaFile,
+          "-o",
+          result,
+          "-",
+        ],
+        { cwd, input: prompt, env: workerEnv("codex"), timeout: budget },
+      ),
     ).catch(codexStartupError);
     return JSON.parse(await readFile(result, "utf8"));
   }
@@ -227,10 +237,15 @@ export function containerAgentCommand(
   images: string[] = [],
 ) {
   const name = "ae-automata-" + randomUUID();
+  const codexSubscription = provider === "codex" && codexAuthMethod() === "subscription";
   const providerEnv =
     provider === "claude"
-      ? [process.env.CLAUDE_CODE_OAUTH_TOKEN ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY"]
-      : ["OPENAI_API_KEY"];
+      ? claudeAuthMethod() === "api-key"
+        ? ["ANTHROPIC_API_KEY"]
+        : ["CLAUDE_CODE_OAUTH_TOKEN"]
+      : codexAuthMethod() === "subscription"
+        ? []
+        : ["OPENAI_API_KEY"];
   const args = [
     "run",
     "--rm",
@@ -257,6 +272,9 @@ export function containerAgentCommand(
     "-v",
     tmp + ":/task:ro",
   );
+  if (codexSubscription) {
+    args.push("-e", "CODEX_HOME=/tmp/.codex", "-v", codexHomeDir() + ":/tmp/.codex:rw");
+  }
   for (const key of providerEnv) if (process.env[key]) args.push("-e", key);
   const imageArgs = images.map((path) => "--image /task/" + path.split("/").pop()).join(" ");
   args.push(

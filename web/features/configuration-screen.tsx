@@ -160,7 +160,8 @@ export function ConfigurationScreen({ onClose }: { onClose: () => void }) {
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
             Review and change the tracker, project, agent, container, and local service values from
-            initial setup. Credentials remain in your private environment file or CLI logins.
+            initial setup. Provider credentials stay in private local files and are never shown on
+            this screen.
           </p>
         </header>
         {loading ? (

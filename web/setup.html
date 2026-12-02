@@ -533,7 +533,7 @@
           <h1>Let’s get your workbench ready.</h1>
           <p>
             Choose where tickets come from, connect a repository, and assign an agent to each stage.
-            This wizard stores settings locally and never asks for access tokens.
+            This wizard stores settings and provider credentials in private files on this computer.
           </p>
         </header>
         <div class="steps" aria-hidden="true">
@@ -753,21 +753,68 @@
                   <option value="container">Sandboxed container</option>
                   <option value="host">Host CLI</option></select
                 ><small
-                  >Container mode uses the provider token from the private .env file. Claude Code
-                  accepts a subscription OAuth token or an API key. Host mode uses installed CLI
-                  logins.</small
+                  >Choose API key or subscription authentication for each provider below. The
+                  harness passes only the selected credential to its worker sandbox.</small
                 >
               </div>
+              <div id="codexAuthPanel" class="field full hidden">
+                <label for="codexAuthMethod">Codex authentication</label>
+                <select id="codexAuthMethod" name="codexAuthMethod">
+                  <option value="api-key" selected>OpenAI API key</option>
+                  <option value="subscription">ChatGPT subscription</option>
+                </select>
+                <div id="codexSubscriptionControls">
+                  <button class="button" type="button" id="codexAuthButton">
+                    Connect Codex account
+                  </button>
+                  <small
+                    >Sign in in the browser on this computer. Codex stores its refreshable
+                    credentials under <code>~/.config/ae/automata/codex</code>; the sandbox updates
+                    that private file when tokens refresh.</small
+                  >
+                </div>
+                <div id="codexApiKeyControls" class="hidden">
+                  <label for="codexApiKey">OpenAI API key</label>
+                  <input
+                    id="codexApiKey"
+                    name="codexApiKey"
+                    type="password"
+                    autocomplete="new-password"
+                  />
+                  <small
+                    >Saved to the private <code>.env</code> file. Leave empty to keep the saved
+                    key.</small
+                  >
+                </div>
+              </div>
               <div id="claudeAuthPanel" class="field full hidden">
-                <label>Claude subscription</label>
-                <button class="button" type="button" id="claudeAuthButton">
-                  Connect Claude subscription
-                </button>
-                <small
-                  >Claude opens its browser sign-in for your approval, then setup saves the
-                  long-lived token to the private <code>.env</code> file. The token is never shown
-                  in this page. Requires an eligible Claude plan.</small
-                >
+                <label for="claudeAuthMethod">Claude authentication</label>
+                <select id="claudeAuthMethod" name="claudeAuthMethod">
+                  <option value="api-key" selected>Anthropic API key</option>
+                  <option value="subscription">Claude subscription</option>
+                </select>
+                <div id="claudeSubscriptionControls">
+                  <button class="button" type="button" id="claudeAuthButton">
+                    Connect Claude subscription
+                  </button>
+                  <small
+                    >Claude opens its browser sign-in for your approval, then setup saves the token
+                    to the private <code>.env</code> file. Requires an eligible Claude plan.</small
+                  >
+                </div>
+                <div id="claudeApiKeyControls" class="hidden">
+                  <label for="claudeApiKey">Anthropic API key</label>
+                  <input
+                    id="claudeApiKey"
+                    name="claudeApiKey"
+                    type="password"
+                    autocomplete="new-password"
+                  />
+                  <small
+                    >Saved to the private <code>.env</code> file. Leave empty to keep the saved
+                    key.</small
+                  >
+                </div>
               </div>
               <div class="field">
                 <label for="agentImage">Agent image</label
@@ -902,7 +949,9 @@
           <pre id="nextSteps"></pre>
         </section>
       </div>
-      <div class="footer">Runs on this computer only · Tokens are never submitted by this page</div>
+      <div class="footer">
+        Runs on this computer only · Provider credentials stay in private local files
+      </div>
     </main>
     <script>
       (() => {
@@ -936,6 +985,10 @@
           stateDir = document.querySelector("#stateDir");
         const claudeAuthPanel = document.querySelector("#claudeAuthPanel"),
           claudeAuthButton = document.querySelector("#claudeAuthButton"),
+          codexAuthPanel = document.querySelector("#codexAuthPanel"),
+          codexAuthButton = document.querySelector("#codexAuthButton"),
+          claudeAuthMethod = document.querySelector("#claudeAuthMethod"),
+          codexAuthMethod = document.querySelector("#codexAuthMethod"),
           providerFields = [
             "planProvider",
             "implementProvider",
@@ -944,17 +997,33 @@
             "askProvider",
           ];
         let claudeOAuthConnected = false;
-        function updateClaudeAuthVisibility() {
-          const usesClaude =
-            form.elements.namedItem("agentExecution").value === "container" &&
-            providerFields.some((name) => form.elements.namedItem(name).value === "claude");
+        let codexOAuthConnected = false;
+        function updateAuthVisibility() {
+          const selectedProviders = providerFields.map(
+            (name) => form.elements.namedItem(name).value,
+          );
+          const usesClaude = selectedProviders.includes("claude");
+          const usesCodex = selectedProviders.includes("codex");
           claudeAuthPanel.classList.toggle("hidden", !usesClaude);
+          codexAuthPanel.classList.toggle("hidden", !usesCodex);
+          document
+            .querySelector("#claudeSubscriptionControls")
+            .classList.toggle("hidden", claudeAuthMethod.value !== "subscription");
+          document
+            .querySelector("#claudeApiKeyControls")
+            .classList.toggle("hidden", claudeAuthMethod.value !== "api-key");
+          document
+            .querySelector("#codexSubscriptionControls")
+            .classList.toggle("hidden", codexAuthMethod.value !== "subscription");
+          document
+            .querySelector("#codexApiKeyControls")
+            .classList.toggle("hidden", codexAuthMethod.value !== "api-key");
         }
-        form.elements
-          .namedItem("agentExecution")
-          .addEventListener("change", updateClaudeAuthVisibility);
+        form.elements.namedItem("agentExecution").addEventListener("change", updateAuthVisibility);
+        claudeAuthMethod.addEventListener("change", updateAuthVisibility);
+        codexAuthMethod.addEventListener("change", updateAuthVisibility);
         for (const name of providerFields)
-          form.elements.namedItem(name).addEventListener("change", updateClaudeAuthVisibility);
+          form.elements.namedItem(name).addEventListener("change", updateAuthVisibility);
         claudeAuthButton.addEventListener("click", async () => {
           notice.textContent =
             "Waiting for Claude sign-in. Complete the browser approval to save the token.";
@@ -979,7 +1048,31 @@
             claudeAuthButton.disabled = false;
           }
         });
-        updateClaudeAuthVisibility();
+        codexAuthButton.addEventListener("click", async () => {
+          notice.textContent =
+            "Waiting for Codex sign-in. Complete the browser approval opened on this computer.";
+          codexAuthButton.disabled = true;
+          codexAuthButton.textContent = "Waiting for Codex sign-in…";
+          try {
+            const response = await fetch("/api/setup/codex-auth", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: "{}",
+            });
+            const result = await response.json();
+            if (!response.ok) throw Error(result.error || "Codex subscription setup failed.");
+            codexOAuthConnected = true;
+            notice.textContent =
+              "Codex account connected. Refreshable credentials are saved in the private Codex home.";
+            codexAuthButton.textContent = "Codex account connected";
+          } catch (error) {
+            notice.textContent =
+              error instanceof Error ? error.message : "Codex subscription setup failed.";
+            codexAuthButton.textContent = "Connect Codex account";
+            codexAuthButton.disabled = false;
+          }
+        });
+        updateAuthVisibility();
         let previousTracker = tracker.value,
           stateDirEdited = false;
         function applyTrackerVisibility() {
@@ -1004,7 +1097,8 @@
         });
         document.querySelector("#next").disabled = true;
         let detectedTools = {},
-          githubAuthenticated = false;
+          githubAuthenticated = false,
+          storedAuth = {};
         function markOption(select, availability) {
           for (const option of document.querySelector(select).options) {
             const available = !!availability[option.value],
@@ -1072,6 +1166,7 @@
           .then((payload) => {
             const saved = payload.saved || {},
               detected = payload.detected || {};
+            storedAuth = payload.auth || {};
             detectedTools = detected.tools || {};
             githubAuthenticated = !!detected.githubAuthenticated;
             for (const name of [
@@ -1103,6 +1198,8 @@
               "reviewProvider",
               "writeProvider",
               "askProvider",
+              "codexAuthMethod",
+              "claudeAuthMethod",
               "maxParallelWorkstreams",
               "maxConcurrentChecks",
             ]) {
@@ -1130,6 +1227,7 @@
             }
             if (!saved.liamBinary && detectedTools.liamd)
               form.elements.namedItem("liamBinary").value = detectedTools.liamd;
+            updateAuthVisibility();
             showDetection();
             form.elements.namedItem("agentExecution").addEventListener("change", showDetection);
             if (saved.tracker) document.querySelector("#existingNotice").classList.remove("hidden");
@@ -1201,33 +1299,41 @@
             lines.push(
               `Enable Git HTTPS credentials: gh auth setup-git --hostname ${data.githubHost}`,
             );
-            if (data.agentExecution === "container") {
-              if (
-                [
-                  data.planProvider,
-                  data.implementProvider,
-                  data.reviewProvider,
-                  data.writeProvider,
-                  data.askProvider,
-                ].includes("codex")
-              )
-                lines.push("Add OPENAI_API_KEY to .env");
-              if (
-                [
-                  data.planProvider,
-                  data.implementProvider,
-                  data.reviewProvider,
-                  data.writeProvider,
-                  data.askProvider,
-                ].includes("claude")
-              )
+            const selectedProviders = [
+              data.planProvider,
+              data.implementProvider,
+              data.reviewProvider,
+              data.writeProvider,
+              data.askProvider,
+            ];
+            if (selectedProviders.includes("codex")) {
+              if (data.codexAuthMethod === "subscription")
                 lines.push(
-                  claudeOAuthConnected
-                    ? "Claude subscription connected; token saved in the private .env file."
-                    : "Add CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token) or ANTHROPIC_API_KEY to .env",
+                  codexOAuthConnected || storedAuth.codexSubscription
+                    ? "Codex subscription connected. Its refreshable credentials stay in the private Codex home and are updated during use."
+                    : "Connect a Codex account in setup, or select API key authentication and add OPENAI_API_KEY to the private .env file.",
                 );
-            } else
-              lines.push("Authenticate the selected agent CLIs (codex login / claude auth login)");
+              else
+                lines.push(
+                  data.codexApiKey || storedAuth.codexApiKey
+                    ? "OpenAI API key saved in the private .env file."
+                    : "Add OPENAI_API_KEY to the private .env file.",
+                );
+            }
+            if (selectedProviders.includes("claude")) {
+              if (data.claudeAuthMethod === "subscription")
+                lines.push(
+                  claudeOAuthConnected || storedAuth.claudeSubscription
+                    ? "Claude subscription connected; token saved in the private .env file."
+                    : "Connect your Claude subscription in setup or add CLAUDE_CODE_OAUTH_TOKEN to the private .env file.",
+                );
+              else
+                lines.push(
+                  data.claudeApiKey || storedAuth.claudeApiKey
+                    ? "Anthropic API key saved in the private .env file."
+                    : "Add ANTHROPIC_API_KEY to the private .env file.",
+                );
+            }
             lines.push("Run: npm start");
             document.querySelector("#nextSteps").textContent = lines.join("\n");
           } catch (err) {
