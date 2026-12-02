@@ -169,6 +169,9 @@ const wizardInput = z.strictObject({
     .optional(),
   maxParallelWorkstreams: z.coerce.number().int().min(1).max(32).optional(),
   maxConcurrentChecks: z.coerce.number().int().min(1).max(32).default(1),
+  workStartedGate: z.enum(["manual", "automatic"]).default("manual"),
+  needsInputGate: z.enum(["manual", "automatic"]).default("manual"),
+  readyForReviewGate: z.enum(["manual", "automatic"]).default("manual"),
 });
 
 function tokenize(command: string): string[] {
@@ -252,6 +255,11 @@ function definitions(input: z.infer<typeof wizardInput>) {
       ),
       maxParallelWorkstreams: input.maxParallelWorkstreams ?? 1,
       maxConcurrentChecks: input.maxConcurrentChecks,
+      trackerUpdateGates: {
+        workStarted: input.workStartedGate,
+        needsInput: input.needsInputGate,
+        readyForReview: input.readyForReviewGate,
+      },
       projects: {
         [input.projectKey]: {
           repo: input.repo,
@@ -424,6 +432,9 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
       askProvider: provider("ask"),
       maxParallelWorkstreams: config.maxParallelWorkstreams,
       maxConcurrentChecks: config.maxConcurrentChecks,
+      workStartedGate: config.trackerUpdateGates.workStarted,
+      needsInputGate: config.trackerUpdateGates.needsInput,
+      readyForReviewGate: config.trackerUpdateGates.readyForReview,
       tenantConfig: {
         tracker: config.tracker,
         githubHost: config.githubHost,
@@ -439,6 +450,7 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
         stageBudgetSeconds: config.stageBudgetSeconds,
         runBudgetSeconds: config.runBudgetSeconds,
         repeatedFailureLimit: config.repeatedFailureLimit,
+        trackerUpdateGates: config.trackerUpdateGates,
         projects: config.projects,
       },
       projects: config.projects,
@@ -562,6 +574,9 @@ const setupFields = [
   "claudeAuthMethod",
   "maxParallelWorkstreams",
   "maxConcurrentChecks",
+  "workStartedGate",
+  "needsInputGate",
+  "readyForReviewGate",
 ] as const;
 
 export async function readSetupConfiguration(path: string) {

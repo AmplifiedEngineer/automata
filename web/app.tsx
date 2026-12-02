@@ -143,13 +143,7 @@ function App() {
       setContentWidth(data.preferences.contentWidth);
     }
   }, [data?.preferences.contentWidth]);
-  const isBacklog = (j: WorkItem) =>
-    !done(j) &&
-    !j.pr &&
-    j.queuePriority == null &&
-    (j.trackerEligible === undefined
-      ? !!j.trackerStatus && j.trackerStatus !== data?.activeStatus
-      : !j.trackerEligible);
+  const isBacklog = (j: WorkItem) => !done(j) && !j.pr && (j.inBacklog ?? j.queuePriority == null);
   const isOrdered = (j: WorkItem) => !done(j) && !isBacklog(j) && j.stage === "queued";
   const isInProgress = (j: WorkItem) => !done(j) && !isBacklog(j) && !isOrdered(j);
   const list = jobs

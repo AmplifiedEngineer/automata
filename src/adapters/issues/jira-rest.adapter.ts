@@ -33,6 +33,11 @@ export class JiraRest {
     );
   }
 
+  async statuses(): Promise<string[]> {
+    const rows = await this.client.workflowStatuses.getStatuses();
+    return [...new Set(rows.map((status) => status.name).filter((name): name is string => !!name))];
+  }
+
   async discover(): Promise<
     Array<{
       id: string;

@@ -134,23 +134,7 @@ export class Engine {
       j.trackedBy = this.me;
       this.journal.save(j, "assignment-checked", { assignedToMe });
     }
-    const workflow = this.tracker.transition && this.c.projects[j.project]?.jiraWorkflow;
-    const allowedStatuses = workflow
-      ? [
-          j.claimed ? workflow.working : workflow.trigger,
-          ...(waitingForInput(j) ? [workflow.input] : []),
-          ...(j.handedOff ? [workflow.review] : []),
-          ...(j.op?.phase === "receipt" ? [workflow.review] : []),
-          ...(j.op?.phase === "message" && j.op.kind === "question" ? [workflow.input] : []),
-        ]
-      : [];
-    const allowed = workflow
-      ? assignedToMe &&
-        i.project === j.project &&
-        i.status !== null &&
-        i.status !== undefined &&
-        allowedStatuses.includes(i.status)
-      : new Workstream(j).permits(i, this.me, this.c.status);
+    const allowed = assignedToMe && i.project === j.project;
     if (!allowed) return { paused: true, closed: null, i: null, pr: null, events: [] };
     const found = j.pr ? await this.pullRequests.pr(j) : null;
     const pr = found?.state === "OPEN" ? found : null;
@@ -256,6 +240,25 @@ export class Engine {
       pr,
       events,
     };
+  }
+  async updateTrackerStatus(
+    j: WorkstreamState,
+    event: "workStarted" | "needsInput" | "readyForReview",
+    status: string,
+    source: string,
+  ) {
+    if (!this.tracker.transition) return;
+    const pending = j.pendingTrackerUpdates ?? [];
+    if (pending.some((update) => update.event === event && update.status === status)) return;
+    const gate = this.c.trackerUpdateGates[event];
+    if (gate === "manual") {
+      j.pendingTrackerUpdates = [...pending, { id: crypto.randomUUID(), event, status, source }];
+      this.save(j, "tracker-update-awaiting-approval", { event, status });
+      return;
+    }
+    await this.tracker.transition(j.key, status, { assignee: this.me, source });
+    j.trackerStatus = status;
+    this.save(j, "tracker-status-updated", { event, status });
   }
   async note(j: WorkstreamState, target: string, text: string, id: string, ss: Snapshot) {
     const issue = required(ss.i, "snapshot issue");
@@ -941,11 +944,12 @@ export class Engine {
       }
       const workflow = this.c.projects[j.project].jiraWorkflow;
       if (workflow && this.tracker.transition) {
-        await this.tracker.transition(j.key, workflow.review, {
-          assignee: this.me,
-          source: workflow.working,
-        });
-        j.trackerStatus = workflow.review;
+        await this.updateTrackerStatus(
+          j,
+          "readyForReview",
+          workflow.review,
+          j.trackerStatus ?? workflow.working,
+        );
         j.handedOff = true;
         j.claimed = false;
       }
@@ -979,11 +983,12 @@ export class Engine {
       if (kind === "question") {
         const workflow = this.c.projects[j.project].jiraWorkflow;
         if (workflow && this.tracker.transition) {
-          await this.tracker.transition(j.key, workflow.input, {
-            assignee: this.me,
-            source: workflow.working,
-          });
-          j.trackerStatus = workflow.input;
+          await this.updateTrackerStatus(
+            j,
+            "needsInput",
+            workflow.input,
+            j.trackerStatus ?? workflow.working,
+          );
           j.claimed = false;
         }
         j.waiting ??= {};
@@ -1064,9 +1069,13 @@ export class Engine {
       const discovered = Workstream.discover(issue, p, this.tracker.namespace).state;
       discovered.assignedToMe = true;
       discovered.trackedBy = this.me;
-      discovered.queuePriority =
-        this.journal.jobs().reduce((max, value) => Math.max(max, value.queuePriority ?? -1), -1) +
-        1;
+      const configuredTrigger = p.jiraWorkflow?.trigger ?? this.c.status;
+      if (issue.status === configuredTrigger) {
+        discovered.queueState = "todo";
+        discovered.queuePriority =
+          this.journal.jobs().reduce((max, value) => Math.max(max, value.queuePriority ?? -1), -1) +
+          1;
+      } else discovered.queueState = "backlog";
       jobs.set(discovered.key, discovered);
       this.save(discovered, "discovered");
     }
@@ -1074,6 +1083,17 @@ export class Engine {
     const globalMode = this.journal.workMode();
     for (const j of jobs.values()) {
       if (this.active.has(j.key)) continue;
+      if (j.queueState === undefined) {
+        const workflow = this.c.projects[j.project]?.jiraWorkflow;
+        const hasStarted = !!j.op || !!j.claimed || !!j.handedOff || !!j.pr;
+        j.queueState =
+          hasStarted || j.trackerStatus === (workflow?.trigger ?? this.c.status)
+            ? "todo"
+            : "backlog";
+        if (j.queueState === "backlog") delete j.queuePriority;
+        else if (j.queuePriority === undefined) j.queuePriority = jobs.size;
+        this.save(j, "queue-state-initialized", { queueState: j.queueState });
+      }
       const control = this.journal.control(j.key);
       const oldBudgetQuestion = Object.entries(j.waiting ?? {}).find(([, body]) =>
         /configured workstream time budget was reached/i.test(body),
@@ -1103,18 +1123,13 @@ export class Engine {
           budgetRestarted: budgetRetry && !!j.op,
         });
       }
-      const doneStatus = /^(done|closed|resolved|complete[sd]?)$/i.test(j.trackerStatus ?? "");
-      if (doneStatus && !j.completed) {
-        j.completed = true;
-        this.save(j, "tracker-completed", { status: j.trackerStatus });
-      }
       if (
         j.blocked ||
         j.assignedToMe === false ||
+        j.queueState !== "todo" ||
         control.paused ||
         control.stopped ||
-        globalMode !== "running" ||
-        doneStatus
+        globalMode !== "running"
       )
         continue;
       const workflow = this.tracker.transition && this.c.projects[j.project]?.jiraWorkflow;
@@ -1132,15 +1147,7 @@ export class Engine {
             !current.paused && hasUnseenEvent(j, current.events, heldTargetsForJob);
           if (!directionPending && !relevantEvent) continue;
         }
-        const allowedStatuses = [
-          j.claimed ? workflow.working : workflow.trigger,
-          ...(waitingForInput(j) ? [workflow.input] : []),
-          ...(j.handedOff ? [workflow.review] : []),
-          ...(j.op?.phase === "receipt" ? [workflow.review] : []),
-          ...(j.op?.phase === "message" && j.op.kind === "question" ? [workflow.input] : []),
-        ];
-        if (!allowedStatuses.includes(j.trackerStatus ?? "")) continue;
-      } else if (!j.pr && j.trackerStatus && j.trackerStatus !== this.c.status) continue;
+      }
       if ((j.terminal && !j.cleanup) || (j.retryAfter ?? 0) > Date.now() || this.active.has(j.key))
         continue;
       this.queue.set(j.key, j);
@@ -1196,14 +1203,15 @@ export class Engine {
       if (workflow && this.tracker.transition && !j.claimed && !j.completed) {
         j.claimPending = true;
         this.save(j, "claim-pending");
-        await this.tracker.transition(j.key, workflow.working, {
-          assignee: this.me,
-          source: j.trackerStatus ?? workflow.trigger,
-        });
+        await this.updateTrackerStatus(
+          j,
+          "workStarted",
+          workflow.working,
+          j.trackerStatus ?? workflow.trigger,
+        );
         j.claimPending = false;
         j.claimed = true;
         j.handedOff = false;
-        j.trackerStatus = workflow.working;
         this.save(j, "claimed");
       }
       do {

@@ -21,6 +21,7 @@ export const job = z.object({
   checkpoint: z.string().nullable().optional(),
   assignedToMe: z.boolean().optional(),
   queuePriority: z.number().nullable().optional(),
+  queueState: z.enum(["backlog", "todo"]).optional(),
   paused: z.boolean().optional(),
   stopped: z.boolean().optional(),
   issueUrl: z.url({ protocol: /^https$/ }).nullish(),
@@ -82,6 +83,14 @@ export const detail = job.extend({
   pendingTicketComment: z
     .object({ id: z.string(), action: z.string(), details: z.string(), fingerprint: z.string() })
     .nullable(),
+  pendingTrackerUpdates: z.array(
+    z.object({
+      id: z.string(),
+      event: z.enum(["workStarted", "needsInput", "readyForReview"]),
+      status: z.string(),
+      source: z.string(),
+    }),
+  ),
   blockedReason: z.string().nullable(),
   runBudgets: z.object({
     stageSeconds: z.record(z.string(), z.number()).optional(),

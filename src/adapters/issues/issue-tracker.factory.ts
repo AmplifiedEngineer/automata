@@ -16,6 +16,7 @@ interface TrackerImplementation {
   namespace?: string;
   currentUser(): Promise<unknown>;
   discover(): Promise<unknown>;
+  statuses?(project: string): Promise<unknown>;
   issue(key: string): Promise<unknown>;
   post(key: string, body: string): Promise<unknown>;
   transition?(
@@ -43,6 +44,11 @@ class TrackerFacade implements IssueTracker {
 
   discover() {
     return this.adapter.discover().then((value) => parse(discovered, value, "tracker discovery"));
+  }
+
+  statuses(project: string): Promise<string[]> {
+    if (!this.adapter.statuses) return Promise.resolve([]);
+    return this.adapter.statuses(project).then((value) => z.array(z.string().min(1)).parse(value));
   }
 
   issue(key: string): Promise<TrackerIssue> {

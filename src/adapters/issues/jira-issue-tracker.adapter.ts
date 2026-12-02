@@ -29,6 +29,23 @@ export class JiraTracker {
       status: i.fields.status.name,
     }));
   }
+  async statuses(): Promise<string[]> {
+    if (this.api instanceof JiraRest) return this.api.statuses();
+    const issues = await this.api.discover();
+    const configured = Object.values(this.cli.c.projects).flatMap((project) =>
+      project.jiraWorkflow
+        ? [
+            project.jiraWorkflow.trigger,
+            project.jiraWorkflow.working,
+            project.jiraWorkflow.input,
+            project.jiraWorkflow.review,
+          ]
+        : [],
+    );
+    return [...new Set([...issues.map((issue) => issue.fields.status.name), ...configured])].filter(
+      Boolean,
+    );
+  }
   async transition(
     key: string,
     status: string,

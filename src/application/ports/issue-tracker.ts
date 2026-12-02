@@ -18,6 +18,7 @@ export interface IssueTracker {
   readonly namespace: string;
   currentUser(): Promise<string>;
   discover(): Promise<DiscoveredIssue[]>;
+  statuses?(project: string): Promise<string[]>;
   issue(key: string): Promise<TrackerIssue>;
   transition?(
     key: string,

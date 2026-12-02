@@ -17,6 +17,9 @@ const groups: { title: string; fields: readonly Field[] }[] = [
       ["jiraWorking", "Jira working status"],
       ["jiraInput", "Jira needs input status"],
       ["jiraReview", "Jira review status"],
+      ["workStartedGate", "Work started update", ["manual", "automatic"]],
+      ["needsInputGate", "Needs input update", ["manual", "automatic"]],
+      ["readyForReviewGate", "Ready for review update", ["manual", "automatic"]],
       ["githubHost", "GitHub host"],
       ["githubOrg", "GitHub organization"],
     ],
@@ -71,10 +74,14 @@ const selectFields = new Set([
   "container",
   "agentExecution",
   "agentImageSource",
+  "workStartedGate",
+  "needsInputGate",
+  "readyForReviewGate",
 ]);
 
 export function ConfigurationScreen({ onClose }: { onClose: () => void }) {
   const [values, setValues] = useState<Values>({}),
+    [trackerStatuses, setTrackerStatuses] = useState<string[]>([]),
     [loading, setLoading] = useState(true),
     [saving, setSaving] = useState(false),
     [notice, setNotice] = useState("");
@@ -103,6 +110,28 @@ export function ConfigurationScreen({ onClose }: { onClose: () => void }) {
       active = false;
     };
   }, []);
+  useEffect(() => {
+    const project = values.projectKey;
+    if (!project) return;
+    let active = true;
+    fetch("/api/configuration/statuses?project=" + encodeURIComponent(project))
+      .then(async (response) => {
+        if (!response.ok) throw Error("Could not load tracker statuses");
+        return response.json();
+      })
+      .then((result: { statuses?: unknown }) => {
+        if (active && Array.isArray(result.statuses))
+          setTrackerStatuses(
+            result.statuses.filter((value): value is string => typeof value === "string"),
+          );
+      })
+      .catch(() => {
+        if (active) setTrackerStatuses([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [values.projectKey, values.tracker]);
   async function save(event: React.FormEvent) {
     event.preventDefault();
     setSaving(true);
@@ -116,6 +145,9 @@ export function ConfigurationScreen({ onClose }: { onClose: () => void }) {
       "jiraWorking",
       "jiraInput",
       "jiraReview",
+      "workStartedGate",
+      "needsInputGate",
+      "readyForReviewGate",
     ])
       if (!payload[field]) delete payload[field];
     for (const field of [
@@ -163,6 +195,11 @@ export function ConfigurationScreen({ onClose }: { onClose: () => void }) {
             initial setup. Provider credentials stay in private local files and are never shown on
             this screen.
           </p>
+          <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+            Automata tracks its own queue and stage state. Choose whether each tracker status update
+            waits for your approval or runs automatically. Available status choices are loaded from
+            the configured tracker when supported.
+          </p>
         </header>
         {loading ? (
           <p role="status">Loading configuration…</p>
@@ -185,6 +222,24 @@ export function ConfigurationScreen({ onClose }: { onClose: () => void }) {
                           {options?.map((option) => (
                             <option key={option} value={option}>
                               {option}
+                            </option>
+                          ))}
+                        </select>
+                      ) : ["status", "jiraWorking", "jiraInput", "jiraReview"].includes(key) &&
+                        trackerStatuses.length ? (
+                        <select
+                          className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+                          aria-label={label}
+                          value={values[key] ?? ""}
+                          onChange={(event) => setValues({ ...values, [key]: event.target.value })}
+                        >
+                          {!trackerStatuses.includes(values[key] ?? "") && values[key] && (
+                            <option value={values[key]}>{values[key]} (current value)</option>
+                          )}
+                          {!values[key] && <option value="">Select a tracker status</option>}
+                          {trackerStatuses.map((status) => (
+                            <option key={status} value={status}>
+                              {status}
                             </option>
                           ))}
                         </select>

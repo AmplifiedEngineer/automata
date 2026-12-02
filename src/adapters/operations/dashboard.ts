@@ -16,6 +16,7 @@ import type { Store } from "../journal/sqlite-journal.ts";
 import type { Config } from "../configuration/schema.ts";
 import type { WorkstreamState } from "../../domain/model.ts";
 import type { ControlState } from "../../domain/direction.ts";
+import type { IssueTracker } from "../../application/ports/issue-tracker.ts";
 
 const root = fileURLToPath(new URL("../../../dist/", import.meta.url));
 const allowedFile = /^\/(?:index\.html|assets\/[\w.-]+\.(?:js|css))$/;
@@ -36,11 +37,10 @@ function brief(
   runtime: { queued: string[]; active: string[] } = { queued: [], active: [] },
 ) {
   const waiting = Object.keys(j.waiting ?? {}).length;
-  const workflow = config.projects[j.project]?.jiraWorkflow;
   const stage = match(j)
     .when(
-      (v) => v.handedOff && v.trackerStatus !== workflow?.trigger,
-      () => "done",
+      (v) => !!v.handedOff,
+      () => "review",
     )
     .when(
       (v) => !!v.terminal,
@@ -97,11 +97,7 @@ function brief(
     repo: j.repo,
     stage,
     trackerStatus: j.trackerStatus ?? null,
-    trackerEligible: workflow
-      ? j.trackerStatus !== null &&
-        j.trackerStatus !== undefined &&
-        [workflow.trigger, workflow.working, workflow.input].includes(j.trackerStatus)
-      : undefined,
+    inBacklog: j.queueState === "backlog" && !j.op && !j.pr,
     checkpoint: j.op?.phase ?? null,
     assignedToMe: j.assignedToMe !== false,
     queuePriority: j.queuePriority ?? null,
@@ -174,6 +170,7 @@ function detail(store: Store, j: WorkstreamState, c: Config) {
     approval: j.op?.phase === "approval" ? j.op.plan?.report : null,
     dashboardReview: j.op?.dashboardReview ?? null,
     pendingTicketComment: j.pendingTicketComment ?? null,
+    pendingTrackerUpdates: j.pendingTrackerUpdates ?? [],
     planMarkdown: j.op?.plan ? planMarkdown(j.key, j.op.plan, "draft") : null,
     retryAt: j.errors ? j.retryAfter : null,
     blockedReason: j.blockedReason ?? null,
@@ -184,11 +181,13 @@ export async function openDashboard(
   {
     store,
     c,
+    tracker,
     askTicket,
     configPath,
   }: {
     store: Store;
     c: Config;
+    tracker: IssueTracker;
     askTicket: (ticket: string, question: string, messageId?: number) => Promise<string>;
     configPath: string;
   },
@@ -284,6 +283,15 @@ export async function openDashboard(
         return send(200, { ...store.workerOutput(), status: health(store).status });
       if (req.method === "GET" && url.pathname === "/api/configuration")
         return send(200, await readSetupConfiguration(configPath));
+      if (req.method === "GET" && url.pathname === "/api/configuration/statuses") {
+        const project = url.searchParams.get("project") ?? "";
+        if (!c.projects[project]) return send(400, { error: "Unknown project" });
+        try {
+          return send(200, { statuses: (await tracker.statuses?.(project)) ?? [] });
+        } catch {
+          return send(502, { error: "Could not load statuses from the configured tracker" });
+        }
+      }
       if (req.method === "POST" && url.pathname === "/api/configuration") {
         if (
           req.headers.origin !== "http://" + host ||
@@ -453,6 +461,55 @@ export async function openDashboard(
       const commentApprovalRoute = url.pathname.match(
         /^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)\/comment-approval$/,
       );
+      const trackerUpdateApprovalRoute = url.pathname.match(
+        /^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)\/tracker-update-approval$/,
+      );
+      if (req.method === "POST" && trackerUpdateApprovalRoute) {
+        const j = store.job(trackerUpdateApprovalRoute[1]);
+        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser())
+          return send(404, { error: "Unknown ticket" });
+        if (
+          req.headers.origin !== "http://" + host ||
+          req.headers["content-type"]?.split(";")[0] !== "application/json"
+        )
+          return send(403, { error: "Same-origin JSON required" });
+        let body = "";
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 1000) return send(413, { error: "Approval request is too large" });
+        }
+        let input;
+        try {
+          input = z
+            .strictObject({ id: z.uuid(), decision: z.enum(["approve", "reject"]) })
+            .parse(JSON.parse(body));
+        } catch {
+          return send(400, { error: "Invalid tracker update decision" });
+        }
+        const pending = j.pendingTrackerUpdates?.find((update) => update.id === input.id);
+        if (!pending) return send(409, { error: "This tracker update is no longer pending" });
+        if (input.decision === "approve") {
+          if (!tracker.transition)
+            return send(409, { error: "Tracker status updates are unsupported" });
+          try {
+            const current = await tracker.issue(j.key);
+            await tracker.transition(j.key, pending.status, {
+              assignee: store.trackerUser() ?? "",
+              source: current.status ?? pending.source,
+            });
+            j.trackerStatus = pending.status;
+          } catch (error) {
+            return send(409, {
+              error: error instanceof Error ? error.message : "Tracker rejected the status update",
+            });
+          }
+        }
+        j.pendingTrackerUpdates = (j.pendingTrackerUpdates ?? []).filter(
+          (update) => update.id !== input.id,
+        );
+        store.save(j, "tracker-update-approval", { id: input.id, decision: input.decision });
+        return send(200, { saved: true });
+      }
       if (req.method === "POST" && commentApprovalRoute) {
         const j = store.job(commentApprovalRoute[1]);
         if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser())

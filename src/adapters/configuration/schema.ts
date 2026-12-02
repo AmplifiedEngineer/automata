@@ -18,6 +18,13 @@ export const trackerConfig = z.discriminatedUnion("type", [
 ]);
 const names = z.array(text);
 export const provider = z.enum(["codex", "claude"]);
+export const trackerUpdateGates = z
+  .strictObject({
+    workStarted: z.enum(["manual", "automatic"]).default("manual"),
+    needsInput: z.enum(["manual", "automatic"]).default("manual"),
+    readyForReview: z.enum(["manual", "automatic"]).default("manual"),
+  })
+  .default({ workStarted: "manual", needsInput: "manual", readyForReview: "manual" });
 const stages = z
   .partialRecord(
     z.enum(["plan", "implement", "review", "write", "ask"]),
@@ -72,6 +79,7 @@ export const settings = z.strictObject({
     .default({ plan: 600, implement: 1200, review: 600, write: 180, ask: 300 }),
   runBudgetSeconds: z.int().positive().max(28800).default(5400),
   repeatedFailureLimit: z.int().positive().max(10).default(2),
+  trackerUpdateGates,
 });
 export const spec = settings
   .extend({

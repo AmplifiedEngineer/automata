@@ -6,6 +6,7 @@ import { Badge } from "./status-badge";
 import { usePoll } from "./data";
 import { Composer } from "./ticket-messages";
 import { PlanReview, TicketCommentApproval } from "./ticket-reviews";
+import { TrackerUpdateApproval } from "./tracker-update-approval";
 import { clock, detail, elapsed, title } from "./model";
 
 export function Inspector({ ticket, expanded }: { ticket: string; expanded: boolean }) {
@@ -81,6 +82,9 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
       {d.pendingTicketComment && (
         <TicketCommentApproval ticket={ticket} action={d.pendingTicketComment} />
       )}
+      {d.pendingTrackerUpdates.map((update) => (
+        <TrackerUpdateApproval key={update.id} ticket={ticket} update={update} />
+      ))}
       {d.checkpoint === "approval" && d.planMarkdown && (
         <PlanReview ticket={ticket} markdown={d.planMarkdown} reviewQueued={!!d.dashboardReview} />
       )}

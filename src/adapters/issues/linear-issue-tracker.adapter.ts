@@ -36,6 +36,14 @@ export class Linear {
     return this.user;
   }
 
+  async statuses(project: string) {
+    const teams = await this.sdk().teams({ first: 100 });
+    const team = teams.nodes.find((candidate) => candidate.key === project);
+    if (!team) return [];
+    const connection = await team.states({ first: 100 });
+    return [...new Set(connection.nodes.map((state) => state.name))];
+  }
+
   async discover() {
     const client = this.sdk();
     const filter: LinearDocument.IssueFilter = {

@@ -135,8 +135,8 @@ export function WorkstreamBoard({
             <div>
               <h2 className="text-lg font-semibold tracking-tight">Ticket flow</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Assigned tickets only. Tickets start when moved to{" "}
-                {data?.activeStatus ?? "In Progress"} in the tracker; reorder the queue here.
+                Assigned tickets enter Backlog. Promote a ticket to To Do to queue it; Automata
+                tracks its stages independently from the tracker status.
               </p>
             </div>
             <ShadcnBadge variant="secondary">

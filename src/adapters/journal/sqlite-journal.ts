@@ -245,6 +245,7 @@ export class Store {
         if (!job || job.assignedToMe !== true || job.trackedBy !== trackerUser)
           throw Error("Unknown or unassigned ticket: " + key);
         job.queuePriority = index;
+        job.queueState = "todo";
         update.run(JSON.stringify(job), key);
       });
       this.db.exec("COMMIT");
@@ -258,6 +259,7 @@ export class Store {
     if (!job || job.assignedToMe !== true || job.trackedBy !== this.trackerUser())
       throw Error("Unknown or unassigned ticket: " + key);
     delete job.queuePriority;
+    job.queueState = "backlog";
     this.db.prepare("UPDATE jobs SET body=? WHERE key=?").run(JSON.stringify(job), key);
   }
   recordOperatorCommand(key: string, input: OperatorCommand, nested = false) {

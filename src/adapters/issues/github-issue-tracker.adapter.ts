@@ -35,6 +35,16 @@ export class GithubIssues {
   async currentUser() {
     return (this.login = z.object({ login: z.string() }).parse(await this.api.api("user")).login);
   }
+  async statuses(project: string) {
+    const p = this.c.projects[project];
+    if (!p) return [];
+    const repo = p.issueRepo ?? p.repo;
+    const labels = z
+      .array(z.union([z.string(), z.object({ name: z.string() })]))
+      .parse(await this.api.pages("repos/" + repo + "/labels?per_page=100"))
+      .map((label) => (typeof label === "string" ? label : label.name));
+    return [...new Set(["Open", "Closed", ...labels])];
+  }
   location(key: string): { project: string; number: string; repo: string } {
     const split = key.lastIndexOf("-"),
       project = key.slice(0, split),

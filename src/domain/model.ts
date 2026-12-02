@@ -25,6 +25,11 @@ export interface Policy {
   stageBudgetSeconds: Partial<Record<"plan" | "implement" | "review" | "write" | "ask", number>>;
   runBudgetSeconds: number;
   repeatedFailureLimit: number;
+  trackerUpdateGates: {
+    workStarted: "manual" | "automatic";
+    needsInput: "manual" | "automatic";
+    readyForReview: "manual" | "automatic";
+  };
 }
 export interface Checkout {
   dir: string;
@@ -139,7 +144,14 @@ export interface WorkstreamState {
   assignedToMe?: boolean;
   trackedBy?: string;
   queuePriority?: number;
+  queueState?: "backlog" | "todo";
   trackerStatus?: string;
+  pendingTrackerUpdates?: Array<{
+    id: string;
+    event: "workStarted" | "needsInput" | "readyForReview";
+    status: string;
+    source: string;
+  }>;
   claimPending?: boolean;
   claimed?: boolean;
   handedOff?: boolean;
