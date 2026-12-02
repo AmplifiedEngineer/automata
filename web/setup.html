@@ -753,8 +753,9 @@
                   <option value="container">Sandboxed container</option>
                   <option value="host">Host CLI</option></select
                 ><small
-                  >Container mode uses API keys in the private .env file. Host mode uses installed
-                  CLI logins.</small
+                  >Container mode uses the provider token from the private .env file. Claude Code
+                  accepts a subscription OAuth token or an API key. Host mode uses installed CLI
+                  logins.</small
                 >
               </div>
               <div class="field">
@@ -772,12 +773,9 @@
                   <option value="build">Build from bundled Dockerfile</option>
                   <option value="pull" selected>Pull prebuilt image</option></select
                 ><small
-                  >The prebuilt image is published to GitHub Container Registry. Authenticate Podman
-                  or Docker as the same OS account that runs the worker. This private package
-                  requires a GitHub personal access token (classic) with read:packages, package
-                  access, and organization SSO authorization when required. If preflight reports
-                  unauthorized, log in with that token, verify the image pull, and restart the
-                  worker.</small
+                  >The prebuilt image is public on GitHub Container Registry and can be pulled
+                  without logging in. If preflight reports unauthorized, verify the image name and
+                  tag, then retry the pull.</small
                 >
               </div>
               <div class="field">

@@ -69,7 +69,7 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
         )}
       </dl>
       {(d.approval || d.questions.length > 0) && (
-        <section className="space-y-2 rounded-md border border-amber-500/30 bg-amber-50 p-3 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100">
+        <section className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-foreground">
           <h3 className="text-sm font-semibold">Needs your input</h3>
           {[d.approval, ...d.questions].filter(Boolean).map((q, i) => (
             <p className="whitespace-pre-wrap break-words text-sm leading-relaxed" key={i}>
@@ -85,7 +85,7 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
         <PlanReview ticket={ticket} markdown={d.planMarkdown} reviewQueued={!!d.dashboardReview} />
       )}
       {d.blockedReason && (
-        <section className="space-y-2 rounded-md border border-amber-500/30 bg-amber-50 p-3 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100">
+        <section className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-foreground">
           <h3 className="text-sm font-semibold">
             {d.blockedReason.includes("time budget was reached")
               ? "Run budget reached"
@@ -164,13 +164,15 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
                     <div>
                       <strong>{row.label}</strong>
                       {row.terminal ? (
-                        <details className="mt-2 overflow-hidden rounded-md border bg-zinc-950 text-zinc-100 dark:bg-zinc-900">
+                        <details className="mt-2 overflow-hidden rounded-md border bg-muted text-foreground">
                           <summary className="flex items-center gap-3 p-3 font-mono text-xs">
                             <code className="truncate">{row.terminal.command}</code>
                             <span
                               className={
                                 "ml-auto shrink-0 " +
-                                (row.terminal.exitCode === 0 ? "text-emerald-300" : "text-red-300")
+                                (row.terminal.exitCode === 0
+                                  ? "text-green-600 dark:text-green-400"
+                                  : "text-destructive")
                               }
                             >
                               {row.terminal.exitCode === 0
@@ -178,12 +180,12 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
                                 : "exit " + row.terminal.exitCode}
                             </span>
                           </summary>
-                          <div className="break-all px-3 pb-2 font-mono text-[11px] text-zinc-400">
+                          <div className="break-all px-3 pb-2 font-mono text-[11px] text-muted-foreground">
                             {row.terminal.cwd}
                           </div>
                           {row.terminal.stdout && (
                             <>
-                              <small className="block px-3 pt-2 font-mono text-[10px] uppercase text-zinc-400">
+                              <small className="block px-3 pt-2 font-mono text-[10px] uppercase text-muted-foreground">
                                 stdout
                               </small>
                               <pre className="max-h-[280px] overflow-auto whitespace-pre-wrap break-words p-3 pt-1 font-mono text-[11px] leading-relaxed">
@@ -193,10 +195,10 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
                           )}
                           {row.terminal.stderr && (
                             <>
-                              <small className="block px-3 pt-2 font-mono text-[10px] uppercase text-zinc-400">
+                              <small className="block px-3 pt-2 font-mono text-[10px] uppercase text-muted-foreground">
                                 stderr
                               </small>
-                              <pre className="max-h-[280px] overflow-auto whitespace-pre-wrap break-words p-3 pt-1 font-mono text-[11px] leading-relaxed text-red-200">
+                              <pre className="max-h-[280px] overflow-auto whitespace-pre-wrap break-words p-3 pt-1 font-mono text-[11px] leading-relaxed text-destructive">
                                 {row.terminal.stderr}
                               </pre>
                             </>
@@ -287,20 +289,20 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
                   return (
                     <article
                       aria-label={`${title(run.stage)} agent transcript`}
-                      className="overflow-hidden rounded-md border bg-zinc-950 text-zinc-100 dark:bg-zinc-950"
+                      className="overflow-hidden rounded-md border bg-card text-card-foreground"
                       key={run.id}
                     >
-                      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-700 px-3 py-2 font-mono text-xs">
+                      <header className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/50 px-3 py-2 font-mono text-xs">
                         <div className="flex items-center gap-2">
                           <span
                             aria-hidden="true"
-                            className={`size-2 rounded-full ${run.ended == null ? "motion-safe:animate-pulse bg-amber-400" : run.outcome === "failed" ? "bg-red-400" : "bg-emerald-400"}`}
+                            className={`size-2 rounded-full ${run.ended == null ? "motion-safe:animate-pulse bg-amber-500" : run.outcome === "failed" ? "bg-destructive" : "bg-green-600 dark:bg-green-400"}`}
                           />
                           <h3 className="font-semibold">
                             {run.provider === "claude" ? "claude" : "codex"} · {run.stage}
                           </h3>
                         </div>
-                        <span className="text-zinc-400">
+                        <span className="text-muted-foreground">
                           {run.ended == null ? (
                             <span role="status" aria-live="polite">
                               RUNNING · waiting for response
@@ -311,26 +313,26 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
                         </span>
                       </header>
                       <div className="space-y-3 p-3 font-mono text-xs leading-relaxed">
-                        <p className="text-zinc-400">
+                        <p className="text-muted-foreground">
                           $ agent run #{run.id} · started {clock(run.started)}
                         </p>
                         <section
                           aria-label={
                             run.stage === "implement" ? "Build metrics" : "Agent run metrics"
                           }
-                          className="space-y-2 rounded border border-zinc-700 bg-black/20 p-2"
+                          className="space-y-2 rounded border bg-muted/50 p-2"
                         >
                           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                             <div>
-                              <span className="block text-zinc-500">Elapsed</span>
+                              <span className="block text-muted-foreground">Elapsed</span>
                               <strong>{elapsed(runtime)}</strong>
                             </div>
                             <div>
-                              <span className="block text-zinc-500">Stage budget</span>
+                              <span className="block text-muted-foreground">Stage budget</span>
                               <strong>{budget ? elapsed(budget) : "Not recorded"}</strong>
                             </div>
                             <div>
-                              <span className="block text-zinc-500">Response size</span>
+                              <span className="block text-muted-foreground">Response size</span>
                               <strong>
                                 {responseBytes == null
                                   ? "Pending"
@@ -345,24 +347,24 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
                               aria-valuemin={0}
                               aria-valuemax={100}
                               aria-valuenow={budgetPercent}
-                              className="h-1 overflow-hidden rounded bg-zinc-700"
+                              className="h-1 overflow-hidden rounded bg-muted"
                             >
                               <div
-                                className={`h-full bg-lime-400 ${run.ended == null ? "motion-safe:animate-pulse" : ""}`}
+                                className={`h-full bg-primary ${run.ended == null ? "motion-safe:animate-pulse" : ""}`}
                                 style={{ width: budgetPercent + "%" }}
                               />
                             </div>
                           )}
                         </section>
                         {run.skillTrace.skills.length > 0 && (
-                          <details className="rounded border border-zinc-700">
-                            <summary className="cursor-pointer px-2 py-1.5 text-zinc-300">
+                          <details className="rounded border">
+                            <summary className="cursor-pointer px-2 py-1.5 text-foreground">
                               $ skills and guides supplied ({run.skillTrace.skills.length} skills,{" "}
                               {run.skillTrace.guides.length} guides)
                             </summary>
-                            <div className="grid gap-3 border-t border-zinc-700 p-2 sm:grid-cols-2">
+                            <div className="grid gap-3 border-t p-2 sm:grid-cols-2">
                               <div>
-                                <h4 className="text-zinc-400">Skills</h4>
+                                <h4 className="text-muted-foreground">Skills</h4>
                                 <ul className="mt-1 list-inside list-disc">
                                   {run.skillTrace.skills.map((skill) => (
                                     <li className="break-all" key={skill}>
@@ -372,7 +374,7 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
                                 </ul>
                               </div>
                               <div>
-                                <h4 className="text-zinc-400">Guides</h4>
+                                <h4 className="text-muted-foreground">Guides</h4>
                                 <ul className="mt-1 list-inside list-disc">
                                   {run.skillTrace.guides.map((guide) => (
                                     <li className="break-all" key={guide}>
@@ -386,27 +388,35 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
                         )}
                         {run.stream && (
                           <div>
-                            <p className="mb-1 text-sky-300">$ live agent output</p>
+                            <p className="mb-1 text-primary">$ live agent output</p>
                             <pre
                               aria-live="polite"
-                              className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-700 bg-black/30 p-3 text-zinc-100"
+                              className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded border bg-muted p-3 text-foreground"
                             >
                               {run.stream}
                             </pre>
                           </div>
                         )}
                         {run.ended == null && !run.stream && (
-                          <p role="status" aria-live="polite" className="text-amber-300">
+                          <p
+                            role="status"
+                            aria-live="polite"
+                            className="text-amber-700 dark:text-amber-400"
+                          >
                             Agent process is running. Waiting for output.
                           </p>
                         )}
                         {run.ended != null && run.output == null && !run.stream && (
-                          <p className="text-zinc-400">No output was captured for this run.</p>
+                          <p className="text-muted-foreground">
+                            No output was captured for this run.
+                          </p>
                         )}
                         {run.output != null && (
                           <div>
-                            <p className="mb-1 text-emerald-300">$ structured agent response</p>
-                            <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-700 bg-black/30 p-3 text-zinc-100">
+                            <p className="mb-1 text-green-700 dark:text-green-400">
+                              $ structured agent response
+                            </p>
+                            <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded border bg-muted p-3 text-foreground">
                               {JSON.stringify(run.output, null, 2)}
                             </pre>
                           </div>

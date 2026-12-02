@@ -224,7 +224,7 @@ export class Worker implements Workspace {
               /unauthorized|invalid username\/password|authentication required/i.test(detail)
             )
               throw Error(
-                `GHCR denied access to ${image}. Authenticate the same OS account that runs AE Automata with \`${this.c.container} login ghcr.io --username <github-username>\`, using a GitHub personal access token (classic) with read:packages. The account also needs read access to the package; authorize the token for organization SSO if required.`,
+                `GHCR denied access to ${image}. This image is public and should pull without login. Check that the image name and tag are correct, then retry with \`${this.c.container} pull ${image}\`.`,
                 { cause: error },
               );
             throw error;

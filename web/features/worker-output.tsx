@@ -89,12 +89,12 @@ export function WorkerOutput({ onClose }: { onClose: () => void }) {
         role="dialog"
         aria-modal="true"
         aria-label="Master worker output"
-        className="flex h-dvh w-full max-w-none flex-col overflow-hidden border bg-zinc-950 text-zinc-100 shadow-2xl sm:h-[90dvh] sm:w-[90vw] sm:rounded-lg"
+        className="flex h-dvh w-full max-w-none flex-col overflow-hidden border bg-card text-card-foreground shadow-2xl sm:h-[90dvh] sm:w-[90vw] sm:rounded-lg"
       >
-        <header className="flex items-center justify-between border-b border-zinc-700 px-4 py-3 font-mono text-sm">
+        <header className="flex items-center justify-between border-b bg-muted/50 px-4 py-3 font-mono text-sm">
           <div>
             <h2 className="font-semibold">Master orchestrator · terminal</h2>
-            <p className="text-xs text-zinc-400">
+            <p className="text-xs text-muted-foreground">
               {data
                 ? `${data.status.toUpperCase()} · updated ${clock(data.updated)}`
                 : (error ?? "Connecting…")}
