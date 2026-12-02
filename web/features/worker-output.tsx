@@ -104,6 +104,7 @@ export function WorkerOutput({ onClose }: { onClose: () => void }) {
             variant="outline"
             size="icon-sm"
             aria-label="Close worker output"
+            className="text-foreground"
             onClick={onClose}
           >
             <X />

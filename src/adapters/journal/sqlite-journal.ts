@@ -9,6 +9,49 @@ import { Database as DatabaseSync } from "bun:sqlite";
 import { join } from "node:path";
 
 import { randomUUID } from "node:crypto";
+function notificationMessage(value: unknown, depth = 0): string | null {
+  if (depth > 4 || value == null) return null;
+  if (typeof value === "string") {
+    const text = value.replace(/\s+/g, " ").trim();
+    if (!text) return null;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === "object") {
+        const nested = notificationMessage(parsed, depth + 1);
+        return nested ?? "Open to view error details";
+      }
+    } catch {
+      // Keep ordinary error text as-is.
+    }
+    return text.length > 180 ? text.slice(0, 177) + "…" : text;
+  }
+  if (Array.isArray(value)) return notificationMessage(value[0], depth + 1);
+  if (typeof value === "object") {
+    const details = value as Record<string, unknown>;
+    for (const key of ["message", "error", "detail", "reason", "failure"]) {
+      const message = notificationMessage(details[key], depth + 1);
+      if (message) return message;
+    }
+  }
+  return null;
+}
+
+function safeNotificationDetails(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !/token|secret|password|api.?key/i.test(key))
+      .map(([key, item]) => {
+        if (typeof item !== "string") return [key, item];
+        try {
+          return [key, JSON.parse(item)];
+        } catch {
+          return [key, item];
+        }
+      }),
+  );
+}
+
 const direction = z.array(
   z.object({ id: z.coerce.number().int(), kind: z.enum(["context", "request"]), body: z.string() }),
 );
@@ -422,12 +465,15 @@ export class Store {
       .all()
       .map((row) => {
         const body = JSON.parse(String(row.body));
+        const rawMessage = body.message ?? body.failure ?? body.text ?? null;
+        const message = notificationMessage(rawMessage);
         return {
           id: row.id,
           key: row.key,
           kind: row.kind,
           at: row.at,
-          message: body.message ?? body.failure ?? body.text ?? null,
+          message,
+          details: safeNotificationDetails(body),
         };
       });
   }

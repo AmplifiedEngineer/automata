@@ -25,6 +25,16 @@ export const job = z.object({
   issueUrl: z.url({ protocol: /^https$/ }).nullish(),
   pr: z.object({ number: z.number(), url: z.url({ protocol: /^https$/ }) }).nullable(),
 });
+export const notification = z.object({
+  id: z.number(),
+  key: z.string(),
+  kind: z.string(),
+  at: z.string(),
+  message: z.string().nullable().optional(),
+  details: z.record(z.string(), z.unknown()).nullable().optional(),
+});
+export type Notification = z.infer<typeof notification>;
+
 export const overview = z.object({
   tenant: z.string(),
   tracker: z.string(),
@@ -43,15 +53,7 @@ export const overview = z.object({
     queued: z.array(z.string()),
     checks: z.object({ active: z.number(), waiting: z.number(), capacity: z.number() }).optional(),
   }),
-  notifications: z.array(
-    z.object({
-      id: z.number(),
-      key: z.string(),
-      kind: z.string(),
-      at: z.string(),
-      message: z.string().nullable().optional(),
-    }),
-  ),
+  notifications: z.array(notification),
   jobs: z.array(job),
 });
 const operatorState = z.object({

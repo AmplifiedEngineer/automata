@@ -1,4 +1,5 @@
-import { Bell, Expand, Moon, Settings2, Sun, Terminal } from "lucide-react";
+import { useEffect } from "react";
+import { Bell, Maximize2, Minimize2, Moon, Settings2, Sun, Terminal } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Badge } from "./status-badge";
 
@@ -11,9 +12,29 @@ export function WorkbenchHeader({
   contentWidth,
   onContentWidth,
   onOpenConfiguration,
-  onOpenTicket,
+  onOpenNotification,
   onOpenWorkerOutput,
 }) {
+  useEffect(() => {
+    const closeMenus = (event: PointerEvent) => {
+      document.querySelectorAll<HTMLDetailsElement>("header details[open]").forEach((menu) => {
+        if (!(event.target instanceof Node) || !menu.contains(event.target)) menu.open = false;
+      });
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape")
+        document.querySelectorAll<HTMLDetailsElement>("header details[open]").forEach((menu) => {
+          menu.open = false;
+        });
+    };
+    document.addEventListener("pointerdown", closeMenus);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeMenus);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, []);
+
   return (
     <header className="flex items-center justify-between gap-4 border-b bg-background px-4 py-3 md:px-8">
       <div className="flex items-center gap-3 text-sm font-semibold tracking-tight">
@@ -38,7 +59,7 @@ export function WorkbenchHeader({
             title={contentWidth === "full" ? "Use centered layout" : "Expand to full width"}
             onClick={onContentWidth}
           >
-            <Expand size={17} />
+            {contentWidth === "full" ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
           </Button>
           <details className="relative">
             <summary
@@ -80,33 +101,39 @@ export function WorkbenchHeader({
               )}
               <span className="sr-only">Notifications {notifications.length}</span>
             </summary>
-            <div className="absolute right-0 top-full z-30 mt-2 max-h-[65vh] w-[min(360px,88vw)] overflow-auto rounded-lg border bg-popover p-3 text-popover-foreground shadow-lg">
+            <div className="absolute right-0 top-full z-30 mt-2 max-h-[65vh] w-[min(360px,88vw)] overflow-x-hidden overflow-y-auto rounded-lg border bg-popover p-3 text-popover-foreground shadow-lg">
               {!notifications.length && (
                 <p className="p-2 text-sm text-muted-foreground">No recent notifications.</p>
               )}
               {notifications.map((n) => (
                 <button
                   key={n.id}
-                  className="block w-full border-b py-3 text-left text-sm last:border-0 hover:bg-accent"
+                  className="flex w-full min-w-0 flex-col items-start overflow-hidden border-b py-3 text-left text-sm last:border-0 hover:bg-accent"
                   onClick={(event) => {
-                    if (n.key !== "Dashboard") onOpenTicket(n.key);
                     event.currentTarget.closest("details")?.removeAttribute("open");
+                    onOpenNotification(n, event.currentTarget);
                   }}
                 >
-                  <strong>{n.key === "Dashboard" ? "Dashboard" : n.key}</strong> ·{" "}
-                  {n.kind === "error"
-                    ? "Error"
-                    : ({
-                        question: "Needs your input",
-                        "approval-requested": "Plan approval needed",
-                        published: "PR updated",
-                        "completed-change": "PR ready for review",
-                        blocked: "Operator action required",
-                      }[n.kind] ?? n.kind)}
+                  <span className="w-full min-w-0 truncate font-semibold">{n.key}</span>
+                  <span className="w-full min-w-0 truncate text-muted-foreground">
+                    {n.kind === "error"
+                      ? "Error"
+                      : ({
+                          question: "Needs your input",
+                          "approval-requested": "Plan approval needed",
+                          published: "PR updated",
+                          "completed-change": "PR ready for review",
+                          blocked: "Operator action required",
+                        }[n.kind] ?? n.kind)}
+                  </span>
                   {n.message && (
-                    <span className="mt-1 block text-xs text-muted-foreground">{n.message}</span>
+                    <span className="mt-1 block w-full min-w-0 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                      {n.message}
+                    </span>
                   )}
-                  <small className="mt-1 block text-xs text-muted-foreground">{n.at} UTC</small>
+                  <small className="mt-1 block w-full min-w-0 truncate text-xs text-muted-foreground">
+                    {n.at} UTC
+                  </small>
                 </button>
               ))}
             </div>

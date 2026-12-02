@@ -32,24 +32,26 @@ export function WorkCard({
   return (
     <Card
       className={
-        "gap-3 p-3 transition-colors hover:border-ring " +
+        "min-w-0 max-w-full gap-3 overflow-hidden p-3 transition-colors hover:border-ring " +
         (selected ? "border-primary ring-2 ring-primary/20" : "")
       }
     >
       <button
-        className="grid w-full gap-2 border-0 bg-transparent p-0 text-left text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        className="grid w-full min-w-0 gap-2 border-0 bg-transparent p-0 text-left text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         onClick={onSelect}
         aria-label={item.key + ": " + item.summary + ", " + current}
         aria-pressed={selected}
       >
-        <span className="flex w-full items-center justify-between gap-2">
-          <span className="font-mono text-xs font-semibold text-primary">{item.key}</span>
+        <span className="flex w-full min-w-0 items-center justify-between gap-2">
+          <span className="min-w-0 truncate font-mono text-xs font-semibold text-primary">
+            {item.key}
+          </span>
           <Badge state={item.stage} />
         </span>
         <strong className="line-clamp-3 text-sm font-semibold leading-5">{item.summary}</strong>
         <span className="truncate text-xs text-muted-foreground">{item.repo}</span>
         <span
-          className="grid grid-cols-4 gap-1"
+          className="grid min-w-0 grid-cols-4 gap-1"
           aria-label={progress < 0 ? "Not started" : "Workflow progress: " + current}
         >
           {["Plan", "Build", "Verify", "PR"].map((step, index) => (
@@ -77,8 +79,8 @@ export function WorkCard({
             </span>
           ))}
         </span>
-        <span className="flex items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground">
-          <span>{current}</span>
+        <span className="flex min-w-0 items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground">
+          <span className="min-w-0 truncate">{current}</span>
           {item.pr && (
             <span className="inline-flex items-center gap-1 text-primary">
               PR #{item.pr.number} <ArrowUpRight size={12} />
@@ -102,7 +104,7 @@ export function WorkCard({
       )}
       {!isClosed && !item.inBacklog && (
         <div
-          className="flex items-center gap-1 border-t border-border pt-2"
+          className="flex min-w-0 flex-wrap items-center gap-1 border-t border-border pt-2"
           aria-label={"Controls for " + item.key}
         >
           <Button
@@ -141,7 +143,7 @@ export function WorkCard({
             <span>Stop</span>
           </Button>
           {item.inQueue && (
-            <span className="ml-auto flex items-center gap-1">
+            <span className="ml-auto flex shrink-0 items-center gap-1">
               <Button
                 variant="ghost"
                 size="icon-xs"

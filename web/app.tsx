@@ -9,7 +9,16 @@ import { usePoll } from "./features/data";
 import { Inspector } from "./features/ticket-inspector";
 import { WorkerOutput } from "./features/worker-output";
 import { ConfigurationScreen } from "./features/configuration-screen";
-import { attention, clock, done, isReadyForReview, overview, title } from "./features/model";
+import { NotificationDetails } from "./features/notification-details";
+import {
+  attention,
+  clock,
+  done,
+  isReadyForReview,
+  overview,
+  title,
+  type Notification,
+} from "./features/model";
 import "./style.css";
 
 function App() {
@@ -38,15 +47,23 @@ function App() {
     [inspectorOpen, setInspectorOpen] = useState(false),
     [workerOutputOpen, setWorkerOutputOpen] = useState(false),
     [configurationOpen, setConfigurationOpen] = useState(false),
+    [selectedNotification, setSelectedNotification] = useState<Notification | null>(null),
     [inspectorExpanded, setInspectorExpanded] = useState(false),
     [controlMessage, setControlMessage] = useState(""),
     [contentWidth, setContentWidth] = useState<"centered" | "full">("centered");
   const dialogRef = useRef<HTMLElement | null>(null);
   const selectionTrigger = useRef<HTMLElement | null>(null);
   const workerOutputTrigger = useRef<HTMLElement | null>(null);
+  const notificationTrigger = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!workerOutputOpen) workerOutputTrigger.current?.focus();
   }, [workerOutputOpen]);
+  useEffect(() => {
+    if (!selectedNotification) {
+      notificationTrigger.current?.focus();
+      notificationTrigger.current = null;
+    }
+  }, [selectedNotification]);
   useEffect(() => {
     if (!inspectorOpen) return;
     const body = document.body;
@@ -195,7 +212,16 @@ function App() {
   const notifications = [
     ...(data?.notifications ?? []),
     ...(error
-      ? [{ id: -1, key: "Dashboard", kind: "error", at: new Date().toISOString(), message: error }]
+      ? [
+          {
+            id: -1,
+            key: "Dashboard",
+            kind: "error",
+            at: new Date().toISOString(),
+            message: error,
+            details: { message: error },
+          },
+        ]
       : []),
     ...(daemon.error && !error
       ? [
@@ -205,6 +231,7 @@ function App() {
             kind: "error",
             at: new Date().toISOString(),
             message: daemon.error,
+            details: { message: daemon.error },
           },
         ]
       : []),
@@ -269,11 +296,9 @@ function App() {
         contentWidth={contentWidth}
         onContentWidth={() => saveContentWidth(contentWidth === "centered" ? "full" : "centered")}
         onOpenConfiguration={() => setConfigurationOpen(true)}
-        onOpenTicket={(key) => {
-          setFilter("All");
-          searchFor("");
-          select(key);
-          setInspectorOpen(true);
+        onOpenNotification={(notification, trigger) => {
+          notificationTrigger.current = trigger;
+          setSelectedNotification(notification);
         }}
         onOpenWorkerOutput={(trigger) => {
           workerOutputTrigger.current = trigger;
@@ -282,7 +307,7 @@ function App() {
       />
       <main
         className={
-          (contentWidth === "centered" ? "mx-auto w-full max-w-[1800px] " : "w-full ") +
+          (contentWidth === "centered" ? "mx-auto w-full max-w-7xl " : "w-full ") +
           "space-y-6 px-4 py-6 md:px-6 md:py-8 xl:px-8"
         }
       >
@@ -329,14 +354,14 @@ function App() {
         />
         {inspectorOpen && selected && (
           <div
-            className="fixed inset-0 z-50 flex h-dvh w-screen justify-end overflow-hidden overscroll-none bg-black/40 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex h-dvh w-screen items-center justify-center overflow-hidden overscroll-none bg-black/40 p-0 backdrop-blur-sm sm:p-4"
             onMouseDown={(e) => {
               if (e.target === e.currentTarget) setInspectorOpen(false);
             }}
           >
             <section
               ref={dialogRef}
-              className={`relative ${inspectorExpanded ? "h-dvh w-screen bg-card" : "h-dvh w-[min(720px,94vw)] max-sm:w-full bg-background"} overflow-y-auto overscroll-contain shadow-2xl`}
+              className={`relative ${inspectorExpanded ? "h-dvh w-screen bg-card" : "h-dvh w-full bg-background sm:h-[90dvh] sm:w-[90vw] sm:rounded-lg"} overflow-y-auto overscroll-contain border shadow-2xl`}
               role="dialog"
               aria-modal="true"
               aria-label={"Ticket details: " + selected}
@@ -377,6 +402,21 @@ function App() {
         </footer>
       </main>
       {workerOutputOpen && <WorkerOutput onClose={() => setWorkerOutputOpen(false)} />}
+      {selectedNotification && (
+        <NotificationDetails
+          notification={selectedNotification}
+          onClose={() => setSelectedNotification(null)}
+          onOpenTicket={(key) => {
+            notificationTrigger.current = null;
+            setSelectedNotification(null);
+            setFilter("All");
+            searchFor("");
+            select(key);
+            setInspectorExpanded(false);
+            setInspectorOpen(true);
+          }}
+        />
+      )}
       {configurationOpen && <ConfigurationScreen onClose={() => setConfigurationOpen(false)} />}
     </>
   );

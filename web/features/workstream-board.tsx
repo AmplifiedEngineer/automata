@@ -178,8 +178,8 @@ export function WorkstreamBoard({
             </p>
           </div>
         )}
-        <div className="overflow-x-auto overscroll-x-contain pb-3">
-          <div className="grid min-w-[1080px] grid-cols-4 gap-3">
+        <div className="pb-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {columns.map(([id, label, hint, accepts]) => {
               const items = list
                 .filter(accepts)
@@ -201,7 +201,7 @@ export function WorkstreamBoard({
                       {items.length}
                     </span>
                   </div>
-                  <div className="grid min-h-0 content-start gap-2 overflow-y-auto pt-3">
+                  <div className="grid min-h-0 min-w-0 content-start gap-2 overflow-x-hidden overflow-y-auto pt-3">
                     {items.map((item) => (
                       <WorkCard
                         key={item.key}
