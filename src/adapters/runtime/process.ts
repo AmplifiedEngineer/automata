@@ -2,9 +2,17 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 export { digest, limited } from "../../domain/identity.ts";
 import { limited } from "../../domain/identity.ts";
+import type { ProviderName } from "../../domain/model.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-const commandTicket = new AsyncLocalStorage<{ ticket: string; record: (ticket: string, data: unknown) => void }>();
-export function withCommandTicket<T>(ticket: string, record: (ticket: string, data: unknown) => void, run: () => T): T {
+const commandTicket = new AsyncLocalStorage<{
+  ticket: string;
+  record: (ticket: string, data: unknown) => void;
+}>();
+export function withCommandTicket<T>(
+  ticket: string,
+  record: (ticket: string, data: unknown) => void,
+  run: () => T,
+): T {
   return commandTicket.run({ ticket, record }, run);
 }
 // Cancel the whole subprocess group on timeout, including CLI grandchildren.
@@ -12,7 +20,7 @@ const children = new Set<ChildProcess>();
 export function terminateCommands() {
   for (const child of children) {
     try {
-      process.kill(-child.pid, "SIGKILL");
+      if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
     } catch {}
   }
 }
@@ -48,12 +56,12 @@ export function command(
     });
     children.add(child);
     let stdout = "",
-      stderr = "",
-      problem;
-    const stop = (why) => {
+      stderr = "";
+    let problem: Error | undefined;
+    const stop = (why: string) => {
       problem = Error(why);
       try {
-        process.kill(-child.pid, "SIGKILL");
+        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
       } catch {}
     };
     const timer = setTimeout(() => stop(bin + " timed out"), timeout);
@@ -83,16 +91,20 @@ export function command(
         exitCode: code,
         stdout: sensitive ? "" : limited(stdout.trim(), 24000),
         stderr: sensitive ? "" : limited(stderr.trim(), 24000),
-        failed: !!problem || !allow.includes(code),
+        failed: !!problem || code === null || !allow.includes(code),
       });
       if (problem) fail(problem);
-      else if (!allow.includes(code))
-        fail(Error(bin + " exited " + code + (sensitive ? "" : "\n" + limited(stderr || stdout, 4000))));
+      else if (code === null || !allow.includes(code))
+        fail(
+          Error(
+            bin + " exited " + code + (sensitive ? "" : "\n" + limited(stderr || stdout, 4000)),
+          ),
+        );
       else
         ok({
           out: stdout.trim(),
           err: stderr.trim(),
-          code,
+          code: code ?? -1,
         });
     });
     child.stdin.on("error", () => {});
@@ -129,7 +141,7 @@ export function interactiveCommand(
   });
 }
 
-export function workerEnv(provider) {
+export function workerEnv(provider: ProviderName): NodeJS.ProcessEnv {
   return Object.fromEntries(
     [
       "HOME",

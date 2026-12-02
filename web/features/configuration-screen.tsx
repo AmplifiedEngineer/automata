@@ -3,6 +3,7 @@ import { ArrowLeft, Save } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
+import { errorMessage } from "./error-message";
 
 type Values = Record<string, string>;
 type Field = readonly [string, string, options?: readonly string[]];
@@ -93,7 +94,7 @@ export function ConfigurationScreen({ onClose }: { onClose: () => void }) {
           );
       })
       .catch((error) => {
-        if (active) setNotice(error.message);
+        if (active) setNotice(errorMessage(error, "Could not load configuration."));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -134,7 +135,7 @@ export function ConfigurationScreen({ onClose }: { onClose: () => void }) {
       if (!response.ok) throw Error(result.error ?? "Could not save configuration");
       setNotice("Configuration saved. Restart the worker and dashboard to apply runtime changes.");
     } catch (error) {
-      setNotice(error.message);
+      setNotice(errorMessage(error, "Could not save configuration."));
     } finally {
       setSaving(false);
     }

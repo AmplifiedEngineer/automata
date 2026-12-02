@@ -2,6 +2,28 @@ import { useEffect } from "react";
 import { Bell, Maximize2, Minimize2, Moon, Settings2, Sun, Terminal } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Badge } from "./status-badge";
+import type { Notification, Overview } from "./model";
+
+type WorkbenchHeaderProps = {
+  theme: string;
+  setTheme: (theme: string) => void;
+  notifications: Notification[];
+  daemon: Pick<Overview["daemon"], "status">;
+  error: string | null;
+  contentWidth: "centered" | "full";
+  onContentWidth: () => void;
+  onOpenConfiguration: () => void;
+  onOpenNotification: (notification: Notification, trigger: HTMLElement) => void;
+  onOpenWorkerOutput: (trigger: HTMLElement) => void;
+};
+
+const notificationKindLabels: Record<string, string> = {
+  question: "Needs your input",
+  "approval-requested": "Plan approval needed",
+  published: "PR updated",
+  "completed-change": "PR ready for review",
+  blocked: "Operator action required",
+};
 
 export function WorkbenchHeader({
   theme,
@@ -14,7 +36,7 @@ export function WorkbenchHeader({
   onOpenConfiguration,
   onOpenNotification,
   onOpenWorkerOutput,
-}) {
+}: WorkbenchHeaderProps) {
   useEffect(() => {
     const closeMenus = (event: PointerEvent) => {
       document.querySelectorAll<HTMLDetailsElement>("header details[open]").forEach((menu) => {
@@ -41,16 +63,29 @@ export function WorkbenchHeader({
         <span className="grid size-8 place-items-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
           AE
         </span>
-        <strong>
+        <strong className="hidden sm:inline">
           AMPLIFIED ENGINEER <span className="font-normal text-muted-foreground">/ WORKBENCH</span>
         </strong>
       </div>
       <div className="ml-auto flex items-center gap-2">
-        <div className="flex shrink-0 items-center gap-2 border-r pr-3">
-          <span className="hidden font-mono text-xs text-muted-foreground sm:inline">Worker</span>
+        <div className="hidden shrink-0 items-center gap-2 border-r pr-3 sm:flex">
+          <span className="font-mono text-xs text-muted-foreground">Worker</span>
           <Badge state={error ? "offline" : daemon.status} />
         </div>
-        <nav aria-label="Workbench controls" className="flex items-center gap-2">
+        <span
+          className={
+            "mr-1 inline-flex size-2 shrink-0 rounded-full sm:hidden " +
+            (error || daemon.status === "offline"
+              ? "bg-destructive"
+              : daemon.status === "running"
+                ? "bg-emerald-500 motion-safe:animate-pulse"
+                : "bg-amber-500")
+          }
+          role="status"
+          aria-label={`Worker ${error ? "offline" : daemon.status}`}
+          title={`Worker ${error ? "offline" : daemon.status}`}
+        />
+        <nav aria-label="Workbench controls" className="flex items-center gap-1 sm:gap-2">
           <Button
             variant="outline"
             size="icon"
@@ -116,15 +151,7 @@ export function WorkbenchHeader({
                 >
                   <span className="w-full min-w-0 truncate font-semibold">{n.key}</span>
                   <span className="w-full min-w-0 truncate text-muted-foreground">
-                    {n.kind === "error"
-                      ? "Error"
-                      : ({
-                          question: "Needs your input",
-                          "approval-requested": "Plan approval needed",
-                          published: "PR updated",
-                          "completed-change": "PR ready for review",
-                          blocked: "Operator action required",
-                        }[n.kind] ?? n.kind)}
+                    {n.kind === "error" ? "Error" : (notificationKindLabels[n.kind] ?? n.kind)}
                   </span>
                   {n.message && (
                     <span className="mt-1 block w-full min-w-0 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">

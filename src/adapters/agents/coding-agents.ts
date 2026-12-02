@@ -15,6 +15,7 @@ const envelope = z.object({
 });
 const timeout = 20 * 60 * 1000;
 const claudeLoginPrompted = new Set<string>();
+type CodingInvocation = Parameters<CodingProvider["invoke"]>[0];
 
 function codexStartupError(error: unknown): never {
   if (
@@ -63,7 +64,7 @@ export class CodexCli implements CodingProvider {
     systemPrompt = "",
     images = [],
     timeout: budget = timeout,
-  }) {
+  }: CodingInvocation): Promise<unknown> {
     const schemaFile = join(tmp, "schema.json"),
       result = join(tmp, "result.json");
     await writeFile(schemaFile, JSON.stringify(schema));
@@ -166,7 +167,7 @@ export class ClaudeCodeCli implements CodingProvider {
     attachmentDir = undefined,
     timeout: budget = timeout,
     allowedCommands = [],
-  }) {
+  }: CodingInvocation): Promise<unknown> {
     const tools = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"];
     const allowedTools = [...tools];
     if (stage === "implement") {

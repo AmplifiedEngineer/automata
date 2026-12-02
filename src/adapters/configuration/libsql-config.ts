@@ -1,5 +1,5 @@
 import type { Config } from "./schema.ts";
-import { createClient } from "@libsql/client";
+import { createClient, type InValue } from "@libsql/client";
 import { z } from "zod";
 import { readFile, mkdir, writeFile, rename, access, rmdir } from "node:fs/promises";
 import { dirname, resolve, join, relative, sep } from "node:path";
@@ -12,7 +12,12 @@ const tables = [
   "CREATE TABLE IF NOT EXISTS tenants(id TEXT PRIMARY KEY, settings TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS projects(tenant_id TEXT NOT NULL REFERENCES tenants(id), key TEXT NOT NULL, settings TEXT NOT NULL, PRIMARY KEY(tenant_id,key))",
 ];
-const sql = (sql, ...args) => ({ sql, args });
+const sql = (sql: string, ...args: InValue[]) => ({ sql, args });
+function errorCode(value: unknown): string | undefined {
+  return value instanceof Error && "code" in value && typeof value.code === "string"
+    ? value.code
+    : undefined;
+}
 async function stateRootFor(base: string, configured: string) {
   const root = resolve(configured);
   if (resolve(base) !== resolve(automataConfigDir())) return root;
@@ -25,22 +30,24 @@ async function stateRootFor(base: string, configured: string) {
       await access(destination);
       throw Error(`Both legacy state path ${root} and new state path ${destination} exist.`);
     } catch (error) {
-      if (error.code !== "ENOENT") throw error;
+      if (errorCode(error) !== "ENOENT") throw error;
     }
     await rename(root, destination);
     await rmdir(dirname(root)).catch(() => {});
   } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    if (errorCode(error) !== "ENOENT") throw error;
   }
   return destination;
 }
-function legacy(raw) {
+function legacy(raw: unknown) {
+  const source = z.record(z.string(), z.unknown()).parse(raw);
   return parse(
     spec,
     Object.fromEntries(
-      Object.entries({ ...raw, tracker: raw.tracker ?? { type: "jira", url: raw.jiraUrl } }).filter(
-        ([k]) => k in spec.shape,
-      ),
+      Object.entries({
+        ...source,
+        tracker: source.tracker ?? { type: "jira", url: source.jiraUrl },
+      }).filter(([k]) => k in spec.shape),
     ),
     "tenant import",
   );
@@ -50,7 +57,7 @@ export async function configuration(
   { importFile, readCache = false }: { importFile?: string; readCache?: boolean } = {},
 ): Promise<Config> {
   const base = dirname(resolve(path)),
-    raw = JSON.parse(await readFile(path, "utf8")),
+    raw = z.record(z.string(), z.unknown()).parse(JSON.parse(await readFile(path, "utf8"))),
     boot = parse(bootstrap, raw, "bootstrap");
   const stateRoot = await stateRootFor(base, resolve(base, boot.stateDir)),
     stateDir = boot.tenant === "default" ? stateRoot : join(stateRoot, "tenants", boot.tenant);
@@ -63,9 +70,9 @@ export async function configuration(
     url = pathToFileURL(db).href;
   }
   const client = createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN });
-  let stored: z.infer<typeof spec>;
+  let stored: z.infer<typeof spec> | undefined;
+  let rows: Awaited<ReturnType<typeof client.batch>> | undefined;
   try {
-    let rows;
     try {
       if (importFile || (!raw.registryUrl && raw.projects)) await client.batch(tables, "write");
       const reads = [
@@ -102,22 +109,26 @@ export async function configuration(
         rows = await client.batch(reads, "read");
       }
     } catch (e) {
-      if (/no such table: tenants/.test(e.message))
+      const code = errorCode(e);
+      if (e instanceof Error && /no such table: tenants/.test(e.message))
         throw Error("Run config import with a tenant definition first.");
       if (
         !readCache ||
         importFile ||
         (!["SERVER_ERROR", "HTTP_SERVER_ERROR", "HRANA_WEBSOCKET_ERROR", "FETCH_ERROR"].includes(
-          e.code,
+          code ?? "",
         ) &&
           !(e instanceof TypeError))
       )
         throw e;
-      const saved = JSON.parse(await readFile(cache, "utf8"));
+      const saved = z
+        .record(z.string(), z.unknown())
+        .parse(JSON.parse(await readFile(cache, "utf8")));
       if (saved.registry !== url || saved.tenant !== boot.tenant) throw e;
       stored = parse(spec, saved.spec, "cached dashboard config");
     }
     if (!stored) {
+      if (!rows) throw Error("Configuration registry did not return tenant settings.");
       if (!rows[0].rows.length)
         throw Error(
           "Tenant " +

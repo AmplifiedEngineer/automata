@@ -15,7 +15,32 @@ import { Input } from "../components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { Badge } from "./status-badge";
 import { WorkCard } from "./work-card";
-import { filterNames } from "./model";
+import { filterNames, type Overview, type WorkItem, type WorkstreamFilter } from "./model";
+import type { LucideIcon } from "lucide-react";
+
+type WorkstreamBoardProps = {
+  jobs: WorkItem[];
+  list: WorkItem[];
+  data: Overview | null;
+  daemon: Overview["daemon"];
+  isBacklog: (job: WorkItem) => boolean;
+  isOrdered: (job: WorkItem) => boolean;
+  isInProgress: (job: WorkItem) => boolean;
+  isReadyForReview: (job: WorkItem) => boolean;
+  attention: (job: WorkItem) => boolean;
+  filter: WorkstreamFilter;
+  onFilterChange: (filter: WorkstreamFilter) => void;
+  search: string;
+  searchFor: (search: string) => void;
+  controlMessage: string;
+  globalControl: (mode: "running" | "paused" | "stopped") => Promise<void>;
+  moveQueued: (key: string, direction: number) => Promise<void>;
+  promoteToQueue: (key: string) => Promise<void>;
+  removeFromQueue: (key: string) => Promise<void>;
+  ticketControl: (key: string, kind: string) => Promise<void>;
+  onSelectTicket: (item: WorkItem) => void;
+  selection: string | null;
+};
 
 export function WorkstreamBoard({
   jobs,
@@ -39,28 +64,53 @@ export function WorkstreamBoard({
   ticketControl,
   onSelectTicket,
   selection,
-}) {
-  const stats = [
-    ["Backlog", jobs.filter(isBacklog).length, "", ListTodo],
-    ["To Do", jobs.filter(isOrdered).length, "", Activity],
-    [
-      "In Progress",
-      jobs.filter(isInProgress).length,
-      jobs.filter((job) => isInProgress(job) && attention(job)).length + " need attention",
-      CircleAlert,
-    ],
-    ["Ready for review", jobs.filter(isReadyForReview).length, "", CheckCircle2],
+}: WorkstreamBoardProps) {
+  const stats: { name: string; count: number; extra: string; Icon: LucideIcon }[] = [
+    { name: "Backlog", count: jobs.filter(isBacklog).length, extra: "", Icon: ListTodo },
+    { name: "To Do", count: jobs.filter(isOrdered).length, extra: "", Icon: Activity },
+    {
+      name: "In Progress",
+      count: jobs.filter(isInProgress).length,
+      extra: jobs.filter((job) => isInProgress(job) && attention(job)).length + " need attention",
+      Icon: CircleAlert,
+    },
+    {
+      name: "Ready for review",
+      count: jobs.filter(isReadyForReview).length,
+      extra: "",
+      Icon: CheckCircle2,
+    },
   ];
-  const columns = [
-    ["backlog", "Backlog", "Assigned to you, not yet in progress", isBacklog],
-    ["queue", "To Do", "Queued, waiting for an agent slot", isOrdered],
-    ["progress", "In Progress", "Running until done or input is needed", isInProgress],
-    ["review", "Ready for review", "Pull request open and waiting for review", isReadyForReview],
+  const columns: {
+    id: string;
+    label: string;
+    hint: string;
+    accepts: (job: WorkItem) => boolean;
+  }[] = [
+    {
+      id: "backlog",
+      label: "Backlog",
+      hint: "Assigned to you, not yet in progress",
+      accepts: isBacklog,
+    },
+    { id: "queue", label: "To Do", hint: "Queued, waiting for an agent slot", accepts: isOrdered },
+    {
+      id: "progress",
+      label: "In Progress",
+      hint: "Running until done or input is needed",
+      accepts: isInProgress,
+    },
+    {
+      id: "review",
+      label: "Ready for review",
+      hint: "Pull request open and waiting for review",
+      accepts: isReadyForReview,
+    },
   ];
   return (
     <>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {stats.map(([name, count, extra, Icon]) => (
+        {stats.map(({ name, count, extra, Icon }) => (
           <Card className="gap-2 p-4" key={name}>
             <span className="flex items-center gap-2 text-sm text-muted-foreground">
               <Icon size={16} />
@@ -179,14 +229,14 @@ export function WorkstreamBoard({
           </div>
         )}
         <div className="pb-3">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {columns.map(([id, label, hint, accepts]) => {
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))] xl:grid-cols-[repeat(4,minmax(0,1fr))]">
+            {columns.map(({ id, label, hint, accepts }) => {
               const items = list
                 .filter(accepts)
                 .sort((a, b) => (a.queuePriority ?? 999999) - (b.queuePriority ?? 999999));
               return (
                 <Card
-                  className="max-h-[calc(100dvh-310px)] min-h-[450px] min-w-0 flex-col gap-3 overflow-hidden bg-muted p-3 shadow-none"
+                  className="max-h-[calc(100dvh-310px)] min-h-[450px] min-w-0 w-full flex-col gap-3 overflow-hidden bg-muted p-3 shadow-none"
                   key={id}
                   aria-label={label}
                 >

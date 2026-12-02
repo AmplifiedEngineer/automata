@@ -46,8 +46,16 @@ export interface Plan {
   decisions?: Array<{ decision: string; rationale: string; evidence: string }>;
   components?: Array<{ component: string; change: string; contractImpact: string }>;
   interfaceChanges?: string[];
-  acceptanceCriteria?: Array<{ id: string; criterion: string; checkIds: string[]; manual?: string }>;
-  implementationSteps?:string[];verificationPlan?:string[]; dependencies?:string[]; documentationUpdates?:string[];
+  acceptanceCriteria?: Array<{
+    id: string;
+    criterion: string;
+    checkIds: string[];
+    manual?: string;
+  }>;
+  implementationSteps?: string[];
+  verificationPlan?: string[];
+  dependencies?: string[];
+  documentationUpdates?: string[];
   questions?: Array<{ question: string; options: string[]; recommendation: string }>;
   decision: "build" | "question" | "answer";
   report: string;

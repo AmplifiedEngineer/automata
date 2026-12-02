@@ -1,19 +1,51 @@
 import type { Journal, PullRequests, Workspace, Memory, WorkflowPorts } from "./ports/workflow.ts";
-import type { IssueTracker } from "./ports/issue-tracker.ts";
-import type { Policy, WorkstreamState } from "../domain/model.ts";
+import type { IssueTracker, TrackerIssue } from "./ports/issue-tracker.ts";
+import type {
+  Policy,
+  WorkstreamState,
+  Operation,
+  Comment,
+  PullDiscussion,
+} from "../domain/model.ts";
+import type { Phase } from "../domain/workflow-state.ts";
+import type { DiscoveredIssue } from "./ports/issue-tracker.ts";
 import { transition } from "../domain/workflow-state.ts";
 import { Workstream } from "../domain/workstream.ts";
 import { checkProse } from "../domain/public-text.ts";
 import { digest, limited } from "../domain/identity.ts";
 import { inputs, event } from "../domain/discussion.ts";
 import { needsOperatorAction, retryAfterMs, retryDelayMs } from "../domain/retry-policy.ts";
+import { z } from "zod";
 
 const approvalLine = /^approve plan (?:[a-f0-9]{16}|[1-9]\d*)$/i;
-const isIssue = (target) => target === "issue" || target === "jira"; // Existing Jira journals use the earlier channel.
-const receiptChannel = (target) => (["ci", "conflict"].includes(target) ? "pr" : target);
-const heldTargets = (j: WorkstreamState) => Object.keys(j.waiting ?? {});
+const commentReceipt = z.looseObject({
+  id: z.union([z.string(), z.number()]).optional(),
+  addPullRequestReviewThreadReply: z
+    .looseObject({
+      comment: z.looseObject({ id: z.union([z.string(), z.number()]).optional() }).optional(),
+    })
+    .optional(),
+});
+const isIssue = (target: string) => target === "issue" || target === "jira"; // Existing Jira journals use the earlier channel.
+const receiptChannel = (target: string) => (["ci", "conflict"].includes(target) ? "pr" : target);
+const heldTargets = (j: WorkstreamState): string[] => Object.keys(j.waiting ?? {});
 const waitingForInput = (j: WorkstreamState) => heldTargets(j).length > 0;
-const hasUnseenEvent = (j: WorkstreamState, events, targets = undefined) =>
+type WorkflowEvent = ReturnType<typeof event>;
+type Snapshot = {
+  paused: boolean;
+  closed: "CLOSED" | "MERGED" | null;
+  i: TrackerIssue | null;
+  pr: PullDiscussion | null;
+  events: WorkflowEvent[];
+};
+function required<T>(value: T | null | undefined, label: string): T {
+  if (value == null) throw Error(`Workflow invariant failed: ${label} is missing`);
+  return value;
+}
+const isInPhase = (operation: Operation, phase: Phase): boolean => operation.phase === phase;
+const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+const hasUnseenEvent = (j: WorkstreamState, events: WorkflowEvent[], targets?: string[]) =>
   events.some(
     (candidate) =>
       (!targets || targets.includes(candidate.target)) &&
@@ -24,7 +56,8 @@ const hasUnseenEvent = (j: WorkstreamState, events, targets = undefined) =>
         candidate.data.comments.length > 0),
   );
 
-function commentsFor(target, issue, pr) {
+type WorkIssue = Omit<TrackerIssue, "comments"> & { comments: Comment[] };
+function commentsFor(target: string, issue: WorkIssue, pr: PullDiscussion | null) {
   if (isIssue(target)) return issue.comments;
   if (target.startsWith("thread:"))
     return pr?.threads.find((t) => "thread:" + t.id === target)?.comments;
@@ -59,7 +92,7 @@ export class Engine {
     this.queue = new Map();
     this.active = new Map();
   }
-  interrupted(j, allowNewDirection = false) {
+  interrupted(j: WorkstreamState, allowNewDirection = false) {
     const control = this.journal.control(j.key);
     return (
       this.journal.workMode() !== "running" ||
@@ -92,7 +125,7 @@ export class Engine {
     this.save(j, "ticket-comment-awaiting-approval", { id: j.pendingTicketComment.id });
     return false;
   }
-  async snapshot(j: WorkstreamState) {
+  async snapshot(j: WorkstreamState): Promise<Snapshot> {
     const i = await this.tracker.issue(j.key);
     if (i.url) j.url = i.url;
     const assignedToMe = i.assignee === this.me;
@@ -102,21 +135,23 @@ export class Engine {
       this.journal.save(j, "assignment-checked", { assignedToMe });
     }
     const workflow = this.tracker.transition && this.c.projects[j.project]?.jiraWorkflow;
-    const allowed = workflow
-      ? assignedToMe &&
-        i.project === j.project &&
-        [
+    const allowedStatuses = workflow
+      ? [
           j.claimed ? workflow.working : workflow.trigger,
           ...(waitingForInput(j) ? [workflow.input] : []),
           ...(j.handedOff ? [workflow.review] : []),
           ...(j.op?.phase === "receipt" ? [workflow.review] : []),
           ...(j.op?.phase === "message" && j.op.kind === "question" ? [workflow.input] : []),
-        ].includes(i.status)
+        ]
+      : [];
+    const allowed = workflow
+      ? assignedToMe &&
+        i.project === j.project &&
+        i.status !== null &&
+        i.status !== undefined &&
+        allowedStatuses.includes(i.status)
       : new Workstream(j).permits(i, this.me, this.c.status);
-    if (!allowed)
-      return {
-        paused: true,
-      };
+    if (!allowed) return { paused: true, closed: null, i: null, pr: null, events: [] };
     const found = j.pr ? await this.pullRequests.pr(j) : null;
     const pr = found?.state === "OPEN" ? found : null;
     if (found?.state === "MERGED" && !j.mergedObserved) {
@@ -129,7 +164,8 @@ export class Engine {
         at: Date.now(),
       });
     }
-    if (found && found.state !== "OPEN") return { closed: found.state };
+    if (found && found.state !== "OPEN")
+      return { paused: false, closed: found.state, i: null, pr: null, events: [] };
     if (i.summary && j.summary !== i.summary) {
       j.summary = i.summary;
       this.save(j, "summary-updated");
@@ -145,10 +181,10 @@ export class Engine {
             ? String(c.id) === delivery.commentId
             : delivery.attemptedAt &&
               c.body.trim() === delivery.body &&
-              !delivery.prior.includes(String(c.id))),
+              !(delivery.prior ?? []).includes(String(c.id))),
       );
       if (match) {
-        match.own = true;
+        if ("own" in match) match.own = true;
         if (!delivery.commentId) {
           delivery.commentId = String(match.id);
           delivery.sent = true;
@@ -161,10 +197,12 @@ export class Engine {
         }
       }
     }
-    const p = this.c.projects[j.project];
+    const p = required(this.c.projects[j.project], `project ${j.project}`);
     const events = inputs(j, i, pr, this.me, this.pullRequests.login, {
       ...p,
-      reviewers: [...(p.reviewers ?? []), this.c.operatorGithubLogin].filter(Boolean),
+      reviewers: [...(p.reviewers ?? []), this.c.operatorGithubLogin].filter(
+        (reviewer): reviewer is string => Boolean(reviewer),
+      ),
     });
     for (const e of events) {
       const data = {
@@ -182,7 +220,7 @@ export class Engine {
           "conflict",
           {
             head: pr.headRefOid,
-            base,
+            ...(base ? { base } : {}),
             comments: general?.data.comments ?? [],
           },
           pr.general,
@@ -212,13 +250,16 @@ export class Engine {
       events.push(event("pr", { comments: [] }, pr.general));
     }
     return {
+      paused: false,
+      closed: null,
       i,
       pr,
       events,
     };
   }
-  async note(j, target, text, id, ss) {
-    const msgs = commentsFor(target, ss.i, ss.pr);
+  async note(j: WorkstreamState, target: string, text: string, id: string, ss: Snapshot) {
+    const issue = required(ss.i, "snapshot issue");
+    const msgs = commentsFor(target, issue, ss.pr);
     if (!msgs) return;
     const actor = isIssue(target) ? this.me : this.pullRequests.login;
     // Recognise an already-posted receipt from an older installation.
@@ -227,11 +268,11 @@ export class Engine {
     let delivery = j.deliveries[id];
     if (delivery?.sent) return;
     if (!delivery) {
-      const op = j.op;
+      const op = required(j.op, "operation");
       const kind = op.phase === "approval" ? "planApproval" : isIssue(target) ? "ticket" : "reply";
       let body = await this.workspace.prose(
         kind,
-        op.w.dir,
+        required(op.w, "operation checkout").dir,
         {
           draft: text,
           feedback: op.feedback,
@@ -240,23 +281,27 @@ export class Engine {
           verifiedChecks: op.checks?.commands,
           pr: ss.pr?.url,
         },
-        [op.sha, op.w.head, op.w.base],
+        [op.sha, op.w?.head, op.w?.base].filter((value): value is string => value !== undefined),
       );
       if (kind === "planApproval")
         body += "\n\nTo approve this plan, reply with “approve plan " + op.approval + "”.";
-      if (isIssue(target) && op.phase === "receipt" && !body.includes(ss.pr.url))
+      if (isIssue(target) && op.phase === "receipt" && ss.pr && !body.includes(ss.pr.url))
         body += "\n\n" + ss.pr.url;
-      body = checkProse(body, kind, [op.sha, op.w.head, op.w.base]);
+      body = checkProse(
+        body,
+        kind,
+        [op.sha, op.w?.head, op.w?.base].filter((value): value is string => value !== undefined),
+      );
       const current = await this.snapshot(j);
       if (
         current.paused ||
         current.closed ||
         (op.phase !== "receipt" &&
-          current.events.find((e) => e.target === target)?.version !== op.version)
+          (current.events ?? []).find((e) => e.target === target)?.version !== op.version)
       ) {
         throw Error("Ticket or discussion changed while preparing a reply");
       }
-      const beforeSend = commentsFor(target, current.i, current.pr);
+      const beforeSend = commentsFor(target, required(current.i, "snapshot issue"), current.pr);
       if (!beforeSend) return;
       delivery = j.deliveries[id] = {
         channel: receiptChannel(target),
@@ -273,14 +318,17 @@ export class Engine {
     if (delivery.attemptedAt && Date.now() - delivery.attemptedAt < 60000)
       throw Error("Waiting for comment acknowledgement");
     if (this.interrupted(j, j.op?.phase === "receipt")) return false;
-    if (isIssue(target) && !this.ticketCommentApproved(j, delivery.body)) return false;
+    const deliveryBody = required(delivery.body, "comment body");
+    if (isIssue(target) && !this.ticketCommentApproved(j, deliveryBody)) return false;
     delivery.attemptedAt = Date.now();
     this.save(j, "comment-sending", {
       channel: delivery.channel,
     });
-    const receipt = isIssue(target)
-      ? await this.tracker.post(j.key, delivery.body)
-      : await this.pullRequests.reply(j, target, delivery.body);
+    const receipt = commentReceipt.parse(
+      isIssue(target)
+        ? await this.tracker.post(j.key, deliveryBody)
+        : await this.pullRequests.reply(j, target, deliveryBody),
+    );
     const commentId = receipt?.id ?? receipt?.addPullRequestReviewThreadReply?.comment?.id;
     if (commentId != null) {
       delivery.commentId = String(commentId);
@@ -293,20 +341,20 @@ export class Engine {
       commentId: delivery.commentId,
     });
   }
-  async finish(j, kind, detail = {}) {
+  async finish(j: WorkstreamState, kind: string, detail: Record<string, unknown> = {}) {
     // Retain the worktree descriptor across an interrupted cleanup.
     j.cleanup = j.op?.w ?? j.cleanup;
     j.op = null;
     this.save(j, kind, detail);
     await this.cleanup(j);
   }
-  async cleanup(j) {
+  async cleanup(j: WorkstreamState) {
     if (!j.cleanup) return;
     await this.workspace.release(j.cleanup);
     delete j.cleanup;
     this.save(j, "worktree-released");
   }
-  setMessage(j, o, body, kind, lesson = "") {
+  setMessage(j: WorkstreamState, o: Operation, body: string, kind: string, lesson = "") {
     transition(o, "message");
     Object.assign(o, {
       body,
@@ -318,8 +366,8 @@ export class Engine {
       target: o.target,
     });
   }
-  repair(j, o, error) {
-    o.failure = limited(error.message);
+  repair(j: WorkstreamState, o: Operation, error: unknown) {
+    o.failure = limited(errorMessage(error));
     o.attempt = (o.attempt ?? 0) + 1;
     const failureKey = digest([o.phase, o.failure.replace(/\d+/g, "#").slice(0, 1200)]);
     o.repeatedFailures ??= {};
@@ -340,7 +388,7 @@ export class Engine {
     } else if (o.phase !== "build") transition(o, "build");
     this.save(j, "repair", { attempt: o.attempt, failure: o.failure, repeatedFailures: repeated });
   }
-  async step(j) {
+  async step(j: WorkstreamState) {
     await this.cleanup(j);
     const control = this.journal.control(j.key);
     if (j.terminal || control.paused || control.stopped || this.journal.workMode() !== "running")
@@ -364,6 +412,7 @@ export class Engine {
       j.paused = false;
       this.save(j, "resumed");
     }
+    const issue = required(ss.i, "active tracker issue");
     let o = j.op;
     if (!o) {
       const e = ss.events.find(
@@ -430,12 +479,13 @@ export class Engine {
     o.runStartedAt ??= Date.now();
     const e = ss.events.find((v) => v.target === o.target);
     // A pushed candidate can change mergeability. Finish its receipt from the journal.
-    const delivered =
+    const delivered = Boolean(
       o.phase === "receipt" ||
       (o.phase === "publish" &&
         o.sha &&
         (ss.pr?.headRefOid === o.sha ||
-          (!j.pr && (await this.workspace.remote(j, j.branch)) === o.sha)));
+          (!j.pr && (await this.workspace.remote(j, j.branch)) === o.sha))),
+    );
     if (
       !delivered &&
       ((o.directionRevision ?? 0) < control.revision ||
@@ -462,8 +512,8 @@ export class Engine {
     const context = {
       ticket: {
         key: j.key,
-        summary: ss.i.summary,
-        description: ss.i.description,
+        summary: issue.summary,
+        description: issue.description,
       },
       repo: j.repo,
       pr: j.pr,
@@ -495,7 +545,9 @@ export class Engine {
       await this.memory.sync(this.journal);
       o.memory = await this.memory.recall(
         j.repo,
-        [ss.i.summary, e?.data.comments?.at(-1)?.body, ss.i.description].filter(Boolean).join(" "),
+        [issue.summary, e?.data.comments?.at(-1)?.body, issue.description]
+          .filter((value): value is string => Boolean(value))
+          .join(" "),
       );
       context.memory = o.memory;
     }
@@ -519,7 +571,12 @@ export class Engine {
         return;
       }
       const loopKey =
-        o.target === "ci" ? digest([e.data.failed.map((f) => f.name), e.data.comments]) : null;
+        o.target === "ci"
+          ? digest([
+              required(e, "CI discussion event").data.failed?.map((failure) => failure.name) ?? [],
+              e?.data.comments ?? [],
+            ])
+          : null;
       if (loopKey && (j.ciRuns?.[loopKey] ?? 0) >= this.c.repairAttempts) {
         o.plan = {
           decision: "question",
@@ -530,12 +587,18 @@ export class Engine {
           lesson: "",
           optimisations: [],
         };
-      } else o.plan = await this.workspace.agent("plan", o.w.dir, context);
-      o.loopKey = loopKey;
-      o.feedback = e.data.comments.at(-1)?.body?.slice(0, 2000);
-      if (o.plan.acceptanceCriteria?.length) {
+      } else
+        o.plan = await this.workspace.agent(
+          "plan",
+          required(o.w, "planning checkout").dir,
+          context,
+        );
+      o.loopKey = loopKey ?? undefined;
+      o.feedback = e?.data.comments.at(-1)?.body?.slice(0, 2000);
+      const plan = required(o.plan, "generated plan");
+      if (plan.acceptanceCriteria?.length) {
         const configured = this.c.projects[j.project].checks;
-        const valid = o.plan.acceptanceCriteria.every(
+        const valid = plan.acceptanceCriteria.every(
           (criterion, index) =>
             /^AC-\d+$/.test(criterion.id) &&
             criterion.criterion.trim() &&
@@ -545,7 +608,12 @@ export class Engine {
             (criterion.checkIds.length > 0 || !!criterion.manual?.trim()) &&
             (index === 0 ||
               Number(criterion.id.slice(3)) >
-                Number(o.plan.acceptanceCriteria[index - 1].id.slice(3))),
+                Number(
+                  required(
+                    plan.acceptanceCriteria?.[index - 1],
+                    "previous acceptance criterion",
+                  ).id.slice(3),
+                )),
         );
         if (!valid) {
           o.plan.decision = "question";
@@ -553,23 +621,23 @@ export class Engine {
             "\n\nThe acceptance evidence map contains invalid criterion IDs or references to checks that are not configured. Clarify the criteria or add the missing checks.";
         }
       }
-      if (o.plan.decision === "build" && !o.plan.acceptanceCriteria?.length) {
-        o.plan.decision = "question";
-        o.plan.report +=
+      if (plan.decision === "build" && !plan.acceptanceCriteria?.length) {
+        plan.decision = "question";
+        plan.report +=
           "\n\nThe plan has no acceptance criteria, so it cannot be submitted for approval. Add verifiable acceptance criteria and evidence.";
       }
-      if (o.plan.decision === "build" && o.plan.questions?.length) {
-        o.plan.decision = "question";
-        o.plan.report +=
+      if (plan.decision === "build" && plan.questions?.length) {
+        plan.decision = "question";
+        plan.report +=
           "\n\nThe plan still has open decisions. Resolve them before requesting approval.";
       }
-      this.save(j, "plan", o.plan);
-      if (o.plan.decision !== "build") {
-        if (o.target === "conflict" && o.plan.decision === "answer")
+      this.save(j, "plan", plan);
+      if (plan.decision !== "build") {
+        if (o.target === "conflict" && plan.decision === "answer")
           throw Error("Conflict requires repair or a question");
-        this.setMessage(j, o, o.plan.report, o.plan.decision, o.plan.lesson);
+        this.setMessage(j, o, plan.report, plan.decision, plan.lesson);
       } else {
-        new Workstream(j).requestApproval(commentsFor(o.target, ss.i, ss.pr) ?? []);
+        new Workstream(j).requestApproval(commentsFor(o.target, issue, ss.pr) ?? []);
         this.save(j, "approval-requested", {
           token: o.approval,
         });
@@ -606,18 +674,27 @@ export class Engine {
       const authorised = isIssue(o.target)
         ? this.me
         : this.c.operatorGithubLogin || this.pullRequests.login;
-      const replies = ["ci", "conflict"].includes(o.target) ? ss.pr.general : e.conversation;
-      if (/^[a-f0-9]{16}$/i.test(o.approval)) {
-        o.legacyApproval = o.approval;
+      const replies = ["ci", "conflict"].includes(o.target)
+        ? required(ss.pr, "pull request discussion").general
+        : required(e, "approval discussion event").conversation;
+      const approval = required(o.approval, "approval token");
+      if (/^[a-f0-9]{16}$/i.test(approval)) {
+        o.legacyApproval = approval;
         o.approval = String((j.planNumber = (j.planNumber ?? 0) + 1));
         o.approvalBaseline = replies.map((c) => String(c.id));
         this.save(j, "approval-numbered", {
           number: o.approval,
         });
       }
-      const approved = o.phase === "build" || new Workstream(j).hasApproval(replies, authorised);
+      const approved = isInPhase(o, "build") || new Workstream(j).hasApproval(replies, authorised);
       if (!approved) {
-        await this.note(j, o.target, o.plan.report, digest(["approval", j.key, o.approval]), ss);
+        await this.note(
+          j,
+          o.target,
+          required(o.plan, "approved plan").report,
+          digest(["approval", j.key, approval]),
+          ss,
+        );
         return;
       }
       if (o.phase === "approval") {
@@ -631,10 +708,13 @@ export class Engine {
     while (["build", "checks", "review"].includes(o.phase)) {
       if (this.interrupted(j)) return;
       if (o.phase === "build") {
+        const plan = required(o.plan, "implementation plan");
+        let work = required(o.w, "implementation checkout");
         if (o.started) {
           const fresh = await this.workspace.checkout(j, o.sha);
-          j.cleanup = o.w;
+          j.cleanup = work;
           o.w = fresh;
+          work = fresh;
           this.save(j, "worktree-replaced");
           await this.cleanup(j);
           if (fresh.head !== context.head || fresh.base !== context.base) {
@@ -646,19 +726,20 @@ export class Engine {
         this.save(j, "build-started");
         o.planFile = await this.workspace.planFile(
           j,
-          o.plan,
+          plan,
           o.approval
             ? "Exact approval " + o.approval
             : "Exact reviewer approval " + (o.approval ?? "from dashboard"),
         );
-        if (o.target === "conflict" && !o.sha) await this.workspace.merge(o.w);
-        const result = await this.workspace.agent("implement", o.w.dir, {
+        if (o.target === "conflict" && !o.sha) await this.workspace.merge(work);
+        const planFile = required(o.planFile, "implementation plan file");
+        const result = await this.workspace.agent("implement", work.dir, {
           ...context,
-          plan: o.plan,
-          planFile: o.planFile,
+          plan,
+          planFile,
           observedFailure: o.failure ?? null,
         });
-        const paths = await this.workspace.changedPaths(o.w);
+        const paths = await this.workspace.changedPaths(work);
         j.changedPaths = paths;
         this.journal.recordChangedPaths(j.key, paths);
         if (result.decision === "question") {
@@ -666,7 +747,11 @@ export class Engine {
           break;
         }
         try {
-          o.sha = await this.workspace.commit(j, { ...o.w, head: o.sha ?? o.w.head }, result.title);
+          o.sha = await this.workspace.commit(
+            j,
+            { ...work, head: o.sha ?? work.head },
+            result.title,
+          );
           o.result = result;
           o.started = false;
           transition(o, "checks");
@@ -676,20 +761,27 @@ export class Engine {
         }
       } else if (o.phase === "checks") {
         try {
-          o.checks = await this.workspace.checks(j, o.w, o.sha);
+          o.checks = await this.workspace.checks(
+            j,
+            required(o.w, "checks checkout"),
+            required(o.sha, "candidate SHA"),
+          );
           transition(o, "review");
           this.save(j, "checks-passed", o.checks);
         } catch (error) {
           this.repair(j, o, error);
         }
       } else {
-        const review = await this.workspace.agent("review", o.w.dir, {
+        const work = required(o.w, "review checkout");
+        const plan = required(o.plan, "review plan");
+        const checks = required(o.checks, "completed checks");
+        const review = await this.workspace.agent("review", work.dir, {
           ...context,
-          plan: o.plan,
-          sha: o.sha,
-          checks: o.checks,
-          evidence: o.checks?.evidence ?? [],
-          base: o.w.base,
+          plan,
+          sha: required(o.sha, "candidate SHA"),
+          checks,
+          evidence: checks.evidence ?? [],
+          base: work.base,
         });
         o.review = review;
         this.save(j, "self-review", review);
@@ -698,24 +790,32 @@ export class Engine {
         else if (review.verdict === "repair") this.repair(j, o, Error(review.report));
         else {
           transition(o, "publish");
-          this.save(j, "verified", { sha: o.sha, title: o.result.title });
+          this.save(j, "verified", {
+            sha: required(o.sha, "candidate SHA"),
+            title: required(o.result, "implementation result").title,
+          });
         }
       }
     }
     if (o.phase === "publish") {
       const permit = new Workstream(j).publication();
       if (permit.isErr()) throw Error(permit.error);
+      const sha = required(o.sha, "publication SHA");
+      const work = required(o.w, "publication checkout");
+      const result = required(o.result, "publication result");
+      const plan = required(o.plan, "publication plan");
+      const checks = required(o.checks, "publication checks");
       if (!j.pr && !o.prText) {
-        const known = [o.sha, o.w.head, o.w.base];
+        const known = [sha, work.head, work.base];
         let title;
         try {
-          title = checkProse(o.result.title, "title", known);
+          title = checkProse(result.title, "title", known);
         } catch {
           title = await this.workspace.prose(
             "title",
-            o.w.dir,
+            work.dir,
             {
-              draft: o.result.title,
+              draft: result.title,
               ticket: j.key,
             },
             known,
@@ -723,14 +823,14 @@ export class Engine {
         }
         const body = await this.workspace.prose(
           "prBody",
-          o.w.dir,
+          work.dir,
           {
-            ticketUrl: j.url || ss.i.url,
-            summary: o.result.report,
-            reason: o.plan.report,
-            checks: o.checks.commands,
-            risks: o.plan.risks,
-            sources: o.plan.sources,
+            ticketUrl: j.url || issue.url,
+            summary: result.report,
+            reason: plan.report,
+            checks: checks.commands,
+            risks: plan.risks,
+            sources: plan.sources,
           },
           known,
         );
@@ -749,12 +849,12 @@ export class Engine {
         if (
           !current ||
           current.version !== o.version ||
-          (await this.workspace.remote(j, j.base)) !== o.w.base
+          (await this.workspace.remote(j, j.base)) !== work.base
         ) {
           await this.finish(j, "superseded-before-push");
           return;
         }
-        if (remote !== (j.pr ? o.w.head : null)) {
+        if (remote !== (j.pr ? work.head : null)) {
           if (j.pr) {
             await this.finish(j, "branch-moved");
             return;
@@ -762,54 +862,59 @@ export class Engine {
           throw Error("Ticket branch already exists with an unrelated commit");
         }
         if (this.interrupted(j)) return;
-        await this.workspace.push(j, o.w, o.sha);
+        await this.workspace.push(j, work, sha);
       }
       if (this.interrupted(j, true)) return;
-      if (!j.pr) j.pr = await this.pullRequests.open(j, o.prText.title, o.prText.body);
+      const prText = required(o.prText, "prepared pull request text");
+      if (!j.pr) j.pr = await this.pullRequests.open(j, prText.title, prText.body);
       transition(o, "receipt");
       this.save(j, "published", {
         pr: j.pr,
-        sha: o.sha,
+        sha,
       });
     }
     if (o.phase === "receipt") {
       const now = await this.snapshot(j);
       if (now.closed || now.paused) return;
       if (this.interrupted(j, true)) return;
+      const result = required(o.result, "receipt implementation result");
+      const plan = required(o.plan, "receipt plan");
+      const checks = required(o.checks, "receipt checks");
+      const pr = required(now.pr, "receipt pull request");
       if (isIssue(o.target)) await this.pullRequests.ready(j, this.c.projects[j.project].reviewers);
       const body = isIssue(o.target)
-        ? [o.result.report, now.pr.url, ...o.plan.optimisations].join("\n")
-        : o.result.report;
+        ? [result.report, pr.url, ...plan.optimisations].join("\n")
+        : result.report;
       if (
         (await this.note(
           j,
           o.target,
           body,
-          digest(["receipt", j.key, o.target, o.version, o.sha]),
+          digest(["receipt", j.key, o.target, o.version, required(o.sha, "receipt SHA")]),
           now,
         )) === false
       )
         return;
-      await this.workspace.completePlan(o.planFile);
+      await this.workspace.completePlan(required(o.planFile, "receipt plan file"));
       j.directionThrough = Math.max(j.directionThrough ?? 0, o.directionRevision ?? 0);
       j.seen[o.target] = o.version;
       const lesson = [
-        o.plan.lesson,
-        o.result.lesson,
+        plan.lesson,
+        result.lesson,
         o.failure ? "Previously failed check or review: " + limited(o.failure, 900) : "",
       ]
         .filter(Boolean)
         .join("\n");
       if (lesson || o.priorQuestion || !isIssue(o.target)) {
         const lessonData = {
-          observation: lesson || o.result.report,
+          observation: lesson || result.report,
           priorQuestion: o.priorQuestion,
           source: o.target,
           feedback: o.feedback,
-          resolution: o.result.report,
+          resolution: result.report,
           pr: j.pr,
           sha: o.sha,
-          verification: o.checks.commands,
+          verification: checks.commands,
           status: "pending human feedback",
           correctedBy: null,
         };
@@ -847,7 +952,7 @@ export class Engine {
       await this.finish(j, "completed-change", {
         sha: o.sha,
         pr: j.pr,
-        optimisations: o.plan.optimisations,
+        optimisations: plan.optimisations,
       });
     } else if (o.phase === "message") {
       const now = await this.snapshot(j);
@@ -857,12 +962,21 @@ export class Engine {
         return;
       }
       if (this.interrupted(j)) return;
-      const id = [j.key, o.target, o.version, o.kind];
-      if (o.directionRevision) id.push(o.directionRevision);
-      if ((await this.note(j, o.target, o.body, digest(id), now)) === false) return;
+      const kind = required(o.kind, "message kind");
+      const body = required(o.body, "message body");
+      if (
+        (await this.note(
+          j,
+          o.target,
+          body,
+          digest([j.key, o.target, o.version, kind, o.directionRevision]),
+          now,
+        )) === false
+      )
+        return;
       j.directionThrough = Math.max(j.directionThrough ?? 0, o.directionRevision ?? 0);
       j.seen[o.target] = o.version;
-      if (o.kind === "question") {
+      if (kind === "question") {
         const workflow = this.c.projects[j.project].jiraWorkflow;
         if (workflow && this.tracker.transition) {
           await this.tracker.transition(j.key, workflow.input, {
@@ -873,7 +987,7 @@ export class Engine {
           j.claimed = false;
         }
         j.waiting ??= {};
-        j.waiting[o.target] = o.body;
+        j.waiting[o.target] = body;
       }
       if (o.lesson)
         this.save(j, "lesson", {
@@ -882,11 +996,11 @@ export class Engine {
           version: o.version,
           status: "unverified retrospective",
         });
-      await this.finish(j, o.kind, {
-        body: o.body,
+      await this.finish(j, kind, {
+        body,
         optimisations: o.plan?.optimisations,
       });
-      if (o.kind === "answer" && o.target !== "pr" && !j.pr) {
+      if (kind === "answer" && o.target !== "pr" && !j.pr) {
         j.completed = true;
         this.save(j, "work-satisfied", {
           reason: "Issue already satisfied; no code change required",
@@ -896,14 +1010,14 @@ export class Engine {
   }
   async tick({ background = false } = {}) {
     const jobs = new Map(this.journal.jobs().map((j) => [j.key, j]));
-    let discoveries = [];
+    let discoveries: DiscoveredIssue[] = [];
     try {
       discoveries = await this.tracker.discover();
-      this.discoveryError = null;
+      this.discoveryError = undefined;
     } catch (error) {
-      this.discoveryError = error.message;
+      this.discoveryError = errorMessage(error);
       if (!jobs.size) throw error;
-      console.error("Tracker discovery: " + error.message);
+      console.error("Tracker discovery: " + errorMessage(error));
     }
     if (this.stopping) return;
     for (const issue of discoveries) {
@@ -965,7 +1079,7 @@ export class Engine {
         /configured workstream time budget was reached/i.test(body),
       );
       if (oldBudgetQuestion && !j.blocked) {
-        delete j.waiting[oldBudgetQuestion[0]];
+        if (j.waiting) delete j.waiting[oldBudgetQuestion[0]];
         delete j.seen[oldBudgetQuestion[0]];
         j.blocked = true;
         j.blockedReason =
@@ -1027,7 +1141,7 @@ export class Engine {
         ];
         if (!allowedStatuses.includes(j.trackerStatus ?? "")) continue;
       } else if (!j.pr && j.trackerStatus && j.trackerStatus !== this.c.status) continue;
-      if ((j.terminal && !j.cleanup) || j.retryAfter > Date.now() || this.active.has(j.key))
+      if ((j.terminal && !j.cleanup) || (j.retryAfter ?? 0) > Date.now() || this.active.has(j.key))
         continue;
       this.queue.set(j.key, j);
     }
@@ -1040,7 +1154,7 @@ export class Engine {
         .sync(this.journal)
         .catch((error) => console.error("Liam journal export: " + error.message))
         .finally(() => {
-          this.flushingMemory = null;
+          this.flushingMemory = undefined;
         });
     }
   }
@@ -1051,7 +1165,9 @@ export class Engine {
       this.queue.size &&
       this.active.size === 0
     ) {
-      const [key, job] = this.queue.entries().next().value;
+      const entry = this.queue.entries().next().value;
+      if (!entry) return;
+      const [key, job] = entry;
       this.queue.delete(key);
       const running = this.workspace
         .withProject(job.project, () => this.runJob(job), job.key)
@@ -1069,7 +1185,7 @@ export class Engine {
   async drain() {
     while (this.active.size) await Promise.all([...this.active.values()]);
   }
-  async runJob(j) {
+  async runJob(j: WorkstreamState) {
     try {
       const p = this.c.projects[j.project];
       if (!p || p.repo !== j.repo || p.base !== j.base)
@@ -1111,7 +1227,7 @@ export class Engine {
       }
     } catch (err) {
       j.errors = (j.errors ?? 0) + 1;
-      const message = limited(err.message, 3000);
+      const message = limited(errorMessage(err), 3000);
       const blocked = needsOperatorAction(err);
       const control = this.journal.control(j.key);
       const delay = retryAfterMs(err) ?? retryDelayMs(j.errors);

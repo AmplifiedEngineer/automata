@@ -5,16 +5,18 @@ import { createInterface } from "node:readline";
 import { Database as DatabaseSync } from "bun:sqlite";
 import { join } from "node:path";
 import { digest } from "../runtime/process.ts";
+import type { Config } from "../configuration/schema.ts";
+import type { Store } from "../journal/sqlite-journal.ts";
 
 const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const RPC_TIMEOUT_MS = 12000;
 const MAX_CONTEXT = 16000;
 
-export function repoScope(repo) {
+export function repoScope(repo: string): string {
   // Escape underscores too so repo.name and repo_2ename remain distinct.
   const name = repo
     .toLowerCase()
-    .replace(/[^a-z0-9/-]/g, (c) => "_" + c.charCodeAt(0).toString(16));
+    .replace(/[^a-z0-9/-]/g, (character) => "_" + character.charCodeAt(0).toString(16));
   return "ae/" + (name.length <= 197 ? name : digest(repo.toLowerCase()));
 }
 
@@ -23,16 +25,19 @@ export class Liam {
   bin: string;
   stateDir: string;
   nextId: number;
-  ready: Promise<void>;
-  exporting: Promise<void>;
-  child: ReturnType<typeof spawn>;
+  ready: Promise<void> | undefined;
+  exporting: Promise<void> | undefined;
+  child: ReturnType<typeof spawn> | null;
   pending: Map<string | number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>;
-  constructor(config) {
+  constructor(config: Config) {
     this.tenant = config.tenant ?? "default";
     this.bin = config.liamBinary ?? "liamd";
     this.stateDir = config.stateDir;
     this.nextId = 0;
     this.pending = new Map();
+    this.ready = undefined;
+    this.exporting = undefined;
+    this.child = null;
   }
   async connect() {
     if (this.ready) return this.ready;
@@ -51,10 +56,10 @@ export class Liam {
     child.stderr.on("data", (s) => {
       diagnostic = (diagnostic + s).slice(-1000);
     });
-    const fail = (error) => {
+    const fail = (error: Error) => {
       if (this.child !== child) return;
       this.child = null;
-      this.ready = null;
+      this.ready = undefined;
       for (const waiter of this.pending.values()) waiter.reject(error);
       this.pending.clear();
       child.kill();
@@ -96,7 +101,7 @@ export class Liam {
         if (msg.error) waiter.reject(Error("Liam: " + msg.error.message));
         else waiter.resolve(msg.result);
       } catch (error) {
-        fail(error);
+        fail(error instanceof Error ? error : Error(String(error)));
       }
     });
     this.ready = (async () => {
@@ -160,7 +165,7 @@ export class Liam {
     });
     return this.ready;
   }
-  rpc(method, params) {
+  rpc(method: string, params: unknown): Promise<unknown> {
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
@@ -178,7 +183,18 @@ export class Liam {
           reject(e);
         },
       });
-      this.child.stdin.write(
+      const activeChild = this.child;
+      if (!activeChild) {
+        clearTimeout(timeout);
+        reject(Error("Liam proxy is not connected"));
+        return;
+      }
+      if (!activeChild.stdin) {
+        clearTimeout(timeout);
+        reject(Error("Liam proxy input is unavailable"));
+        return;
+      }
+      activeChild.stdin.write(
         JSON.stringify({
           jsonrpc: "2.0",
           id,
@@ -188,7 +204,7 @@ export class Liam {
       );
     });
   }
-  async call(name, args) {
+  async call(name: string, args: Record<string, unknown>) {
     await this.connect();
     const result = z
       .object({
@@ -212,38 +228,49 @@ export class Liam {
       degraded: result.structuredContent?.degraded ?? [],
     };
   }
-  scope(repo) {
+  scope(repo: string): string {
     return this.tenant === "default"
       ? repoScope(repo)
       : "tenant/" + this.tenant + "/" + digest(repo.toLowerCase());
   }
-  async recall(repo, query) {
+  async recall(repo: string, query: string) {
     return this.call("recall", {
       scope: this.scope(repo),
       query: query.replaceAll("\0", " ").trim().slice(0, 4000) || repo,
       k: 8,
     });
   }
-  async sync(store) {
+  async sync(store: Store): Promise<void> {
     if (!this.exporting)
       this.exporting = this.export(store).finally(() => {
-        this.exporting = null;
+        this.exporting = undefined;
       });
     await this.exporting;
   }
-  async export(store) {
+  async export(store: Store): Promise<void> {
     // A CLI Q&A session and the daemon may run simultaneously. Only one drains the same journal.
     const lock = new DatabaseSync(join(this.stateDir, "liam-export-lock.sqlite"));
     try {
       try {
         lock.exec("BEGIN EXCLUSIVE");
       } catch (error) {
-        if (error.errcode === 5) return;
+        if (error instanceof Error && "errcode" in error && error.errcode === 5) return;
         throw error;
       }
       const ceiling = store.memoryWatermark();
       for (;;) {
-        const events = store.unexported(ceiling);
+        const events = z
+          .array(
+            z.strictObject({
+              id: z.number(),
+              key: z.string(),
+              repo: z.string(),
+              kind: z.string(),
+              body: z.string(),
+              at: z.string(),
+            }),
+          )
+          .parse(store.unexported(ceiling));
         if (!events.length) break;
         for (const e of events) {
           const detail = JSON.parse(String(e.body));

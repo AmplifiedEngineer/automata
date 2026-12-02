@@ -12,6 +12,6 @@ export async function loadConfigurationEnvironment(
     for (const [name, value] of Object.entries(values))
       if (process.env[name] === undefined) process.env[name] = value;
   } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
   }
 }

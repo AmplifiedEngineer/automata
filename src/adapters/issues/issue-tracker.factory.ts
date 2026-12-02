@@ -1,5 +1,6 @@
 import type { IssueTracker } from "../../application/ports/issue-tracker.ts";
 import type { Config } from "../configuration/schema.ts";
+import type { TrackerIssue } from "../../application/ports/issue-tracker.ts";
 import { z } from "zod";
 import { parse, discovered, issue } from "./issue-tracker.schema.ts";
 import { text } from "../configuration/schema.ts";
@@ -8,6 +9,7 @@ import { match } from "ts-pattern";
 import { JiraTracker } from "./jira-issue-tracker.adapter.ts";
 import { GithubIssues } from "./github-issue-tracker.adapter.ts";
 import { Linear } from "./linear-issue-tracker.adapter.ts";
+import type { Github } from "./github.adapter.ts";
 
 interface TrackerImplementation {
   type: string;
@@ -16,12 +18,18 @@ interface TrackerImplementation {
   discover(): Promise<unknown>;
   issue(key: string): Promise<unknown>;
   post(key: string, body: string): Promise<unknown>;
-  transition?(key: string, status: string, expected: { assignee: string; source: string }): Promise<void>;
+  transition?(
+    key: string,
+    status: string,
+    expected: { assignee: string; source: string },
+  ): Promise<void>;
 }
 
 class TrackerFacade implements IssueTracker {
   readonly type: string;
-  get namespace() { return this.adapter.namespace ?? ""; }
+  get namespace() {
+    return this.adapter.namespace ?? "";
+  }
   readonly transition?: IssueTracker["transition"];
 
   constructor(private readonly adapter: TrackerImplementation) {
@@ -37,8 +45,18 @@ class TrackerFacade implements IssueTracker {
     return this.adapter.discover().then((value) => parse(discovered, value, "tracker discovery"));
   }
 
-  issue(key: string) {
-    return this.adapter.issue(key).then((value) => parse(issue, value, "tracker issue"));
+  issue(key: string): Promise<TrackerIssue> {
+    return this.adapter.issue(key).then((value) => {
+      const parsed = parse(issue, value, "tracker issue");
+      return {
+        ...parsed,
+        comments: parsed.comments.map(({ id, body, actor }) => ({
+          id,
+          body,
+          ...(actor ? { actor } : {}),
+        })),
+      };
+    });
   }
 
   post(key: string, body: string) {
@@ -48,12 +66,19 @@ class TrackerFacade implements IssueTracker {
     });
   }
 
-  private transitionJira(key: string, status: string, expected: { assignee: string; source: string }) {
-    return this.adapter.transition!(key, status, expected);
+  private transitionJira(
+    key: string,
+    status: string,
+    expected: { assignee: string; source: string },
+  ): Promise<void> {
+    return (
+      this.adapter.transition?.(key, status, expected) ??
+      Promise.reject(new Error("Tracker does not support transitions"))
+    );
   }
 }
 
-export function createTracker(c: Config, github): IssueTracker {
+export function createTracker(c: Config, github: Github): IssueTracker {
   const adapter = match(c.tracker.type)
     .with("jira", () => new JiraTracker(c))
     .with("github", () => new GithubIssues(c, github))

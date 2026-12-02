@@ -1164,7 +1164,9 @@
                   data.askProvider,
                 ].includes("claude")
               )
-                lines.push("Add ANTHROPIC_API_KEY to .env");
+                lines.push(
+                  "Add CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token) or ANTHROPIC_API_KEY to .env",
+                );
             } else
               lines.push("Authenticate the selected agent CLIs (codex login / claude auth login)");
             lines.push("Run: npm start");

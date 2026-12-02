@@ -5,13 +5,23 @@ import { identity } from "../issues/issue-tracker.factory.ts";
 import { Engine } from "../../application/workstreams.ts";
 import { terminateCommands } from "../runtime/process.ts";
 import { needsOperatorAction, retryDelayMs } from "../../domain/retry-policy.ts";
+import type { Store } from "../journal/sqlite-journal.ts";
+import type { Config } from "../configuration/schema.ts";
+import type { IssueTracker } from "../../application/ports/issue-tracker.ts";
+import type { PullRequests, Memory } from "../../application/ports/workflow.ts";
+import type { Worker } from "../agents/git-workspace.ts";
 
 const HEARTBEAT_MS = 5000;
 export const STALE_MS = HEARTBEAT_MS * 4;
 const SHUTDOWN_MS = 30000;
 const REVIEW_SIGNAL_CHECK_MS = 1000;
 
-async function waitForReviewSignal(store, timeoutMs: number, signal: AbortSignal, afterRevision: number) {
+async function waitForReviewSignal(
+  store: Store,
+  timeoutMs: number,
+  signal: AbortSignal,
+  afterRevision: number,
+) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const revision = store.reviewSignalRevision();
@@ -21,7 +31,21 @@ async function waitForReviewSignal(store, timeoutMs: number, signal: AbortSignal
   return Math.max(afterRevision, store.reviewSignalRevision());
 }
 
-export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
+export async function runDaemon({
+  c,
+  store,
+  tracker,
+  gh,
+  worker,
+  memory,
+}: {
+  c: Config;
+  store: Store;
+  tracker: IssueTracker;
+  gh: PullRequests & { init(): Promise<void> };
+  worker: Worker & { preflight(): Promise<void> };
+  memory: Memory & { close(): void };
+}) {
   const lock = new DatabaseSync(join(c.stateDir, "daemon-lock.sqlite"));
   try {
     lock.exec("BEGIN EXCLUSIVE");
@@ -30,21 +54,46 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
     throw Error("Another daemon or polling cycle owns this state directory", { cause: error });
   }
   const controller = new AbortController();
-  const originalConsole = Object.fromEntries(["log", "info", "warn", "error", "debug"].map((level) => [level, console[level]]));
-  for (const level of Object.keys(originalConsole)) {
+  const consoleLevels = ["log", "info", "warn", "error", "debug"] as const;
+  const originalConsole: Pick<Console, (typeof consoleLevels)[number]> = {
+    log: console.log,
+    info: console.info,
+    warn: console.warn,
+    error: console.error,
+    debug: console.debug,
+  };
+  for (const level of consoleLevels) {
+    const original = originalConsole[level];
     console[level] = (...values) => {
-      const line = values.map((value) => {
-        if (value instanceof Error) return value.stack ?? value.message;
-        if (typeof value === "string") return value;
-        try { return JSON.stringify(value); }
-        catch { return String(value); }
-      }).join(" ");
-      try { store.appendWorkerOutput(new Date().toISOString() + " " + level.toUpperCase() + " " + line + "\n"); }
-      catch { /* Keep console output available if the local journal is unavailable. */ }
-      originalConsole[level].apply(console, values);
+      const line = values
+        .map((value) => {
+          if (value instanceof Error) return value.stack ?? value.message;
+          if (typeof value === "string") return value;
+          try {
+            return JSON.stringify(value);
+          } catch {
+            return String(value);
+          }
+        })
+        .join(" ");
+      try {
+        store.appendWorkerOutput(
+          new Date().toISOString() + " " + level.toUpperCase() + " " + line + "\n",
+        );
+      } catch {
+        /* Keep console output available if the local journal is unavailable. */
+      }
+      original.apply(console, values);
     };
   }
-  const state = {
+  const state: {
+    pid: number;
+    startedAt: number;
+    status: string;
+    lastPoll: number | null;
+    error: string | null;
+    retryAt: number | null;
+  } = {
     pid: process.pid,
     startedAt: Date.now(),
     status: "starting",
@@ -52,10 +101,10 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
     error: null,
     retryAt: null,
   };
-  let engine,
-    attempts = 0,
+  let engine: Engine | undefined;
+  let attempts = 0,
     reviewRevision = store.reviewSignalRevision(),
-    deadline;
+    deadline: ReturnType<typeof setTimeout> | undefined;
   const heartbeat = () =>
     store.heartbeat({
       ...state,
@@ -63,7 +112,11 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
       queued: [...(engine?.queue.keys() ?? [])],
       checks: worker.checkCapacity,
     });
-  console.info("Master orchestrator started", { pid: state.pid, tenant: c.tenant, tracker: c.tracker.type });
+  console.info("Master orchestrator started", {
+    pid: state.pid,
+    tenant: c.tenant,
+    tracker: c.tracker.type,
+  });
   const stop = () => {
     if (controller.signal.aborted) return;
     state.status = "stopping";
@@ -114,7 +167,7 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
         if (controller.signal.aborted) break;
         const operatorAction = needsOperatorAction(error);
         state.status = operatorAction ? "needs-attention" : "retrying";
-        state.error = error.message;
+        state.error = error instanceof Error ? error.message : String(error);
         wait = operatorAction ? 60_000 : Math.min(300000, retryDelayMs(++attempts));
         console.error(state.error);
       }
@@ -123,7 +176,7 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
       try {
         reviewRevision = await waitForReviewSignal(store, wait, controller.signal, reviewRevision);
       } catch (error) {
-        if (error.name !== "AbortError") throw error;
+        if (!(error instanceof Error && error.name === "AbortError")) throw error;
       }
     }
     engine?.stopScheduling();
@@ -134,7 +187,7 @@ export async function runDaemon({ c, store, tracker, gh, worker, memory }) {
     clearTimeout(deadline);
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
-    for (const [level, output] of Object.entries(originalConsole)) console[level] = output;
+    for (const level of consoleLevels) console[level] = originalConsole[level];
     state.status = "stopped";
     state.retryAt = null;
     try {

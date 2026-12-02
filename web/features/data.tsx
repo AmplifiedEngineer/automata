@@ -3,7 +3,11 @@ import { ResultAsync } from "neverthrow";
 import { z } from "zod";
 import { pollIntervalMs } from "./model";
 
-async function get<T>(path: string, schema: z.ZodType<T>, signal: AbortSignal): Promise<T> {
+async function get<TSchema extends z.ZodType>(
+  path: string,
+  schema: TSchema,
+  signal: AbortSignal,
+): Promise<z.infer<TSchema>> {
   const request = fetch(path, { signal }).then(async (response) => {
     if (!response.ok) throw Error("Dashboard data unavailable");
     return schema.parse(await response.json());
@@ -19,8 +23,8 @@ async function get<T>(path: string, schema: z.ZodType<T>, signal: AbortSignal): 
   );
 }
 
-export function usePoll<T>(path: string, schema: z.ZodType<T>) {
-  const query = useQuery({
+export function usePoll<TSchema extends z.ZodType>(path: string, schema: TSchema) {
+  const query = useQuery<z.infer<TSchema>, Error>({
     queryKey: [path],
     queryFn: ({ signal }) => get(path, schema, signal),
     enabled: Boolean(path),

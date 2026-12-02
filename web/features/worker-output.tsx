@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Maximize2, Minimize2, X } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { usePoll } from "./data";
 import { clock } from "./model";
@@ -13,6 +13,7 @@ const workerOutput = z.object({
 
 export function WorkerOutput({ onClose }: { onClose: () => void }) {
   const { data, error } = usePoll("/api/worker-output", workerOutput);
+  const [expanded, setExpanded] = useState(false);
   const output = useRef<HTMLPreElement>(null);
   const dialog = useRef<HTMLElement>(null);
   const close = useRef(onClose);
@@ -79,7 +80,7 @@ export function WorkerOutput({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex h-dvh w-screen items-center justify-center bg-black/40 p-0 backdrop-blur-sm sm:p-4"
+      className={`fixed inset-0 z-[60] flex h-dvh w-screen items-center justify-center bg-black/40 backdrop-blur-sm ${expanded ? "p-0" : "p-0 sm:p-4"}`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -89,7 +90,7 @@ export function WorkerOutput({ onClose }: { onClose: () => void }) {
         role="dialog"
         aria-modal="true"
         aria-label="Master worker output"
-        className="flex h-dvh w-full max-w-none flex-col overflow-hidden border bg-card text-card-foreground shadow-2xl sm:h-[90dvh] sm:w-[90vw] sm:rounded-lg"
+        className={`flex max-w-none flex-col overflow-hidden border bg-card text-card-foreground shadow-2xl ${expanded ? "h-full w-full" : "h-dvh w-full sm:h-[90dvh] sm:w-[90vw] sm:rounded-lg"}`}
       >
         <header className="flex items-center justify-between border-b bg-muted/50 px-4 py-3 font-mono text-sm">
           <div>
@@ -100,15 +101,27 @@ export function WorkerOutput({ onClose }: { onClose: () => void }) {
                 : (error ?? "Connecting…")}
             </p>
           </div>
-          <Button
-            variant="outline"
-            size="icon-sm"
-            aria-label="Close worker output"
-            className="text-foreground"
-            onClick={onClose}
-          >
-            <X />
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="icon-sm"
+              aria-label={expanded ? "Restore worker output size" : "Expand worker output"}
+              aria-pressed={expanded}
+              className="text-foreground"
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {expanded ? <Minimize2 /> : <Maximize2 />}
+            </Button>
+            <Button
+              variant="outline"
+              size="icon-sm"
+              aria-label="Close worker output"
+              className="text-foreground"
+              onClick={onClose}
+            >
+              <X />
+            </Button>
+          </div>
         </header>
         <p className="sr-only" role="status" aria-live="polite">
           {data?.updated

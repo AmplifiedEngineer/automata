@@ -1,6 +1,5 @@
 import { message } from "../journal/message-schema.ts";
 import { Database as DatabaseSync } from "bun:sqlite";
-import type { AddressInfo } from "node:net";
 import { controlWorkstream } from "../../application/control.ts";
 import { controlCommand, question as askRequest } from "./message-schema.ts";
 import { createServer } from "node:http";
@@ -13,6 +12,10 @@ import { z } from "zod";
 import { STALE_MS } from "./daemon.ts";
 import { planMarkdown } from "../../domain/plan-markdown.ts";
 import { readSetupConfiguration, updateSetupConfiguration } from "./setup-wizard.ts";
+import type { Store } from "../journal/sqlite-journal.ts";
+import type { Config } from "../configuration/schema.ts";
+import type { WorkstreamState } from "../../domain/model.ts";
+import type { ControlState } from "../../domain/direction.ts";
 
 const root = fileURLToPath(new URL("../../../dist/", import.meta.url));
 const allowedFile = /^\/(?:index\.html|assets\/[\w.-]+\.(?:js|css))$/;
@@ -26,7 +29,12 @@ const layoutPreferenceCommand = z
     contentWidth: z.enum(["centered", "full"]).optional(),
   })
   .refine((value) => value.contentWidth !== undefined);
-function brief(j, config, operatorControl, runtime = { queued: [], active: [] }) {
+function brief(
+  j: WorkstreamState,
+  config: Config,
+  operatorControl: ControlState,
+  runtime: { queued: string[]; active: string[] } = { queued: [], active: [] },
+) {
   const waiting = Object.keys(j.waiting ?? {}).length;
   const workflow = config.projects[j.project]?.jiraWorkflow;
   const stage = match(j)
@@ -68,7 +76,7 @@ function brief(j, config, operatorControl, runtime = { queued: [], active: [] })
     )
     .when(
       (v) => !!v.op,
-      () => j.op.phase,
+      () => j.op?.phase ?? "queued",
     )
     .when(
       (v) => !!v.pr,
@@ -90,7 +98,9 @@ function brief(j, config, operatorControl, runtime = { queued: [], active: [] })
     stage,
     trackerStatus: j.trackerStatus ?? null,
     trackerEligible: workflow
-      ? [workflow.trigger, workflow.working, workflow.input].includes(j.trackerStatus)
+      ? j.trackerStatus !== null &&
+        j.trackerStatus !== undefined &&
+        [workflow.trigger, workflow.working, workflow.input].includes(j.trackerStatus)
       : undefined,
     checkpoint: j.op?.phase ?? null,
     assignedToMe: j.assignedToMe !== false,
@@ -104,19 +114,30 @@ function brief(j, config, operatorControl, runtime = { queued: [], active: [] })
       : null,
   };
 }
-function health(store) {
+function health(store: Store) {
   const r = store.runtime();
   if (!r) return { status: "offline", active: [], queued: [] };
   return r.status !== "stopped" && Date.now() - r.heartbeatAt > STALE_MS
     ? { ...r, status: "offline", active: [], queued: [] }
     : r;
 }
-function detail(store, j, c) {
+function detail(store: Store, j: WorkstreamState, c: Config) {
   const events = store
     .events(j.key, 80)
     .reverse()
     .map((e) => {
-      const d = JSON.parse(e.body);
+      const d = z.record(z.string(), z.unknown()).parse(JSON.parse(e.body));
+      const detailsByKind: Record<string, unknown> = {
+        error: d.message,
+        blocked: d.message,
+        repair: d.failure,
+        question: d.body,
+        answer: d.body,
+        "self-review": d.report,
+        plan: d.report,
+        lesson: d.observation,
+        command: d.command,
+      };
       return {
         id: e.id,
         at: e.at.replace(" ", "T") + "Z",
@@ -126,20 +147,7 @@ function detail(store, j, c) {
         stdout: e.kind === "command" ? (d.stdout ?? "") : null,
         stderr: e.kind === "command" ? (d.stderr ?? "") : null,
         cwd: e.kind === "command" ? (d.cwd ?? null) : null,
-        detail:
-          {
-            error: d.message,
-            blocked: d.message,
-            repair: d.failure,
-            question: d.body,
-            answer: d.body,
-            "self-review": d.report,
-            plan: d.report,
-            lesson: d.observation,
-            command: d.command,
-          }[e.kind] ??
-          d.text ??
-          null,
+        detail: detailsByKind[e.kind] ?? d.text ?? null,
       };
     });
   const control = store.control(j.key);
@@ -173,7 +181,17 @@ function detail(store, j, c) {
   };
 }
 export async function openDashboard(
-  { store, c, askTicket, configPath },
+  {
+    store,
+    c,
+    askTicket,
+    configPath,
+  }: {
+    store: Store;
+    c: Config;
+    askTicket: (ticket: string, question: string, messageId?: number) => Promise<string>;
+    configPath: string;
+  },
   port: number = c.dashboardPort,
 ) {
   let busy = false,
@@ -218,7 +236,7 @@ export async function openDashboard(
       });
   }
   const server = createServer(async (req, res) => {
-    const send = (code, data, type = "application/json") => {
+    const send = (code: number, data: unknown, type = "application/json") => {
       res.writeHead(code, {
         "content-type": type + "; charset=utf-8",
         "cache-control": "no-store",
@@ -227,14 +245,21 @@ export async function openDashboard(
         "content-security-policy":
           "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
       });
-      res.end(type === "application/json" ? JSON.stringify(data) : data);
+      const responseBody =
+        type === "application/json"
+          ? JSON.stringify(data)
+          : z.union([z.string(), z.instanceof(Uint8Array)]).parse(data);
+      res.end(responseBody);
     };
     try {
-      const host = req.headers.host,
-        p = (server.address() as AddressInfo).port;
-      if (!["127.0.0.1:" + p, "localhost:" + p].includes(host))
+      const host = req.headers.host;
+      const address = server.address();
+      if (!address || typeof address === "string")
+        return send(503, { error: "Dashboard is not listening" });
+      const p = address.port;
+      if (typeof host !== "string" || !["127.0.0.1:" + p, "localhost:" + p].includes(host))
         return send(403, { error: "Local access only" });
-      const url = new URL(req.url, "http://" + host);
+      const url = new URL(req.url ?? "/", "http://" + host);
       if (req.method === "GET" && url.pathname === "/api/overview") {
         const trackerUser = store.trackerUser();
         return send(200, {
@@ -274,7 +299,9 @@ export async function openDashboard(
           const updated = await updateSetupConfiguration(configPath, JSON.parse(body));
           return send(200, { saved: true, updated, restartRequired: true });
         } catch (error) {
-          return send(400, { error: error.message ?? "Invalid configuration" });
+          return send(400, {
+            error: error instanceof Error ? error.message : "Invalid configuration",
+          });
         }
       }
       if (req.method === "POST" && url.pathname === "/api/queue/remove") {
@@ -295,7 +322,9 @@ export async function openDashboard(
           store.removeFromQueue(key);
           return send(200, { saved: true });
         } catch (error) {
-          return send(400, { error: error.message ?? "Invalid queue removal" });
+          return send(400, {
+            error: error instanceof Error ? error.message : "Invalid queue removal",
+          });
         }
       }
       if (
@@ -341,7 +370,9 @@ export async function openDashboard(
           store.reorderQueue(input.keys);
           return send(200, { saved: true });
         } catch (error) {
-          return send(400, { error: error.message ?? "Invalid queue order" });
+          return send(400, {
+            error: error instanceof Error ? error.message : "Invalid queue order",
+          });
         }
       }
       const budgetRoute = url.pathname.match(/^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)\/budget$/);
@@ -486,7 +517,9 @@ export async function openDashboard(
             try {
               store.enqueue(j.key, m);
             } catch (e) {
-              return send(409, { error: e.message });
+              return send(409, {
+                error: e instanceof Error ? e.message : "Message could not be queued",
+              });
             }
             setImmediate(pump);
             return send(202, { token: m.token });
@@ -501,7 +534,9 @@ export async function openDashboard(
             try {
               return send(200, controlWorkstream(store, j.key, input));
             } catch (error) {
-              return send(409, { error: error.message });
+              return send(409, {
+                error: error instanceof Error ? error.message : "Workstream command failed",
+              });
             }
           }
           if (route[2] === "/lessons/correction") {
@@ -548,13 +583,14 @@ export async function openDashboard(
       const path = url.pathname === "/" ? "/index.html" : url.pathname;
       if (req.method !== "GET" || !allowedFile.test(path)) return send(404, { error: "Not found" });
       try {
-        return send(200, await readFile(join(root, path)), mime[extname(path)]);
+        const extension = z.enum([".js", ".css", ".html"]).parse(extname(path));
+        return send(200, await readFile(join(root, path)), mime[extension]);
       } catch {
         return send(404, { error: "Dashboard assets are missing. Run bun run build." });
       }
     } catch (error) {
       if (!res.headersSent) send(500, { error: "Dashboard request failed" });
-      console.error(error.message);
+      console.error(error instanceof Error ? error.message : "Unknown dashboard error");
     }
   });
   server.requestTimeout = 30000;

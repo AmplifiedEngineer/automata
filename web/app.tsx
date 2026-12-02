@@ -10,6 +10,7 @@ import { Inspector } from "./features/ticket-inspector";
 import { WorkerOutput } from "./features/worker-output";
 import { ConfigurationScreen } from "./features/configuration-screen";
 import { NotificationDetails } from "./features/notification-details";
+import { errorMessage } from "./features/error-message";
 import {
   attention,
   clock,
@@ -18,6 +19,8 @@ import {
   overview,
   title,
   type Notification,
+  type WorkItem,
+  type WorkstreamFilter,
 } from "./features/model";
 import "./style.css";
 
@@ -41,7 +44,7 @@ function App() {
       return () => media.removeEventListener("change", sync);
     }
   }, [theme]);
-  const [filter, setFilter] = useState("All"),
+  const [filter, setFilter] = useState<WorkstreamFilter>("All"),
     [search, searchFor] = useState(""),
     [selection, select] = useState<string | null>(null),
     [inspectorOpen, setInspectorOpen] = useState(false),
@@ -133,22 +136,22 @@ function App() {
       document.removeEventListener("focusin", onFocusIn);
     };
   }, [inspectorOpen]);
-  const jobs = data?.jobs ?? [],
+  const jobs: WorkItem[] = data?.jobs ?? [],
     daemon = data?.daemon ?? { active: [], queued: [], status: "connecting" };
   useEffect(() => {
     if (data) {
       setContentWidth(data.preferences.contentWidth);
     }
   }, [data?.preferences.contentWidth]);
-  const isBacklog = (j) =>
+  const isBacklog = (j: WorkItem) =>
     !done(j) &&
     !j.pr &&
     j.queuePriority == null &&
     (j.trackerEligible === undefined
       ? !!j.trackerStatus && j.trackerStatus !== data?.activeStatus
       : !j.trackerEligible);
-  const isOrdered = (j) => !done(j) && !isBacklog(j) && j.stage === "queued";
-  const isInProgress = (j) => !done(j) && !isBacklog(j) && !isOrdered(j);
+  const isOrdered = (j: WorkItem) => !done(j) && !isBacklog(j) && j.stage === "queued";
+  const isInProgress = (j: WorkItem) => !done(j) && !isBacklog(j) && !isOrdered(j);
   const list = jobs
     .filter((j) => !done(j))
     .filter((j) => {
@@ -177,7 +180,7 @@ function App() {
         key + " · " + (kind === "retry" ? "Retry started" : title(kind) + " recorded"),
       );
     } catch (e) {
-      setControlMessage(e.message);
+      setControlMessage(errorMessage(e, "Could not update workstream"));
     }
   }
   async function globalControl(mode: "running" | "paused" | "stopped") {
@@ -191,7 +194,7 @@ function App() {
       void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
       setControlMessage("All workstreams · " + (mode === "running" ? "Start" : title(mode)));
     } catch (e) {
-      setControlMessage(e.message);
+      setControlMessage(errorMessage(e, "Could not update all workstreams"));
     }
   }
   async function saveContentWidth(value: "centered" | "full") {
@@ -206,7 +209,7 @@ function App() {
       void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
       setContentWidth(value);
     } catch (error) {
-      setControlMessage(error.message);
+      setControlMessage(errorMessage(error, "Could not save layout preference"));
     }
   }
   const notifications = [
@@ -252,7 +255,7 @@ function App() {
       void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
       setControlMessage("Queue order saved");
     } catch (e) {
-      setControlMessage(e.message);
+      setControlMessage(errorMessage(e, "Could not reorder the queue"));
     }
   }
   async function promoteToQueue(key: string) {
@@ -267,7 +270,7 @@ function App() {
       void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
       setControlMessage(key + " added to To Do");
     } catch (e) {
-      setControlMessage(e.message);
+      setControlMessage(errorMessage(e, "Could not promote the ticket"));
     }
   }
   async function removeFromQueue(key: string) {
@@ -282,7 +285,7 @@ function App() {
       void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
       setControlMessage(key + " removed from To Do");
     } catch (error) {
-      setControlMessage(error.message);
+      setControlMessage(errorMessage(error, "Could not remove the ticket from To Do"));
     }
   }
   return (
@@ -354,14 +357,14 @@ function App() {
         />
         {inspectorOpen && selected && (
           <div
-            className="fixed inset-0 z-50 flex h-dvh w-screen items-center justify-center overflow-hidden overscroll-none bg-black/40 p-0 backdrop-blur-sm sm:p-4"
+            className={`fixed inset-0 z-50 flex h-dvh w-screen items-center justify-center overflow-hidden overscroll-none bg-black/40 backdrop-blur-sm ${inspectorExpanded ? "p-0" : "p-0 sm:p-4"}`}
             onMouseDown={(e) => {
               if (e.target === e.currentTarget) setInspectorOpen(false);
             }}
           >
             <section
               ref={dialogRef}
-              className={`relative ${inspectorExpanded ? "h-dvh w-screen bg-card" : "h-dvh w-full bg-background sm:h-[90dvh] sm:w-[90vw] sm:rounded-lg"} overflow-y-auto overscroll-contain border shadow-2xl`}
+              className={`relative ${inspectorExpanded ? "h-full w-full bg-card" : "h-dvh w-full bg-background sm:h-[90dvh] sm:w-[90vw] sm:rounded-lg"} overflow-y-auto overscroll-contain border shadow-2xl`}
               role="dialog"
               aria-modal="true"
               aria-label={"Ticket details: " + selected}
@@ -431,7 +434,10 @@ const queryClient = new QueryClient({
   },
 });
 
-createRoot(document.getElementById("root")).render(
+const rootElement = document.getElementById("root");
+if (!rootElement) throw new Error("Dashboard root element is missing");
+
+createRoot(rootElement).render(
   <QueryClientProvider client={queryClient}>
     <App />
   </QueryClientProvider>,

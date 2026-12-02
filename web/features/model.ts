@@ -1,8 +1,9 @@
 import { z } from "zod";
 
 export const pollIntervalMs = 1000;
-export const title = (s) => s.replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase());
-export const clock = (s: string | number | null) =>
+export const title = (s: string): string =>
+  s.replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase());
+export const clock = (s: string | number | null | undefined) =>
   s ? new Date(s).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Not available";
 export const elapsed = (ms: number) => {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -25,6 +26,7 @@ export const job = z.object({
   issueUrl: z.url({ protocol: /^https$/ }).nullish(),
   pr: z.object({ number: z.number(), url: z.url({ protocol: /^https$/ }) }).nullable(),
 });
+export type WorkItem = z.infer<typeof job>;
 export const notification = z.object({
   id: z.number(),
   key: z.string(),
@@ -56,6 +58,7 @@ export const overview = z.object({
   notifications: z.array(notification),
   jobs: z.array(job),
 });
+export type Overview = z.infer<typeof overview>;
 const operatorState = z.object({
   paused: z.boolean(),
   stopped: z.boolean(),
@@ -131,35 +134,37 @@ export const detail = job.extend({
     }),
   ),
 });
-export const attention = (j) =>
+export type TicketDetail = z.infer<typeof detail>;
+export const attention = (j: WorkItem): boolean =>
   ["waiting", "retrying", "blocked", "paused", "operator-paused", "stopped"].includes(j.stage);
-export const done = (j) => ["done", "closed"].includes(j.stage);
-function hasPullRequest(job) {
+export const done = (j: WorkItem): boolean => ["done", "closed"].includes(j.stage);
+function hasPullRequest(job: WorkItem): boolean {
   return Boolean(job.pr);
 }
-function isUnfinished(job) {
+function isUnfinished(job: WorkItem): boolean {
   return !done(job);
 }
-function allOf(...predicates) {
-  return function matchesAll(value) {
+type Predicate<T> = (value: T) => boolean;
+function allOf<T>(...predicates: Predicate<T>[]): Predicate<T> {
+  return function matchesAll(value: T) {
     return predicates.every((predicate) => predicate(value));
   };
 }
 export const isReadyForReview = allOf(hasPullRequest, isUnfinished);
-export const filterNames = ["All", "Active", "Attention", "Ready for review"];
-export function progressIndex(j) {
+export const filterNames = ["All", "Active", "Attention", "Ready for review"] as const;
+export type WorkstreamFilter = (typeof filterNames)[number];
+export function progressIndex(j: WorkItem): number {
   const phase = j.checkpoint ?? (j.stage === "review" ? "receipt" : j.stage);
-  return (
-    {
-      running: 0,
-      plan: 0,
-      approval: 0,
-      build: 1,
-      checks: 2,
-      review: 2,
-      publish: 3,
-      receipt: 3,
-      closed: 4,
-    }[phase] ?? -1
-  );
+  const phaseIndex: Record<string, number> = {
+    running: 0,
+    plan: 0,
+    approval: 0,
+    build: 1,
+    checks: 2,
+    review: 2,
+    publish: 3,
+    receipt: 3,
+    closed: 4,
+  };
+  return phaseIndex[phase] ?? -1;
 }

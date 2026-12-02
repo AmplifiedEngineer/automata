@@ -36,12 +36,13 @@ function openBrowser(url: string) {
         : ["xdg-open", [url]];
   try {
     const child = spawn(bin, args, { detached: true, stdio: "ignore" });
-    child.once("error", (error) =>
+    child.once("error", (error: Error) =>
       console.warn("Could not open browser; visit " + url + " (" + error.message + ")"),
     );
     child.unref();
   } catch (error) {
-    console.warn("Could not open browser; visit " + url + " (" + error.message + ")");
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn("Could not open browser; visit " + url + " (" + message + ")");
   }
 }
 
@@ -85,7 +86,7 @@ async function main() {
       await access(path);
       return true;
     } catch (error) {
-      if (error.code === "ENOENT") return false;
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
       throw error;
     }
   };
@@ -123,7 +124,7 @@ async function main() {
     if (
       cmd === "run" &&
       /no configuration|no such table: tenants|Run config import with a tenant definition/i.test(
-        error.message,
+        error instanceof Error ? error.message : String(error),
       )
     )
       return runSetupWizard(path);

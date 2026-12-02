@@ -13,6 +13,13 @@ import {
   trackerConfig,
 } from "../configuration/schema.ts";
 import { automataConfigDir, automataConfigPath } from "../configuration/paths.ts";
+import type { Stages } from "../../application/ports/workflow.ts";
+
+function errorCode(value: unknown): string | undefined {
+  return value instanceof Error && "code" in value && typeof value.code === "string"
+    ? value.code
+    : undefined;
+}
 
 const wizardInput = z.strictObject({
   tenant: tenantId.default("default"),
@@ -182,7 +189,7 @@ async function exists(path: string) {
     await access(path);
     return true;
   } catch (error) {
-    if (error.code === "ENOENT") return false;
+    if (errorCode(error) === "ENOENT") return false;
     throw error;
   }
 }
@@ -267,7 +274,7 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
     const boot = parse(bootstrap, raw, "bootstrap");
     const config = await configuration(path, { readCache: true });
     const [projectKey, project] = Object.entries(config.projects)[0] ?? [];
-    const provider = (stage: string) =>
+    const provider = (stage: keyof Stages) =>
       project?.stages?.[stage]?.provider ??
       config.stages?.[stage]?.provider ??
       project?.agentProvider ??
@@ -379,7 +386,7 @@ async function saveSetup(path: string, raw: unknown) {
         await writeFile(envPath, setupEnv(input.tracker), { mode: 0o600, flag: "wx" });
         envCreated = true;
       } catch (error) {
-        if (error.code !== "EEXIST") throw error;
+        if (errorCode(error) !== "EEXIST") throw error;
       }
     }
     await rename(configTemp, absolute);
@@ -514,7 +521,10 @@ export async function runSetupWizard(configPath: string) {
           setTimeout(complete, 150);
           return Response.json({ ok: true, updated });
         } catch (error) {
-          return Response.json({ error: error.message }, { status: 400 });
+          return Response.json(
+            { error: error instanceof Error ? error.message : "Setup configuration is invalid." },
+            { status: 400 },
+          );
         }
       }
       return new Response("Not found", { status: 404 });

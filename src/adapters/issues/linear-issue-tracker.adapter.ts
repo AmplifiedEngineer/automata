@@ -2,15 +2,22 @@ import { LinearClient, type LinearDocument, type WorkflowState } from "@linear/s
 import type { Config } from "../configuration/schema.ts";
 
 function linearFetch(url: string, init: RequestInit) {
-  return fetch(url, { ...init, redirect: "error", signal: init.signal ?? AbortSignal.timeout(35000) });
+  return fetch(url, {
+    ...init,
+    redirect: "error",
+    signal: init.signal ?? AbortSignal.timeout(35000),
+  });
 }
 
 export class Linear {
   readonly type = "linear";
-  namespace: string;
-  private user: string;
+  namespace = "";
+  private user = "";
 
-  constructor(private readonly config: Config, private client?: LinearClient) {}
+  constructor(
+    private readonly config: Config,
+    private client?: LinearClient,
+  ) {}
 
   private sdk() {
     if (this.client) return this.client;
@@ -32,7 +39,7 @@ export class Linear {
   async discover() {
     const client = this.sdk();
     const filter: LinearDocument.IssueFilter = {
-      assignee: { id: { eq: this.user ?? await this.currentUser() } },
+      assignee: { id: { eq: this.user ?? (await this.currentUser()) } },
       team: { key: { in: Object.keys(this.config.projects) } },
     };
     const states = new Map<string, WorkflowState>();
@@ -41,10 +48,10 @@ export class Linear {
     do {
       const page = await client.issues({ filter, after, first: 100 });
       for (const issue of page.nodes) {
-        let state = states.get(issue.stateId);
+        let state = issue.stateId ? states.get(issue.stateId) : undefined;
         if (!state) {
           state = await issue.state;
-          if (state) states.set(state.id, state);
+          if (state && issue.stateId) states.set(issue.stateId, state);
         }
         issues.push({
           id: issue.id,
@@ -52,10 +59,10 @@ export class Linear {
           project: issue.identifier.slice(0, issue.identifier.lastIndexOf("-")),
           summary: issue.title,
           url: issue.url,
-          status: state?.name,
+          status: state?.name ?? undefined,
         });
       }
-      after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined;
+      after = page.pageInfo.hasNextPage ? (page.pageInfo.endCursor ?? undefined) : undefined;
     } while (after);
     return issues;
   }
@@ -68,9 +75,13 @@ export class Linear {
     do {
       const page = await issue.comments({ after, first: 100 });
       for (const comment of page.nodes) {
-        comments.push({ id: comment.id, actor: comment.userId, body: comment.body });
+        comments.push({
+          id: comment.id,
+          ...(comment.userId ? { actor: comment.userId } : {}),
+          body: comment.body,
+        });
       }
-      after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined;
+      after = page.pageInfo.hasNextPage ? (page.pageInfo.endCursor ?? undefined) : undefined;
     } while (after);
     return {
       key,
@@ -79,8 +90,8 @@ export class Linear {
       description: issue.description ?? "",
       status: state?.name ?? null,
       url: issue.url,
-      assignee: issue.assigneeId,
-      reporter: issue.creatorId,
+      assignee: issue.assigneeId ?? undefined,
+      reporter: issue.creatorId ?? undefined,
       comments,
     };
   }

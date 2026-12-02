@@ -4,14 +4,28 @@ import { join } from "node:path";
 const bullets = (items: string[] | undefined) =>
   items?.length ? items.map((item) => `- ${item}`).join("\n") : "- None identified.";
 
-export function planMarkdown(key: string, plan: Plan, status: "draft" | "approved" | "done" = "draft") {
+export function planMarkdown(
+  key: string,
+  plan: Plan,
+  status: "draft" | "approved" | "done" = "draft",
+) {
   const criteria = (plan.acceptanceCriteria ?? []).map((item) => {
-    const evidence = item.checkIds.length ? item.checkIds.join(", ") : `Manual: ${item.manual || "reviewer verification required"}`;
+    const evidence = item.checkIds.length
+      ? item.checkIds.join(", ")
+      : `Manual: ${item.manual || "reviewer verification required"}`;
     return `- **${item.id}** ${item.criterion}  \n  Evidence: ${evidence}`;
   });
-  const decisions = (plan.decisions ?? []).map((item) => `- **${item.decision}**: ${item.rationale}${item.evidence ? `  \n  Evidence: ${item.evidence}` : ""}`);
-  const components = (plan.components ?? []).map((item) => `| ${item.component} | ${item.change} | ${item.contractImpact || "None"} |`);
-  const questions = (plan.questions ?? []).map((item) => `- **${item.question}**\n  - Options: ${item.options.join("; ") || "Not identified"}\n  - Recommendation: ${item.recommendation || "None"}`);
+  const decisions = (plan.decisions ?? []).map(
+    (item) =>
+      `- **${item.decision}**: ${item.rationale}${item.evidence ? `  \n  Evidence: ${item.evidence}` : ""}`,
+  );
+  const components = (plan.components ?? []).map(
+    (item) => `| ${item.component} | ${item.change} | ${item.contractImpact || "None"} |`,
+  );
+  const questions = (plan.questions ?? []).map(
+    (item) =>
+      `- **${item.question}**\n  - Options: ${item.options.join("; ") || "Not identified"}\n  - Recommendation: ${item.recommendation || "None"}`,
+  );
   const sections = [
     `# ${key} implementation plan\n\nStatus: ${status}`,
     `## Objective\n${plan.objective || plan.report}`,
@@ -29,7 +43,8 @@ export function planMarkdown(key: string, plan: Plan, status: "draft" | "approve
     `## Plan report\n${plan.report}`,
   ];
   if (plan.sources?.length) sections.push(`## Sources\n${bullets(plan.sources)}`);
-  if (plan.optimisations?.length) sections.push(`## Optional optimisations\n${bullets(plan.optimisations)}`);
+  if (plan.optimisations?.length)
+    sections.push(`## Optional optimisations\n${bullets(plan.optimisations)}`);
   return sections.join("\n\n");
 }
 

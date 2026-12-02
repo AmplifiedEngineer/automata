@@ -5,16 +5,20 @@ import { fileURLToPath } from "node:url";
 import { mkdir, readFile, writeFile, rm, access, rename } from "node:fs/promises";
 import { command } from "../runtime/process.ts";
 import { automataConfigPath } from "../configuration/paths.ts";
+import { z } from "zod";
 
 const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));
-const modes = [
+type ServiceRole = "worker" | "dashboard";
+type ServiceAction = "install" | "start" | "stop" | "restart" | "status" | "uninstall";
+const serviceAction = z.enum(["install", "start", "stop", "restart", "status", "uninstall"]);
+const modes: Array<[ServiceRole, string[]]> = [
   ["worker", ["run", "--worker-only"]],
   ["dashboard", ["web"]],
 ];
-const name = (role) => "io.amplifiedengineer.workbench." + role;
-const xml = (s) =>
+const name = (role: ServiceRole): string => "io.amplifiedengineer.workbench." + role;
+const xml = (s: string): string =>
   String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-const unit = (s) =>
+const unit = (s: string): string =>
   '"' +
   String(s)
     .replaceAll("\\", "\\\\")
@@ -32,9 +36,23 @@ export function definitions({
   path,
   liamConfig,
   tenant = "default",
+}: {
+  platform: NodeJS.Platform;
+  exe: string;
+  cwd: string;
+  config: string;
+  envFile: string;
+  home: string;
+  path?: string;
+  liamConfig?: string;
+  tenant?: string;
 }) {
-  const entries = Object.entries({ PATH: path, AE_CONFIG: config, LIAM_CONFIG: liamConfig }).filter(
-    ([, v]) => v,
+  const entries = Object.entries({
+    PATH: path,
+    AE_CONFIG: config,
+    LIAM_CONFIG: liamConfig,
+  }).flatMap(([key, value]): Array<[string, string]> =>
+    typeof value === "string" && value.length > 0 ? [[key, value]] : [],
   );
   return modes.map(([role, modeArgs]) => {
     const label = name(role) + (tenant === "default" ? "" : "." + tenant),
@@ -90,9 +108,8 @@ export function definitions({
     };
   });
 }
-export async function service(action) {
-  if (!["install", "start", "stop", "restart", "status", "uninstall"].includes(action))
-    throw Error("Use service install, start, stop, restart, status or uninstall");
+export async function service(input: unknown): Promise<void> {
+  const action: ServiceAction = serviceAction.parse(input);
   const mac = process.platform === "darwin";
   if (!mac && process.platform !== "linux")
     throw Error("Supported supervisors are launchd and systemd user services");
@@ -111,8 +128,8 @@ export async function service(action) {
     path: process.env.PATH,
     liamConfig: process.env.LIAM_CONFIG,
   });
-  const domain = "gui/" + process.getuid();
-  const ctl = (args, allow = [0]) =>
+  const domain = "gui/" + (process.getuid?.() ?? 0);
+  const ctl = (args: string[], allow: number[] = [0]) =>
     command(mac ? "launchctl" : "systemctl", mac ? args : ["--user", ...args], { allow });
   if (action === "install") {
     await Promise.all([

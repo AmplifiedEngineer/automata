@@ -1,5 +1,7 @@
 import type { Config } from "../configuration/schema.ts";
 import { Jira } from "./jira-cli.adapter.ts";
+import type { DiscoveredIssue, TrackerIssue } from "../../application/ports/issue-tracker.ts";
+import { issue as issueSchema, parse } from "./issue-tracker.schema.ts";
 
 import { JiraRest } from "./jira-rest.adapter.ts";
 
@@ -12,12 +14,12 @@ export class JiraTracker {
     this.cli = new Jira(c);
     const accessToken = process.env.JIRA_OAUTH_ACCESS_TOKEN?.trim();
     this.api = accessToken ? new JiraRest(c, accessToken) : this.cli;
-    this.namespace = c.jiraUrl;
+    this.namespace = c.jiraUrl ?? "";
   }
   async currentUser() {
     return this.api.whoami();
   }
-  async discover() {
+  async discover(): Promise<DiscoveredIssue[]> {
     return (await this.api.discover()).map((i) => ({
       id: i.id,
       key: i.key,
@@ -27,16 +29,32 @@ export class JiraTracker {
       status: i.fields.status.name,
     }));
   }
-  async transition(key: string, status: string, expected: { assignee: string; source: string }) {
+  async transition(
+    key: string,
+    status: string,
+    expected: { assignee: string; source: string },
+  ): Promise<void> {
     await this.cli.transition(key, status, expected);
   }
-  url(key) {
+  url(key: string): string {
     return this.namespace + "/browse/" + key;
   }
-  async issue(key) {
-    return { ...(await this.api.issue(key)), url: this.url(key) };
+  async issue(key: string): Promise<TrackerIssue> {
+    const parsed = parse(
+      issueSchema,
+      { ...(await this.api.issue(key)), url: this.url(key) },
+      "Jira issue",
+    );
+    return {
+      ...parsed,
+      comments: parsed.comments.map(({ id, body, actor }) => ({
+        id,
+        body,
+        ...(actor ? { actor } : {}),
+      })),
+    };
   }
-  async post(key, body) {
+  async post(key: string, body: string): Promise<unknown> {
     return this.api.post(key, body);
   }
 }

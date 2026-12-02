@@ -19,6 +19,10 @@ export interface IssueTracker {
   currentUser(): Promise<string>;
   discover(): Promise<DiscoveredIssue[]>;
   issue(key: string): Promise<TrackerIssue>;
-  transition?(key: string, status: string, expected: { assignee: string; source: string }): Promise<void>;
+  transition?(
+    key: string,
+    status: string,
+    expected: { assignee: string; source: string },
+  ): Promise<void>;
   post(key: string, body: string): Promise<{ id: string | number }>;
 }

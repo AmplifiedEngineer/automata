@@ -9,7 +9,7 @@
     "jsx": "react-jsx",
     "types": ["node", "vite/client"],
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
-    "strict": false
+    "strict": true
   },
   "include": ["src/**/*.ts", "web/**/*.tsx", "vite.config.ts"]
 }

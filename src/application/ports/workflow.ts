@@ -11,12 +11,24 @@ import type {
   PullDiscussion,
 } from "../../domain/model.ts";
 export interface Journal extends CommandJournal {
-  startRun(ticket: string, stage: string, provider: string, manifest?: unknown, budgetMs?: number): number;
+  startRun(
+    ticket: string,
+    stage: string,
+    provider: string,
+    manifest?: unknown,
+    budgetMs?: number,
+  ): number;
   endRun(id: number, outcome: string, output?: unknown): void;
   runs(ticket: string): unknown[];
-  overlapping(repo: string, base: string, except: string): Array<{ key: string; phase: string; paths: string[] }>;
+  overlapping(
+    repo: string,
+    base: string,
+    except: string,
+  ): Array<{ key: string; phase: string; paths: string[] }>;
   recordOutcome(ticket: string, kind: "lesson" | "correction", data: unknown): void;
-  latestLesson(ticket: string): { id: number; observation?: string; correction?: string; status?: string } | null;
+  latestLesson(
+    ticket: string,
+  ): { id: number; observation?: string; correction?: string; status?: string } | null;
   recordChangedPaths(ticket: string, paths: string[]): void;
   conversation(ticket: string, limit?: number): unknown[];
   rememberTurn(ticket: string, question: string, answer: string): void;
@@ -27,7 +39,10 @@ export interface Journal extends CommandJournal {
     key: string,
     limit?: number,
   ): Array<{ id: number; kind: string; at: string; body: string }>;
-  memoryEvents(repo: string, limit?: number): Array<{ id: number; key: string; kind: string; at: string; body: string }>;
+  memoryEvents(
+    repo: string,
+    limit?: number,
+  ): Array<{ id: number; key: string; kind: string; at: string; body: string }>;
 }
 export interface PullRequests {
   login: string;
@@ -37,7 +52,7 @@ export interface PullRequests {
   failedChecks(job: WorkstreamState, head: string): Promise<Array<{ name: string }>>;
   open(job: WorkstreamState, title: string, body: string): Promise<number>;
   ready(job: WorkstreamState, reviewers: string[]): Promise<void>;
-  reply(job: WorkstreamState, channel: string, body: string): Promise<any>;
+  reply(job: WorkstreamState, channel: string, body: string): Promise<unknown>;
 }
 export type Stages = {
   plan: Plan;
@@ -52,8 +67,12 @@ export interface CodingProvider {
     stage: keyof Stages;
     cwd: string;
     tmp: string;
-    prompt: string;systemPrompt?:string;skillsRoot?:string;
-    schema: object;images?:string[];attachmentDir?:string;
+    prompt: string;
+    systemPrompt?: string;
+    skillsRoot?: string;
+    schema: object;
+    images?: string[];
+    attachmentDir?: string;
     timeout?: number;
     allowedCommands?: string[];
   }): Promise<unknown>;
@@ -68,7 +87,7 @@ export interface Workspace {
     data: Record<string, unknown>,
   ): Promise<Stages[S]>;
   prose(kind: string, dir: string, evidence: unknown, known?: string[]): Promise<string>;
-  remote(job: WorkstreamState, ref: string): Promise<string | null>;
+  remote(job: Pick<WorkstreamState, "repo">, ref: string): Promise<string | null>;
   checkout(job: WorkstreamState, candidate?: string): Promise<Checkout>;
   release(work: Checkout): Promise<void>;
   planFile(job: WorkstreamState, plan: Plan, authority: string): Promise<string>;

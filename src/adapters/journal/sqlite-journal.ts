@@ -4,6 +4,8 @@ import { z } from "zod";
 import { key as ticketKey, repo as repository } from "../configuration/schema.ts";
 import type { WorkstreamState } from "../../domain/model.ts";
 import type { OperatorCommand, ControlState } from "../../domain/direction.ts";
+import type { IssueTracker } from "../../application/ports/issue-tracker.ts";
+import type { Config } from "../configuration/schema.ts";
 type JournalEvent = { id: number; at: string; body: string; kind: string };
 import { Database as DatabaseSync } from "bun:sqlite";
 import { join } from "node:path";
@@ -89,7 +91,7 @@ function restore(body: unknown): WorkstreamState {
 export class Store {
   db: DatabaseSync;
   memoryOrigin: string;
-  constructor(dir) {
+  constructor(dir: string) {
     this.db = new DatabaseSync(join(dir, "harness.sqlite"));
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS tracker_binding (id INTEGER PRIMARY KEY CHECK(id=1), identity TEXT NOT NULL);
@@ -119,7 +121,7 @@ export class Store {
     const runColumns = this.db
       .prepare("PRAGMA table_info(agent_runs)")
       .all()
-      .map((c) => c.name);
+      .map((c) => z.string().parse(c.name));
     if (!runColumns.includes("manifest"))
       this.db.exec("ALTER TABLE agent_runs ADD COLUMN manifest TEXT");
     if (!runColumns.includes("budget_ms"))
@@ -127,9 +129,10 @@ export class Store {
     if (!runColumns.includes("output"))
       this.db.exec("ALTER TABLE agent_runs ADD COLUMN output TEXT");
     this.db.prepare("INSERT OR IGNORE INTO liam_export VALUES (1,?,0)").run(randomUUID());
-    this.memoryOrigin = String(this.db.prepare("SELECT origin FROM liam_export").get().origin);
+    const originRow = this.db.prepare("SELECT origin FROM liam_export").get();
+    this.memoryOrigin = z.string().parse(originRow?.origin);
   }
-  bindTracker(tracker, c, operator?: string) {
+  bindTracker(tracker: IssueTracker, c: Config, operator?: string) {
     const identity = JSON.stringify([tracker.type, tracker.namespace]);
     const previous = this.db.prepare("SELECT identity FROM tracker_binding").get();
     if (
@@ -139,9 +142,8 @@ export class Store {
     )
       throw Error("Use a separate stateDir for this tracker; existing work belongs to Jira");
     this.db.prepare("INSERT OR IGNORE INTO tracker_binding VALUES(1,?)").run(identity);
-    const binding = JSON.parse(
-      String(this.db.prepare("SELECT identity FROM tracker_binding").get().identity),
-    );
+    const bindingRow = this.db.prepare("SELECT identity FROM tracker_binding").get();
+    const binding = z.array(z.string()).parse(JSON.parse(z.string().parse(bindingRow?.identity)));
     if (JSON.stringify(binding.slice(0, 2)) !== identity)
       throw Error("Use a separate stateDir for this tracker");
     if (operator)
@@ -355,11 +357,14 @@ export class Store {
       .all(ticket, questionId ?? 0, revision);
   }
   nextQuestion() {
-    return this.db
+    const row = this.db
       .prepare(
         "SELECT id,ticket,text FROM inbox WHERE kind='ask' AND status IN ('queued','processing') ORDER BY id LIMIT 1",
       )
       .get();
+    return row
+      ? z.strictObject({ id: z.number().int(), ticket: z.string(), text: z.string() }).parse(row)
+      : undefined;
   }
   finishQuestion(id: number, answer: string, ok: boolean) {
     this.db
@@ -477,7 +482,7 @@ export class Store {
         };
       });
   }
-  heartbeat(state) {
+  heartbeat(state: { pid: number; startedAt: number; status: string; [key: string]: unknown }) {
     this.db
       .prepare("INSERT OR REPLACE INTO runtime VALUES (1,?)")
       .run(JSON.stringify({ ...state, heartbeatAt: Date.now() }));
@@ -503,13 +508,15 @@ export class Store {
     const row = this.db.prepare("SELECT body FROM jobs WHERE key=?").get(key);
     return row ? restore(row.body) : null;
   }
-  latestEvents(key, kind, n = 1) {
+  latestEvents(key: string, kind: string, n = 1) {
     return this.db
       .prepare("SELECT id,at,kind,body FROM events WHERE key=? AND kind=? ORDER BY id DESC LIMIT ?")
       .all(key, kind, n);
   }
-  memoryWatermark() {
-    return this.db.prepare("SELECT coalesce(max(id),0) AS n FROM events").get().n;
+  memoryWatermark(): number {
+    return z
+      .number()
+      .parse(this.db.prepare("SELECT coalesce(max(id),0) AS n FROM events").get()?.n);
   }
   reviewSignalRevision() {
     return Number(
@@ -517,10 +524,10 @@ export class Store {
         .prepare(
           "SELECT coalesce(max(id),0) AS revision FROM events WHERE kind IN ('dashboard-review','ticket-comment-approval')",
         )
-        .get().revision,
+        .get()?.revision,
     );
   }
-  unexported(ceiling) {
+  unexported(ceiling: number) {
     return this.db
       .prepare(`SELECT id,key,repo,kind,body,at FROM events
       WHERE id > (SELECT last_id FROM liam_export) AND id <= ?
@@ -528,7 +535,7 @@ export class Store {
       ORDER BY id LIMIT 32`)
       .all(ceiling);
   }
-  markExported(id) {
+  markExported(id: number) {
     this.db.prepare("UPDATE liam_export SET last_id=max(last_id,?)").run(id);
   }
   jobs(): WorkstreamState[] {
@@ -542,7 +549,7 @@ export class Store {
             (b.queuePriority ?? Number.MAX_SAFE_INTEGER) || a.key.localeCompare(b.key),
       );
   }
-  save(job, kind, data = {}) {
+  save(job: WorkstreamState, kind: string, data: unknown = {}) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare("INSERT OR REPLACE INTO jobs VALUES (?,?)").run(job.key, JSON.stringify(job));
@@ -562,18 +569,32 @@ export class Store {
       .run(ticket, job?.repo ?? "", "command", JSON.stringify(detail));
   }
   events(key: string, n = 60): JournalEvent[] {
-    return this.db
+    const rows: unknown = this.db
       .prepare("SELECT id,at,kind,body FROM events WHERE key=? ORDER BY id DESC LIMIT ?")
-      .all(key, n)
-      .reverse() as unknown as JournalEvent[];
+      .all(key, n);
+    return z
+      .array(z.object({ id: z.number(), at: z.string(), body: z.string(), kind: z.string() }))
+      .parse(rows)
+      .reverse();
   }
   memoryEvents(repo: string, n = 200) {
-    return this.db
+    const rows: unknown = this.db
       .prepare(
         "SELECT id,key,kind,at,body FROM events WHERE lower(repo)=lower(?) AND kind IN ('plan','repair','question','answer','lesson','completed-change','self-review','correction') ORDER BY id DESC LIMIT ?",
       )
-      .all(repo, n)
-      .reverse() as Array<{ id: number; key: string; kind: string; at: string; body: string }>;
+      .all(repo, n);
+    return z
+      .array(
+        z.object({
+          id: z.number(),
+          key: z.string(),
+          kind: z.string(),
+          at: z.string(),
+          body: z.string(),
+        }),
+      )
+      .parse(rows)
+      .reverse();
   }
   close() {
     this.db.close();

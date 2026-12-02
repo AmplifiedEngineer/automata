@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Textarea } from "../components/ui/textarea";
+import { errorMessage } from "./error-message";
 
 export function Composer({ ticket, closed }: { ticket: string; closed: boolean }) {
   const queryClient = useQueryClient();
@@ -26,7 +27,7 @@ export function Composer({ ticket, closed }: { ticket: string; closed: boolean }
     change();
     setFiles(all);
   }
-  async function send(e) {
+  async function send(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
     const command = text.trim().match(/^\/(start|pause|resume|stop|retry)$/)?.[1] ?? kind;
@@ -75,7 +76,7 @@ export function Composer({ ticket, closed }: { ticket: string; closed: boolean }
               : "Direction recorded.",
       );
     } catch (err) {
-      setFeedback(err.message);
+      setFeedback(errorMessage(err, "Could not send the message."));
     } finally {
       setBusy(false);
     }

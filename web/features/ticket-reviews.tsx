@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Textarea } from "../components/ui/textarea";
+import { errorMessage } from "./error-message";
 
 export function PlanReview({
   ticket,
@@ -54,7 +55,7 @@ export function PlanReview({
       setReviewSaved(true);
       setComment("");
     } catch (error) {
-      setStatus(error.message);
+      setStatus(errorMessage(error, "Plan review could not be saved."));
     } finally {
       setBusy(false);
     }
@@ -176,7 +177,7 @@ export function TicketCommentApproval({
           : "Comment rejected. The worker will not post it.",
       );
     } catch (error) {
-      setStatus(error.message);
+      setStatus(errorMessage(error, "Could not save the comment decision."));
     } finally {
       setBusy(false);
     }

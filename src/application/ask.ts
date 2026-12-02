@@ -4,13 +4,15 @@ export async function ask(
   { c, store, memory, worker }: { c: Policy; store: Journal; memory: Memory; worker: Workspace },
   key: string,
   question: string,
-  messageId?:number,
+  messageId?: number,
 ) {
   const job = store.job(key);
-  const repo = job?.repo ?? Object.values(c.projects).find((p) => p.repo === key)?.repo;
-  if (!repo) throw Error("Unknown ticket or configured repository");
+  const configuredProject = Object.entries(c.projects).find(([, project]) => project.repo === key);
+  const repo = job?.repo ?? configuredProject?.[1].repo;
+  const projectKey = job?.project ?? configuredProject?.[0];
+  if (!repo || !projectKey) throw Error("Unknown ticket or configured repository");
   return worker.withProject(
-    job?.project ?? Object.keys(c.projects).find((k) => c.projects[k].repo === repo),
+    projectKey,
     async () => {
       await worker.validate();
       return worker.withReadDirectory(async (dir) => {
@@ -33,7 +35,7 @@ export async function ask(
           sources: result.sources,
           question,
         });
-        if(messageId===undefined)store.rememberTurn(key, question, answer);
+        if (messageId === undefined) store.rememberTurn(key, question, answer);
         return answer;
       });
     },

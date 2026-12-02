@@ -5,12 +5,19 @@ export class Semaphore {
 
   constructor(limit: number) {
     this.limit = limit;
-    if (!Number.isInteger(limit) || limit < 1) throw Error("Semaphore limit must be a positive integer");
+    if (!Number.isInteger(limit) || limit < 1)
+      throw Error("Semaphore limit must be a positive integer");
   }
 
-  get activeCount() { return this.active; }
-  get waitingCount() { return this.waiters.length; }
-  get capacity() { return this.limit; }
+  get activeCount() {
+    return this.active;
+  }
+  get waitingCount() {
+    return this.waiters.length;
+  }
+  get capacity() {
+    return this.limit;
+  }
 
   private acquire(): Promise<() => void> {
     if (this.active < this.limit) {
@@ -33,7 +40,10 @@ export class Semaphore {
 
   async run<T>(task: () => Promise<T>): Promise<T> {
     const release = await this.acquire();
-    try { return await task(); }
-    finally { release(); }
+    try {
+      return await task();
+    } finally {
+      release();
+    }
   }
 }

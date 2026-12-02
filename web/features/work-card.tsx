@@ -11,7 +11,19 @@ import {
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { attention, progressIndex, title } from "./model";
+import type { WorkItem } from "./model";
 import { Badge } from "./status-badge";
+
+type WorkCardItem = WorkItem & { inQueue?: boolean; inBacklog?: boolean };
+type WorkCardProps = {
+  item: WorkCardItem;
+  selected: boolean;
+  onSelect: () => void;
+  onControl: (kind: "start" | "retry" | "pause" | "stop") => void | Promise<void>;
+  onMove: (direction: number) => void | Promise<void>;
+  onPromote: () => void | Promise<void>;
+  onRemoveFromQueue: () => void | Promise<void>;
+};
 
 export function WorkCard({
   item,
@@ -21,7 +33,7 @@ export function WorkCard({
   onMove,
   onPromote,
   onRemoveFromQueue,
-}) {
+}: WorkCardProps) {
   const progress = progressIndex(item);
   const current = attention(item)
     ? item.checkpoint
