@@ -845,8 +845,8 @@
                   >
                 </div>
                 <div class="field">
-                  <label for="stateDir">Local state directory</label
-                  ><input id="stateDir" name="stateDir" value="./var/jira" required /><small
+                  <label for="stateDir">State directory</label
+                  ><input id="stateDir" name="stateDir" value="" required /><small
                     >Changing trackers selects a separate directory to keep their journals and
                     worktrees isolated.</small
                   >
@@ -1059,7 +1059,7 @@
               form.elements.namedItem("checkCommand").value = saved.checkCommand;
             if (!saved.tracker) {
               tracker.value = detected.recommendedTracker || "jira";
-              stateDir.value = "./var/" + tracker.value;
+              stateDir.value = saved.stateDir || "";
               if (detected.recommendedContainer)
                 form.elements.namedItem("container").value = detected.recommendedContainer;
               if (detected.recommendedProvider) {

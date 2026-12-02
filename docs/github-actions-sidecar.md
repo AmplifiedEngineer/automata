@@ -27,7 +27,8 @@ GH_CI_WORKFLOW=worker.yml
 GH_CI_REF=main
 GH_ALLOWED_TARGET_REPOSITORIES=acme/project-x
 GH_RUNNER_SIDECAR_PORT=4782
-GH_RUNNER_JOBS_DB=./var/github-runner-jobs.sqlite
+# Optional override. The default is ~/.config/ae/automata/github-runner-jobs.sqlite.
+# GH_RUNNER_JOBS_DB=/absolute/path/github-runner-jobs.sqlite
 ```
 
 Keep the private key readable only by the harness service account. The sidecar binds to loopback. Publish it via an authenticated tunnel or reverse proxy with HTTPS. It does not require a long-lived user PAT.
@@ -35,8 +36,8 @@ Keep the private key readable only by the harness service account. The sidecar b
 ## Run
 
 ```sh
-bun src/cli.ts runner serve
-bun src/cli.ts runner dispatch acme/project-x main "Implement issue PROJ-123; open a draft PR"
+bun --no-env-file src/cli.ts runner serve
+bun --no-env-file src/cli.ts runner dispatch acme/project-x main "Implement issue PROJ-123; open a draft PR"
 ```
 
 Use the returned job ID in the UI/activity record; do not print task payloads or the GitHub App token in logs. Job rows are retained for audit and one-time-claim enforcement; add retention only after the harness has persisted the result.

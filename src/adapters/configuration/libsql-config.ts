@@ -1,17 +1,39 @@
 import type { Config } from "./schema.ts";
 import { createClient } from "@libsql/client";
 import { z } from "zod";
-import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
-import { dirname, resolve, join } from "node:path";
+import { readFile, mkdir, writeFile, rename, access, rmdir } from "node:fs/promises";
+import { dirname, resolve, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { bootstrap, spec, settings, project, parse } from "./schema.ts";
+import { automataConfigDir } from "./paths.ts";
 
 const tables = [
   "CREATE TABLE IF NOT EXISTS tenants(id TEXT PRIMARY KEY, settings TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS projects(tenant_id TEXT NOT NULL REFERENCES tenants(id), key TEXT NOT NULL, settings TEXT NOT NULL, PRIMARY KEY(tenant_id,key))",
 ];
 const sql = (sql, ...args) => ({ sql, args });
+async function stateRootFor(base: string, configured: string) {
+  const root = resolve(configured);
+  if (resolve(base) !== resolve(automataConfigDir())) return root;
+  const parts = relative(base, root).split(sep);
+  if (parts[0] !== "var") return root;
+  const destination = join(base, ...(parts.length > 1 ? parts.slice(1) : ["state"]));
+  try {
+    await access(root);
+    try {
+      await access(destination);
+      throw Error(`Both legacy state path ${root} and new state path ${destination} exist.`);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    await rename(root, destination);
+    await rmdir(dirname(root)).catch(() => {});
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return destination;
+}
 function legacy(raw) {
   return parse(
     spec,
@@ -30,7 +52,7 @@ export async function configuration(
   const base = dirname(resolve(path)),
     raw = JSON.parse(await readFile(path, "utf8")),
     boot = parse(bootstrap, raw, "bootstrap");
-  const stateRoot = resolve(base, boot.stateDir),
+  const stateRoot = await stateRootFor(base, resolve(base, boot.stateDir)),
     stateDir = boot.tenant === "default" ? stateRoot : join(stateRoot, "tenants", boot.tenant);
   await mkdir(stateDir, { recursive: true, mode: 0o700 });
   const cache = join(stateDir, "dashboard-settings.json");

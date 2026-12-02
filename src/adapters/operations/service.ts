@@ -4,6 +4,7 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdir, readFile, writeFile, rm, access, rename } from "node:fs/promises";
 import { command } from "../runtime/process.ts";
+import { automataConfigPath } from "../configuration/paths.ts";
 
 const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));
 const modes = [
@@ -96,9 +97,7 @@ export async function service(action) {
   if (!mac && process.platform !== "linux")
     throw Error("Supported supervisors are launchd and systemd user services");
   const cwd = process.cwd(),
-    config = resolve(
-      process.env.AE_CONFIG ?? join(homedir(), ".config", "ae", "automata", "config.json"),
-    ),
+    config = resolve(process.env.AE_CONFIG ?? automataConfigPath()),
     envFile = resolve(process.env.AE_ENV_FILE ?? join(dirname(config), ".env"));
   const { tenant } = bootstrap.parse(JSON.parse(await readFile(config, "utf8")));
   const jobs = definitions({

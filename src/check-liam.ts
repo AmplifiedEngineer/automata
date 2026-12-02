@@ -2,8 +2,12 @@
 import { randomUUID } from "node:crypto";
 import { Liam, repoScope } from "./adapters/memory/liam.ts";
 import { configuration as config } from "./adapters/configuration/libsql-config.ts";
+import { automataConfigPath } from "./adapters/configuration/paths.ts";
+import { loadConfigurationEnvironment } from "./adapters/configuration/environment.ts";
 
-const c = await config(process.env.AE_CONFIG || "config.json");
+const path = process.env.AE_CONFIG || automataConfigPath();
+await loadConfigurationEnvironment(path);
+const c = await config(path);
 const memory = new Liam(c);
 const scope = repoScope("diagnostics/" + randomUUID());
 const text = "A diagnostic parser preserves empty input.";

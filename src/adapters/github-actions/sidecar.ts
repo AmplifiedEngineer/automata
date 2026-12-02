@@ -2,10 +2,11 @@ import { createPrivateKey, createPublicKey, createVerify, randomBytes, sign } fr
 import { Database as DatabaseSync } from "bun:sqlite";
 import { readFile, mkdir } from "node:fs/promises";
 import { mkdirSync } from "node:fs";
+import { existsSync, renameSync, rmdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { homedir } from "node:os";
 import { createServer } from "node:http";
 import { z } from "zod";
+import { automataConfigDir } from "../configuration/paths.ts";
 
 const repoSchema = z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/);
 const dispatchInput = z.strictObject({
@@ -26,6 +27,24 @@ const oidcPayload = z.object({
   run_id: z.string(),
 });
 const permissionSchema = z.record(z.string(), z.enum(["read", "write", "none"]));
+
+function jobDatabasePath() {
+  const current = join(automataConfigDir(), "github-runner-jobs.sqlite");
+  const legacyPaths = [
+    join(automataConfigDir(), "var", "github-runner-jobs.sqlite"),
+    join(automataConfigDir(), "state", "github-runner-jobs.sqlite"),
+  ];
+  const legacy = legacyPaths.find((path) => existsSync(path));
+  if (!existsSync(current) && legacy) {
+    renameSync(legacy, current);
+    for (const directory of legacyPaths.map(dirname)) {
+      try {
+        rmdirSync(directory);
+      } catch {}
+    }
+  }
+  return current;
+}
 
 type Settings = {
   appId: string;
@@ -72,8 +91,7 @@ export class GithubActionsSidecar {
   private readonly db: DatabaseSync;
   constructor(
     private readonly config: Settings = settings(),
-    dbPath = process.env.GH_RUNNER_JOBS_DB ??
-      join(homedir(), ".config", "ae", "automata", "var", "github-runner-jobs.sqlite"),
+    dbPath = process.env.GH_RUNNER_JOBS_DB ?? jobDatabasePath(),
   ) {
     mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(dbPath);
@@ -157,13 +175,10 @@ export class GithubActionsSidecar {
   }
 
   async serve() {
-    await mkdir(
-      dirname(
-        process.env.GH_RUNNER_JOBS_DB ??
-          join(homedir(), ".config", "ae", "automata", "var", "github-runner-jobs.sqlite"),
-      ),
-      { recursive: true, mode: 0o700 },
-    );
+    await mkdir(dirname(process.env.GH_RUNNER_JOBS_DB ?? jobDatabasePath()), {
+      recursive: true,
+      mode: 0o700,
+    });
     const server = createServer(async (req, res) => {
       const path = new URL(req.url ?? "/", "http://localhost").pathname;
       if (req.method === "GET" && path === "/health") {

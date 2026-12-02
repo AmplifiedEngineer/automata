@@ -35,9 +35,9 @@ For Docker, replace `podman` with `docker`. Run the login command as the account
 Set a Git author name and email. The worker builds the configured agent image in `build` mode or pulls it in `pull` mode. It also pulls each verification image through Docker or Podman when needed. Container mode uses provider API keys from `.env`. Host mode uses CLI login state. Jira uses the authenticated TWG CLI first and falls back to authenticated ACLI when TWG is unavailable or unauthenticated. Jira API credentials are not stored by the harness. For Linear, `.env` needs `LINEAR_API_KEY`. Then install and check the supervisors:
 
 ```sh
-bun src/cli.ts doctor
-bun src/cli.ts service install
-bun src/cli.ts service status
+bun --no-env-file src/cli.ts doctor
+bun --no-env-file src/cli.ts service install
+bun --no-env-file src/cli.ts service status
 ```
 
 `npm start` builds the web assets, starts the worker and dashboard together, prints the dashboard URL, and opens it in your default browser. The dashboard shows only tickets assigned to the authenticated tracker user in a kanban from queue through human review. Ticket cards show workflow progress, start/pause/stop actions and queue ordering; global controls apply to all workstreams. Selecting a card opens its checkpoint, conversation, worktree, PR and event history. Agent output shows streaming Claude text and structured results. The Worker output button opens a terminal view of the master orchestrator log, refreshed every second and capped at 200 KB. Stop preserves the checkpoint. The dashboard can display local state and accept control commands while the worker is stopped.
@@ -46,7 +46,7 @@ Open the navigation drawer for layout width, theme, drawer position and configur
 
 Oxfmt formats the code. `bun run format` formats the repository, and the pre-commit hook formats staged source files automatically. `bun install` registers the repository hook through the `prepare` script.
 
-`service install` installs and starts two per-user launchd jobs on macOS, or two systemd user units on Linux. macOS user agents run while the account is logged in. Both supervisors restart failed processes. Use `service stop`, `start`, `restart` and `uninstall` for the pair. Installation captures the current executable, working directory, PATH, `.env` file path and optional LIAM_CONFIG. Config, secrets and state default under `~/.config/ae/automata/`. Set `AE_CONFIG` and `AE_ENV_FILE` to select different files. For a foreground worker without a dashboard, use `bun src/cli.ts run --worker-only`; `bun src/cli.ts web` runs only the dashboard. Bun loads `.env` automatically. `once` runs one live polling cycle.
+`service install` installs and starts two per-user launchd jobs on macOS, or two systemd user units on Linux. macOS user agents run while the account is logged in. Both supervisors restart failed processes. Use `service stop`, `start`, `restart` and `uninstall` for the pair. Installation captures the current executable, working directory, PATH, `.env` file path and optional LIAM_CONFIG. Config, secrets, database and state default under `~/.config/ae/automata/`. Set `AE_CONFIG` and `AE_ENV_FILE` to select different files. For a foreground worker without a dashboard, use `bun --no-env-file src/cli.ts run --worker-only`; `bun --no-env-file src/cli.ts web` runs only the dashboard. The CLI loads `.env` beside its config file, with exported environment variables taking precedence. `once` runs one live polling cycle.
 
 At service startup the worker preflights the bundled skills, the configured agent runtime and its credentials, the container runtime and configured images (building or pulling the agent image, then pulling missing verification images), and the Git author identity. It does not pick up tickets while preflight is failing. Tracker identity and GitHub API access are checked before work starts; use `doctor` to check repository access and configured base branches as well.
 
@@ -76,12 +76,12 @@ The default CLI mode needs no personal Jira API token.
 ## Pause, resume and steer
 
 ```sh
-bun src/cli.ts pause CLIP-123
-bun src/cli.ts stop CLIP-123
-bun src/cli.ts start CLIP-123
-bun src/cli.ts context CLIP-123 "Mobile clients can still send an empty value."
-bun src/cli.ts request CLIP-123 "Add a regression case for those clients."
-bun src/cli.ts resume CLIP-123
+bun --no-env-file src/cli.ts pause CLIP-123
+bun --no-env-file src/cli.ts stop CLIP-123
+bun --no-env-file src/cli.ts start CLIP-123
+bun --no-env-file src/cli.ts context CLIP-123 "Mobile clients can still send an empty value."
+bun --no-env-file src/cli.ts request CLIP-123 "Add a regression case for those clients."
+bun --no-env-file src/cli.ts resume CLIP-123
 ```
 
 A pause or stop takes effect at the next safe checkpoint. An in-flight CLI call, test or remote operation can finish. Both preserve the current workstream checkpoint; Start resumes it. The dashboard also has global Start, Pause and Stop controls. Reordering queued cards changes the durable dispatch order. A verified candidate can proceed to publication without rebuilding. An interrupted implementation call is replayed from the last committed candidate in a private worktree.
@@ -160,15 +160,15 @@ The harness commits locally, archives the exact SHA and runs the configured comm
 
 For projects with package dependencies, pre-build an image with the package manager and an offline cache for the target lockfile. For a Bun project, bake Bun and its cache into the image, install from the committed `bun.lock` in frozen mode, then run build, lint and test. Pin production verification images by digest and refresh the cache when dependencies change. For a Rust project, supply Rust, the locked crate dependencies and a suitable offline Cargo configuration. Tests that require network services need a project-specific runner extension.
 
-Agent stages run in short lived containers from `support/agent-runtime/Dockerfile`. Claude runs through the Claude Code CLI with structured results and streaming output, using `CLAUDE_CODE_OAUTH_TOKEN` for subscription authentication or `ANTHROPIC_API_KEY` for API billing. Codex runs through its CLI. Credentials are passed only at runtime and are not baked into the image. Planning, review, writing and Q&A mount a private clone of the active worktree read-only. Implementation can write to its private clone. The harness applies only the resulting patch to the ticket worktree. Task files mount read-only. Containers have a read-only root, dropped Linux capabilities, no-new-privileges, process, memory and CPU limits, and no engine socket or host home mount. Agent containers need network access to provider APIs. Treat prompt injection as a risk because code running in the agent container can read the provider credential and use the container network. Set `agentExecution` to `host` to use installed CLIs and their local login state. `bun run dev` starts the harness dashboard and worker logs. `bun src/cli.ts containers` lists harness containers. Use `containers inspect ID`, `containers logs ID` and `containers stop ID` to manage a harness container.
+Agent stages run in short lived containers from `support/agent-runtime/Dockerfile`. Claude runs through the Claude Code CLI with structured results and streaming output, using `CLAUDE_CODE_OAUTH_TOKEN` for subscription authentication or `ANTHROPIC_API_KEY` for API billing. Codex runs through its CLI. Credentials are passed only at runtime and are not baked into the image. Planning, review, writing and Q&A mount a private clone of the active worktree read-only. Implementation can write to its private clone. The harness applies only the resulting patch to the ticket worktree. Task files mount read-only. Containers have a read-only root, dropped Linux capabilities, no-new-privileges, process, memory and CPU limits, and no engine socket or host home mount. Agent containers need network access to provider APIs. Treat prompt injection as a risk because code running in the agent container can read the provider credential and use the container network. Set `agentExecution` to `host` to use installed CLIs and their local login state. `bun run dev` starts the harness dashboard and worker logs. `bun --no-env-file src/cli.ts containers` lists harness containers. Use `containers inspect ID`, `containers logs ID` and `containers stop ID` to manage a harness container.
 
 ## Ask questions and inspect memory
 
 ```sh
-bun src/cli.ts status
-bun src/cli.ts history CLIP-123
-bun src/cli.ts ask CLIP-123 "Why did you choose this design, and what proved the fix?"
-bun src/cli.ts ask YOUR-ORG/YOUR-REPO "Which review mistakes keep recurring?"
+bun --no-env-file src/cli.ts status
+bun --no-env-file src/cli.ts history CLIP-123
+bun --no-env-file src/cli.ts ask CLIP-123 "Why did you choose this design, and what proved the fix?"
+bun --no-env-file src/cli.ts ask YOUR-ORG/YOUR-REPO "Which review mistakes keep recurring?"
 ```
 
 Plans, failed checks, clarifications, self-reviews and verified corrections are exported to LIAM with `remember`. Each memory identifies its source ticket and journal event. Planning recalls related experience with `recall` and supplies it to implementation. Q&A also recalls from LIAM. Repository scopes separate unrelated projects. Ticket-specific Q&A includes recent journal evidence for the current operation. The writing and engineering standards take precedence over remembered observations.
@@ -183,7 +183,7 @@ Each coding CLI invocation loads the pinned writing-style and engineering-standa
 
 ## Retry and operator recovery
 
-Transient workstream errors retry with jittered exponential backoff, capped at 15 minutes, and honour a supplied `Retry-After` value. Errors that usually need a human change (missing executables, credentials, permissions, images or invalid project routing) put that workstream in **blocked** state instead of retrying on a loop. Fix the cause, then send `/retry` in Conversation or run `bun src/cli.ts retry CLIP-123`; the saved checkpoint is retried. Unknown errors continue with backoff. Startup preflight failures show `needs-attention` and are retried periodically so a corrected local setup can recover without restarting the service.
+Transient workstream errors retry with jittered exponential backoff, capped at 15 minutes, and honour a supplied `Retry-After` value. Errors that usually need a human change (missing executables, credentials, permissions, images or invalid project routing) put that workstream in **blocked** state instead of retrying on a loop. Fix the cause, then send `/retry` in Conversation or run `bun --no-env-file src/cli.ts retry CLIP-123`; the saved checkpoint is retried. Unknown errors continue with backoff. Startup preflight failures show `needs-attention` and are retried periodically so a corrected local setup can recover without restarting the service.
 
 The dashboard shows blocked jobs, their recorded reason, daemon health, queued work and verification container use. `maxConcurrentChecks` limits simultaneous test containers independently of `maxParallelWorkstreams`; it defaults to one because each test container is capped at 4 GiB.
 
@@ -240,6 +240,6 @@ The release bundles the eight Amplified Engineer skills, their workflows, templa
 
 Configure `stages` on a tenant or project in the import JSON. Allowed stage names are `plan`, `implement`, `review`, `write` and `ask`. Each accepts a `provider` and additional trusted `instructions`. Provider precedence is project stage, tenant stage, project default, then tenant default. Instructions combine tenant and project guidance with the built-in role.
 
-Edit the stage settings and run `bun src/cli.ts config import tenant.json` while a ticket is active. The next invocation reads the committed libSQL settings. An invocation already running finishes with the role and provider it started with. With a shared registry the update applies to all workers using that tenant and project. Use Conversation to steer the requirements of an individual ticket.
+Edit the stage settings and run `bun --no-env-file src/cli.ts config import tenant.json` while a ticket is active. The next invocation reads the committed libSQL settings. An invocation already running finishes with the role and provider it started with. With a shared registry the update applies to all workers using that tenant and project. Use Conversation to steer the requirements of an individual ticket.
 
 The harness passes trusted role instructions through Codex's developer-instruction configuration or Claude Code's appended system prompt. The user prompt carries ticket context, steering, the approved plan, available evidence and recalled Liam lessons. The plan is checkpointed locally before implementation. The reviewer receives the plan, candidate and verification evidence. The daemon retains authority over publication, retries and approvals.

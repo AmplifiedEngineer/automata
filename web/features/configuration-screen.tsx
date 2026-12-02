@@ -54,7 +54,7 @@ const groups: { title: string; fields: readonly Field[] }[] = [
     fields: [
       ["tenant", "Tenant ID"],
       ["registryUrl", "Configuration database"],
-      ["stateDir", "Local state directory"],
+      ["stateDir", "State directory"],
       ["liamBinary", "Liam executable"],
       ["dashboardPort", "Dashboard port"],
     ],

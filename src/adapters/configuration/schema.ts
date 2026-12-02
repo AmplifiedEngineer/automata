@@ -1,5 +1,7 @@
 const msg = z.looseObject({ id: z.string(), body: z.string(), actor: z.string().nullish() });
 import { z } from "zod";
+import { join } from "node:path";
+import { automataConfigDir } from "./paths.ts";
 export const text = z.string().min(1);
 export const key = z.string().regex(/^[A-Z][A-Z0-9_]*-[1-9]\d*$/);
 export const projectKey = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
@@ -112,9 +114,9 @@ export const bootstrap = z.object({
         return false;
       }
     }, "Expected a file database or Turso URL")
-    .default("file:./configuration.db"),
-  stateDir: text.default("./var"),
-  skillsCheckout: text.default("./vendor/skills"),
+    .default("file:" + join(automataConfigDir(), "configuration.db")),
+  stateDir: text.default(automataConfigDir()),
+  skillsCheckout: text.default(join(automataConfigDir(), "skills")),
   container: z.enum(["docker", "podman"]).default("podman"),
   agentImage: z.string().trim().min(1).default("ghcr.io/amplifiedengineer/ae-automata-agent:1"),
   agentImageSource: z.enum(["build", "pull"]).default("pull"),

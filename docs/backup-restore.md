@@ -7,14 +7,14 @@ The local state directory is authoritative for workstream checkpoints, SQLite jo
 1. Stop both supervised processes and confirm they are stopped:
 
    ```sh
-   bun src/cli.ts service stop
-   bun src/cli.ts service status
+   bun --no-env-file src/cli.ts service stop
+   bun --no-env-file src/cli.ts service status
    ```
 
 2. From the project directory, archive the paths actually configured for `AE_CONFIG`, `AE_ENV_FILE`, `stateDir` and a file-based `registryUrl`. Keep the directory structure and permissions:
 
    ```sh
-   tar -cpf ae-automata-backup.tar config.json .env var/jira configuration.db
+   tar -cpf ae-automata-backup.tar -C "$HOME/.config/ae" automata
    tar -tf ae-automata-backup.tar
    ```
 
@@ -27,21 +27,21 @@ The local state directory is authoritative for workstream checkpoints, SQLite jo
 ## Restore
 
 1. Stop the worker and dashboard. Restore onto the same paths where possible because Git worktree metadata records absolute paths.
-2. Preserve ownership and file modes while extracting:
+2. Preserve ownership and file modes while extracting under `$HOME/.config/ae`:
 
    ```sh
-   tar -xpf ae-automata-backup.tar
+   tar -xpf ae-automata-backup.tar -C "$HOME/.config/ae"
    ```
 
 3. Check the local SQLite files before restarting. For each local database, run:
 
    ```sh
-   bun -e 'import { Database } from "bun:sqlite"; const db = new Database(process.argv[1], { readonly: true }); console.log(db.query("PRAGMA integrity_check").get()); db.close();' var/jira/harness.sqlite
-   bun -e 'import { Database } from "bun:sqlite"; const db = new Database(process.argv[1], { readonly: true }); console.log(db.query("PRAGMA integrity_check").get()); db.close();' configuration.db
+   bun -e 'import { Database } from "bun:sqlite"; const db = new Database(process.argv[1], { readonly: true }); console.log(db.query("PRAGMA integrity_check").get()); db.close();' ~/.config/ae/automata/harness.sqlite
+   bun -e 'import { Database } from "bun:sqlite"; const db = new Database(process.argv[1], { readonly: true }); console.log(db.query("PRAGMA integrity_check").get()); db.close();' ~/.config/ae/automata/configuration.db
    ```
 
    Each should report `ok`. Skip the registry check when it is hosted.
 
-4. Run `bun src/cli.ts doctor`, then start the services and confirm the dashboard shows the expected tickets, checkpoints and worktrees.
+4. Run `bun --no-env-file src/cli.ts doctor`, then start the services and confirm the dashboard shows the expected tickets, checkpoints and worktrees.
 
 Do not combine a state directory from one backup with a different bootstrap or registry snapshot. Keep a backup from before every schema-changing upgrade until the upgraded installation has run successfully.

@@ -1,7 +1,6 @@
 import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
 import { z } from "zod";
 import { configuration } from "../configuration/libsql-config.ts";
 import {
@@ -13,6 +12,7 @@ import {
   tenantId,
   trackerConfig,
 } from "../configuration/schema.ts";
+import { automataConfigDir, automataConfigPath } from "../configuration/paths.ts";
 
 const wizardInput = z.strictObject({
   tenant: tenantId.default("default"),
@@ -20,12 +20,8 @@ const wizardInput = z.strictObject({
     .string()
     .trim()
     .min(6)
-    .default("file:" + join(homedir(), ".config", "ae", "automata", "configuration.db")),
-  stateDir: z
-    .string()
-    .trim()
-    .min(1)
-    .default(join(homedir(), ".config", "ae", "automata", "var", "jira")),
+    .default("file:" + join(automataConfigDir(), "configuration.db")),
+  stateDir: z.string().trim().min(1).default(automataConfigDir()),
   liamBinary: z.string().trim().min(1).optional(),
   container: z.enum(["docker", "podman"]).default("podman"),
   agentExecution: z.enum(["container", "host"]).default("container"),
@@ -228,7 +224,7 @@ async function detectLocalTools(host = "github.com") {
 
 function setupEnv(tracker: string) {
   return [
-    "# Private credentials loaded by Bun from this file. Keep permissions restricted.",
+    "# Private credentials loaded by the CLI from this file. Keep permissions restricted.",
     ...(tracker === "jira"
       ? ["# Jira authentication is handled by TWG CLI or ACLI; no Jira API token is stored."]
       : []),
@@ -280,7 +276,7 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
     return {
       tenant: boot.tenant,
       registryUrl: boot.registryUrl,
-      stateDir: boot.stateDir,
+      stateDir: config.stateDir,
       ...(boot.liamBinary ? { liamBinary: boot.liamBinary } : {}),
       container: boot.container,
       agentExecution: boot.agentExecution,
@@ -356,8 +352,6 @@ async function saveSetup(path: string, raw: unknown) {
       ...input,
       stateDir: stateDirForTracker(input.stateDir, oldSetup.tracker, input.tracker),
     };
-  if (!existed && input.stateDir.endsWith("/var/jira") && input.tracker !== "jira")
-    input = { ...input, stateDir: stateDirForTracker(input.stateDir, "jira", input.tracker) };
   const { boot, tenant: freshTenant } = definitions(input);
   const sameTenant = oldSetup.tenant === input.tenant;
   const tenant =
@@ -455,7 +449,7 @@ export function updateSetupConfiguration(path: string, input: unknown) {
 export async function runSetupWizard(configPath: string) {
   const absolute = resolve(
     configPath === "config.json" && process.env.AE_CONFIG === undefined
-      ? join(homedir(), ".config", "ae", "automata", "config.json")
+      ? automataConfigPath()
       : configPath,
   );
   const page = await readFile(new URL("../../../web/setup.html", import.meta.url), "utf8");
@@ -492,7 +486,11 @@ export async function runSetupWizard(configPath: string) {
           },
         });
       if (request.method === "GET" && url.pathname === "/api/setup") {
-        const saved = await previousSetup(absolute);
+        const saved: SetupDefaults = {
+          registryUrl: "file:" + join(automataConfigDir(), "configuration.db"),
+          stateDir: automataConfigDir(),
+          ...(await previousSetup(absolute)),
+        };
         const detected = await detectLocalTools(String(saved.githubHost ?? "github.com"));
         return Response.json({ saved, detected }, { headers: { "cache-control": "no-store" } });
       }
