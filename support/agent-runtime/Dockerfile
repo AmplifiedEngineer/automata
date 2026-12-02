@@ -7,10 +7,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certifi
     && npm install --global @openai/codex@${CODEX_VERSION} \
     && mkdir -p /opt/ae-automata \
     && npm install --prefix /opt/ae-automata @anthropic-ai/claude-agent-sdk@${CLAUDE_AGENT_SDK_VERSION} \
-    && npm cache clean --force \
-    && groupadd --gid 1000 agent && useradd --uid 1000 --gid 1000 --home-dir /home/agent --create-home agent
+    && npm cache clean --force
 
 COPY run-claude.mjs /opt/ae-automata/run-claude.mjs
 ENV PATH=/usr/local/bin:/usr/bin:/bin
 WORKDIR /workspace
-USER 1000:1000
+USER node
