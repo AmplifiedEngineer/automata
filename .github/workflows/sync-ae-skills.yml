@@ -1,0 +1,73 @@
+name: Sync AE skills
+
+on:
+  schedule:
+    - cron: "43 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ae-skills-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Update the pinned snapshot
+        run: bun run skills:sync
+
+      - name: Verify the snapshot pin
+        run: bun run skills:check
+
+      - name: Test tag selection
+        run: bun run skills:test
+
+      - id: changes
+        name: Check for changes
+        run: |
+          if git diff --quiet -- pins.json resources/ae; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.changes.outputs.changed == 'true'
+        name: Open a draft update PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="$(bun -e 'console.log((await Bun.file("resources/ae/plugin.json").json()).version)')"
+          branch="automation/sync-ae-skills-v${version}"
+          existing="$(gh pr list --state all --head "$branch" --json number --jq 'length')"
+          if [ "$existing" -gt 0 ]; then
+            echo "A PR for v${version} already exists."
+            exit 0
+          fi
+
+          git switch -c "$branch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pins.json resources/ae
+          git commit -m "chore(skills): sync AE skills to v${version}"
+          git push origin "$branch"
+
+          body_file="$(mktemp)"
+          cat > "$body_file" <<EOF
+          ## Summary
+
+          Sync the vendored AE skills to upstream v${version} and record the source commit in pins.json.
+          EOF
+          gh pr create --draft --base main --head "$branch" \
+            --title "chore(skills): sync AE skills to v${version}" \
+            --body-file "$body_file"
