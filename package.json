@@ -22,6 +22,9 @@
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "format:staged": "node scripts/format-staged.mjs",
+    "skills:sync": "bun scripts/sync-ae-skills.mjs --latest",
+    "skills:check": "bun scripts/sync-ae-skills.mjs --check",
+    "skills:test": "bun test test/skills-sync.spec.mjs",
     "prepare": "git config core.hooksPath .githooks"
   },
   "dependencies": {
