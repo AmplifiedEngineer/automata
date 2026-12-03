@@ -147,7 +147,7 @@ The daemon polls for new tickets while existing builds run. `maxParallelWorkstre
 
 ## Plan authority and GitHub identity
 
-Plans are saved as Markdown handovers under `docs/ae/plans/` and remain drafts until a reviewer approves them. The dashboard shows the full plan and supports keyboard navigation, approval, change requests with comments, and rejection. The worker implements only an approved plan. Older `planAuthority` settings remain accepted for configuration compatibility, but every plan now requires per-plan review.
+Plans are saved as Markdown handovers under `.ae/plans/` and remain drafts until a reviewer approves them. The dashboard shows the full plan and supports keyboard navigation, approval, change requests with comments, and rejection. The worker implements only an approved plan. Older `planAuthority` settings remain accepted for configuration compatibility, but every plan now requires per-plan review.
 
 - **exact** requires per-document confirmation. Review plans in the dashboard or reply with the exact `approve plan <number>` phrase shown in the tracker conversation. Changed input or a changed candidate invalidates stale work. Issue approval comes from the authenticated assignee. PR approval comes from top-level `operatorGithubLogin` if supplied, otherwise the authenticated GitHub login.
 
@@ -229,7 +229,7 @@ Export is opt-in. Each span records the coding stage, provider, duration and out
 
 ## Conversation-driven workstreams
 
-Selecting a kanban card opens a detail drawer with Activity and Conversation tabs. Activity combines workflow events and coding agent invocations in time order. Conversation accepts steering requests (default), additional context and questions. Send `/start`, `/pause`, `/stop` or `/retry` as its own message. Steering is durably recorded immediately, including while paused. Questions are processed in submission order by the dashboard and survive restarts. Failed questions remain visible and can be sent again.
+Selecting a kanban card opens a right-side detail panel with Activity and Conversation tabs. Activity combines workflow events and coding agent invocations in time order. Conversation accepts steering requests (default), additional context and questions. Send `/start`, `/pause`, `/stop` or `/retry` as its own message. Steering is durably recorded immediately, including while paused. Questions are processed in submission order by the dashboard and survive restarts. Failed questions remain visible and can be sent again. Card actions stay available from the More actions menu, while queue ordering remains visible on queued cards.
 
 Paste files or images into the message box, or use the multiple-file picker. Each message accepts up to eight files and 8 MiB combined. Files are stored with the local ticket and materialised for relevant provider calls. Attached material is shared with the configured model provider. Image and document interpretation depends on the selected CLI and file format.
 

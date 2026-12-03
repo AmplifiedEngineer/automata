@@ -1,5 +1,4 @@
 import type { Plan } from "./model.ts";
-import { join } from "node:path";
 
 const bullets = (items: string[] | undefined) =>
   items?.length ? items.map((item) => `- ${item}`).join("\n") : "- None identified.";
@@ -49,5 +48,6 @@ export function planMarkdown(
 }
 
 export function planFilePath(worktree: string, key: string, version: string) {
-  return join(worktree, "docs", "ae", "plans", `${key.toLowerCase()}-${version}.md`);
+  const root = worktree.replace(/[\/]+$/, "");
+  return `${root}/.ae/plans/${key.toLowerCase()}-${version}.md`;
 }

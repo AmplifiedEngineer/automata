@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Maximize2, Minimize2, X } from "lucide-react";
 import { Button } from "../components/ui/button";
-import { usePoll } from "./data";
-import { clock } from "./model";
+import { Dialog, DialogContent, DialogTitle } from "../components/ui/dialog";
 import { z } from "zod";
+import { usePoll } from "./queries";
+import { clock } from "./helpers";
 
 const workerOutput = z.object({
   text: z.string(),
@@ -15,86 +16,23 @@ export function WorkerOutput({ onClose }: { onClose: () => void }) {
   const { data, error } = usePoll("/api/worker-output", workerOutput);
   const [expanded, setExpanded] = useState(false);
   const output = useRef<HTMLPreElement>(null);
-  const dialog = useRef<HTMLElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
 
   useEffect(() => {
     if (output.current) output.current.scrollTop = output.current.scrollHeight;
   }, [data?.text]);
 
-  useEffect(() => {
-    const root = dialog.current;
-    if (!root) return;
-    const focusable = () =>
-      Array.from(
-        root.querySelectorAll<HTMLElement>("button:not([disabled]),[href],textarea,pre[tabindex]"),
-      );
-    focusable()[0]?.focus();
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        close.current();
-      }
-      if (event.key !== "Tab") return;
-      const items = focusable(),
-        first = items[0],
-        last = items.at(-1);
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
-      }
-    };
-    document.addEventListener("keydown", keydown);
-    return () => document.removeEventListener("keydown", keydown);
-  }, []);
-
-  useEffect(() => {
-    const body = document.body;
-    const documentRoot = document.documentElement;
-    const scrollY = window.scrollY;
-    const previous = {
-      position: body.style.position,
-      top: body.style.top,
-      width: body.style.width,
-      overflow: body.style.overflow,
-      rootOverflow: documentRoot.style.overflow,
-    };
-    body.style.position = "fixed";
-    body.style.top = `-${scrollY}px`;
-    body.style.width = "100%";
-    body.style.overflow = "hidden";
-    documentRoot.style.overflow = "hidden";
-    return () => {
-      body.style.position = previous.position;
-      body.style.top = previous.top;
-      body.style.width = previous.width;
-      body.style.overflow = previous.overflow;
-      documentRoot.style.overflow = previous.rootOverflow;
-      window.scrollTo(0, scrollY);
-    };
-  }, []);
-
   return (
-    <div
-      className={`fixed inset-0 z-[60] flex h-dvh w-screen items-center justify-center bg-black/40 backdrop-blur-sm ${expanded ? "p-0" : "p-0 sm:p-4"}`}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section
-        ref={dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Master worker output"
-        className={`flex max-w-none flex-col overflow-hidden border bg-card text-card-foreground shadow-2xl ${expanded ? "h-full w-full" : "h-dvh w-full sm:h-[90dvh] sm:w-[90vw] sm:rounded-lg"}`}
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        className={
+          expanded
+            ? "max-w-none border-0 md:max-w-none"
+            : "md:left-1/2 md:right-auto md:top-1/2 md:h-[90dvh] md:w-[90vw] md:max-w-6xl md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-xl"
+        }
       >
         <header className="flex items-center justify-between border-b bg-muted/50 px-4 py-3 font-mono text-sm">
           <div>
-            <h2 className="font-semibold">Master orchestrator · terminal</h2>
+            <DialogTitle className="font-mono text-sm">Master orchestrator · terminal</DialogTitle>
             <p className="text-xs text-muted-foreground">
               {data
                 ? `${data.status.toUpperCase()} · updated ${clock(data.updated)}`
@@ -123,7 +61,7 @@ export function WorkerOutput({ onClose }: { onClose: () => void }) {
             </Button>
           </div>
         </header>
-        <p className="sr-only" role="status" aria-live="polite">
+        <p className="sr-only">
           {data?.updated
             ? `Worker output updated at ${clock(data.updated)}`
             : "Waiting for worker output"}
@@ -136,7 +74,7 @@ export function WorkerOutput({ onClose }: { onClose: () => void }) {
         >
           {data?.text || "Waiting for worker output…"}
         </pre>
-      </section>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

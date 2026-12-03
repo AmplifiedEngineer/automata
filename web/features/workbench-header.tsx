@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Bell, Maximize2, Minimize2, Moon, Settings2, Sun, Terminal } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Badge } from "./status-badge";
-import type { Notification, Overview } from "./model";
+import type { Notification, Overview } from "./schemas";
 
 type WorkbenchHeaderProps = {
   theme: string;
@@ -11,6 +11,7 @@ type WorkbenchHeaderProps = {
   daemon: Pick<Overview["daemon"], "status">;
   error: string | null;
   contentWidth: "centered" | "full";
+  layoutPending: boolean;
   onContentWidth: () => void;
   onOpenConfiguration: () => void;
   onOpenNotification: (notification: Notification, trigger: HTMLElement) => void;
@@ -32,6 +33,7 @@ export function WorkbenchHeader({
   daemon,
   error,
   contentWidth,
+  layoutPending,
   onContentWidth,
   onOpenConfiguration,
   onOpenNotification,
@@ -91,6 +93,7 @@ export function WorkbenchHeader({
             size="icon"
             aria-label={contentWidth === "full" ? "Use centered layout" : "Expand to full width"}
             aria-pressed={contentWidth === "full"}
+            disabled={layoutPending}
             title={contentWidth === "full" ? "Use centered layout" : "Expand to full width"}
             onClick={onContentWidth}
           >

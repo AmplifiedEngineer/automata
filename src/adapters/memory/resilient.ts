@@ -70,11 +70,17 @@ export class ResilientMemory implements Memory {
   private retryAt = 0;
   private failures = 0;
   private warned = false;
+  private readonly now: () => number;
+  private readonly retryBaseMs: number;
 
   constructor(
     private primary: Memory & { close?: () => void },
     private fallback: Memory,
-  ) {}
+    options: { now?: () => number; retryBaseMs?: number } = {},
+  ) {
+    this.now = options.now ?? Date.now;
+    this.retryBaseMs = options.retryBaseMs ?? 10_000;
+  }
 
   get mode() {
     return this.warned ? "local-journal" : "liam";
@@ -82,7 +88,8 @@ export class ResilientMemory implements Memory {
 
   private unavailable(error: unknown) {
     this.failures += 1;
-    this.retryAt = Date.now() + Math.min(300_000, 10_000 * 2 ** Math.min(this.failures - 1, 5));
+    this.retryAt =
+      this.now() + Math.min(300_000, this.retryBaseMs * 2 ** Math.min(this.failures - 1, 5));
     if (!this.warned) {
       console.warn(
         "Liam is unavailable; using the local journal for memory. " +
@@ -101,7 +108,7 @@ export class ResilientMemory implements Memory {
   }
 
   async sync(journal: Journal) {
-    if (Date.now() < this.retryAt) return;
+    if (this.now() < this.retryAt) return;
     try {
       await this.primary.sync(journal);
     } catch (error) {
@@ -111,7 +118,7 @@ export class ResilientMemory implements Memory {
   }
 
   async recall(repo: string, query: string): Promise<Recollection> {
-    if (Date.now() >= this.retryAt) {
+    if (this.now() >= this.retryAt) {
       try {
         const result = await this.primary.recall(repo, query);
         this.recovered();

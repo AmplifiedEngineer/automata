@@ -5,5 +5,8 @@ var/
 vendor/
 node_modules/
 dist/
+test-results/
 tenant.json
 configuration.db*
+docs/ae/
+.ae/plans/

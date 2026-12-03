@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ResultAsync } from "neverthrow";
 import { z } from "zod";
-import { pollIntervalMs } from "./model";
+const pollIntervalMs = 1000;
 
 async function get<TSchema extends z.ZodType>(
   path: string,

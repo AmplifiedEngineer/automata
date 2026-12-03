@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtemp, rm, writeFile, readFile, mkdir } from "node:fs/promises";
-import { command } from "../src/adapters/runtime/process.ts";
-import { Engine } from "../src/application/workstreams.ts";
-import { Store } from "../src/adapters/journal/sqlite-journal.ts";
-import { Worker } from "../src/adapters/agents/git-workspace.ts";
-import { human } from "../src/domain/discussion.ts";
-import { plain } from "../src/adapters/issues/jira-cli.adapter.ts";
+import { command } from "../../src/adapters/runtime/process.ts";
+import { Engine } from "../../src/application/workstreams.ts";
+import { Store } from "../../src/adapters/journal/sqlite-journal.ts";
+import { Worker } from "../../src/adapters/agents/git-workspace.ts";
+import { human } from "../../src/domain/discussion.ts";
+import { plain } from "../../src/adapters/issues/jira-cli.adapter.ts";
 
 const git = async (cwd, ...args) =>
   (
@@ -53,6 +53,8 @@ export async function fixture(t, authority = "standing") {
   const project = {
     repo: "example/repo",
     base: "main",
+    checks: [["node", "check.mjs"]],
+    image: "node:22",
     planAuthority: authority,
     reviewers: [],
     watchCI: false,
@@ -60,7 +62,9 @@ export async function fixture(t, authority = "standing") {
   const c = {
     stateDir: state,
     jiraUrl: "https://example.atlassian.net",
+    githubHost: "github.com",
     status: "In Progress",
+    maxParallelWorkstreams: 1,
     projects: {
       DEMO: project,
     },
@@ -85,16 +89,21 @@ export async function fixture(t, authority = "standing") {
         key,
         id: "123",
         project: "DEMO",
+        summary: "Fix value",
         url: "https://example.invalid/issue/1",
+        status: c.status,
       },
     ],
     issue: async () => structuredClone(issue),
-    post: async (k, body) =>
-      issue.comments.push({
+    post: async (_k, body) => {
+      const comment = {
         id: String(issue.comments.length + 1),
         actor: "me",
         body,
-      }),
+      };
+      if (!body.includes("To approve this plan")) issue.comments.push(comment);
+      return { id: comment.id };
+    },
   };
   const thread = {
     id: "T1",
@@ -138,13 +147,16 @@ export async function fixture(t, authority = "standing") {
     },
     async reply(j, target, body) {
       const dest = target === "thread:T1" ? thread.comments : general;
-      dest.push({
+      const comment = {
         id: String(dest.length + 1),
         body,
         actor: "me",
         association: "OWNER",
         type: "User",
-      });
+        own: true,
+      };
+      dest.push(comment);
+      return { id: comment.id };
     },
   };
   const w = new Worker(c);
@@ -157,7 +169,7 @@ export async function fixture(t, authority = "standing") {
     if (stage === "write") {
       if (data.kind === "prBody")
         return {
-          text: data.evidence.summary,
+          text: `## Summary\n\n${data.evidence.summary} ${data.evidence.ticketUrl}`,
         };
       return {
         text: data.evidence.draft,
@@ -170,6 +182,14 @@ export async function fixture(t, authority = "standing") {
         decision: clarify ? "question" : "build",
         report: clarify ? "Which value?" : "Set the requested value and test it.",
         risks: [],
+        acceptanceCriteria: [
+          {
+            id: "AC-1",
+            criterion: "The value passes the executable check.",
+            checkIds: ["CHECK-1"],
+            manual: "",
+          },
+        ],
         sources: ["value.txt"],
         optimisations: ["Benchmark the parser separately."],
         lesson: "",
@@ -190,7 +210,7 @@ export async function fixture(t, authority = "standing") {
         decision: "changed",
         report: "Updated value.",
         title: "fix(DEMO-1): correct value",
-        lesson: data.observedFailure ? "Exercise the value check." : "",
+        lesson: data.observedFailure ? "pending human feedback" : "",
       };
     }
     return {
@@ -200,6 +220,10 @@ export async function fixture(t, authority = "standing") {
   };
   w.checks = async (j, wk, sha) => {
     assert.equal(sha, await git(wk.dir, "rev-parse", "HEAD"));
+    if (w.breakFirst && !w.failureObserved) {
+      w.failureObserved = true;
+      throw Error("fixture check failed: parser rejected empty input");
+    }
     await command(process.execPath, ["check.mjs"], {
       cwd: wk.dir,
     });
@@ -245,6 +269,30 @@ export async function fixture(t, authority = "standing") {
     },
     async tick(options) {
       await engine.tick(options);
+      if (authority !== "standing") return;
+      for (let attempts = 0; attempts < (options?.background ? 1000 : 10); attempts += 1) {
+        if (options?.background && w.calls.includes("implement")) return;
+        let approved = false;
+        for (const current of store.jobs()) {
+          if (!current.op) continue;
+          if (current.pendingTicketComment) {
+            current.approvedTicketComment = current.pendingTicketComment.id;
+            store.save(current, "test-comment-approved");
+            approved = true;
+          } else if (current.op.phase === "approval") {
+            current.op.dashboardReview = { action: "approve", comment: "Test operator approval" };
+            store.save(current, "test-plan-approved");
+            approved = true;
+          }
+        }
+        if (!approved && !options?.background) return;
+        if (!approved && !engine.active.size && !engine.queue.size) return;
+        if (!approved) {
+          await new Promise((resolve) => setTimeout(resolve, 1));
+          continue;
+        }
+        await engine.tick(options);
+      }
     },
     job() {
       return store.jobs()[0];

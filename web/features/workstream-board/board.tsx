@@ -1,28 +1,22 @@
-import {
-  Activity,
-  CheckCircle2,
-  CircleAlert,
-  ListTodo,
-  Pause,
-  Play,
-  Search,
-  Square,
-} from "lucide-react";
-import { Badge as ShadcnBadge } from "../components/ui/badge";
-import { Button } from "../components/ui/button";
-import { Card } from "../components/ui/card";
-import { Input } from "../components/ui/input";
-import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
-import { Badge } from "./status-badge";
-import { WorkCard } from "./work-card";
-import { filterNames, type Overview, type WorkItem, type WorkstreamFilter } from "./model";
-import type { LucideIcon } from "lucide-react";
+import { Pause, Play, Search, Square } from "lucide-react";
+import { Badge as ShadcnBadge } from "../../components/ui/badge";
+import { Button } from "../../components/ui/button";
+import { Card } from "../../components/ui/card";
+import { Input } from "../../components/ui/input";
+import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs";
+import { Badge } from "../status-badge";
+import { filterNames, type WorkstreamFilter } from "../helpers";
+import type { Overview, WorkItem } from "../schemas";
+import { WorkCard } from "./card";
+import { WorkstreamSummary } from "./summary";
+import { workstreamColumns } from "./columns";
 
 type WorkstreamBoardProps = {
   jobs: WorkItem[];
   list: WorkItem[];
   data: Overview | null;
   daemon: Overview["daemon"];
+  error: string | null;
   isBacklog: (job: WorkItem) => boolean;
   isOrdered: (job: WorkItem) => boolean;
   isInProgress: (job: WorkItem) => boolean;
@@ -38,6 +32,8 @@ type WorkstreamBoardProps = {
   promoteToQueue: (key: string) => Promise<void>;
   removeFromQueue: (key: string) => Promise<void>;
   ticketControl: (key: string, kind: string) => Promise<void>;
+  pendingTarget: string | null;
+  actionsPending: boolean;
   onSelectTicket: (item: WorkItem) => void;
   selection: string | null;
 };
@@ -47,6 +43,7 @@ export function WorkstreamBoard({
   list,
   data,
   daemon,
+  error,
   isBacklog,
   isOrdered,
   isInProgress,
@@ -62,79 +59,39 @@ export function WorkstreamBoard({
   promoteToQueue,
   removeFromQueue,
   ticketControl,
+  pendingTarget,
+  actionsPending,
   onSelectTicket,
   selection,
 }: WorkstreamBoardProps) {
-  const stats: { name: string; count: number; extra: string; Icon: LucideIcon }[] = [
-    { name: "Backlog", count: jobs.filter(isBacklog).length, extra: "", Icon: ListTodo },
-    { name: "To Do", count: jobs.filter(isOrdered).length, extra: "", Icon: Activity },
-    {
-      name: "In Progress",
-      count: jobs.filter(isInProgress).length,
-      extra: jobs.filter((job) => isInProgress(job) && attention(job)).length + " need attention",
-      Icon: CircleAlert,
-    },
-    {
-      name: "Ready for review",
-      count: jobs.filter(isReadyForReview).length,
-      extra: "",
-      Icon: CheckCircle2,
-    },
-  ];
-  const columns: {
-    id: string;
-    label: string;
-    hint: string;
-    accepts: (job: WorkItem) => boolean;
-  }[] = [
-    {
-      id: "backlog",
-      label: "Backlog",
-      hint: "Assigned to you, not yet in progress",
-      accepts: isBacklog,
-    },
-    { id: "queue", label: "To Do", hint: "Queued, waiting for an agent slot", accepts: isOrdered },
-    {
-      id: "progress",
-      label: "In Progress",
-      hint: "Running until done or input is needed",
-      accepts: isInProgress,
-    },
-    {
-      id: "review",
-      label: "Ready for review",
-      hint: "Pull request open and waiting for review",
-      accepts: isReadyForReview,
-    },
-  ];
+  const columns = workstreamColumns({ isBacklog, isOrdered, isInProgress, isReadyForReview });
   return (
     <>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {stats.map(({ name, count, extra, Icon }) => (
-          <Card className="gap-2 p-4" key={name}>
-            <span className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Icon size={16} />
-              {name}
-            </span>
-            <strong className="text-3xl font-semibold tabular-nums">
-              {data ? count : "Not available"}
-              {extra && (
-                <small className="ml-2 text-xs font-normal text-muted-foreground">{extra}</small>
-              )}
-            </strong>
-          </Card>
-        ))}
-      </div>
-      <p className="-mt-4 text-xs text-muted-foreground">
+      <WorkstreamSummary
+        jobs={jobs}
+        isBacklog={isBacklog}
+        isOrdered={isOrdered}
+        isInProgress={isInProgress}
+        isReadyForReview={isReadyForReview}
+        attention={attention}
+        available={Boolean(data)}
+      />
+      <p className="text-xs text-muted-foreground">
         Verification containers · {daemon.checks?.active ?? 0} active, {daemon.checks?.waiting ?? 0}{" "}
         waiting / {data?.checkCapacity ?? "Not available"} allowed
       </p>
       <section className="min-w-0 space-y-4" aria-label="Workstream kanban board">
-        <div className="grid gap-4">
+        <div className="grid gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold tracking-tight">Ticket flow</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
+              <h2
+                id="ticket-flow-heading"
+                tabIndex={-1}
+                className="text-lg font-semibold tracking-tight outline-none"
+              >
+                Workbench
+              </h2>
+              <p className="sr-only">
                 Assigned tickets enter Backlog. Promote a ticket to To Do to queue it; Automata
                 tracks its stages independently from the tracker status.
               </p>
@@ -144,7 +101,7 @@ export function WorkstreamBoard({
             </ShadcnBadge>
           </div>
           <div
-            className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3"
+            className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-2.5"
             aria-label="Workstream controls"
           >
             <span className="mr-auto flex items-center gap-2 text-sm font-medium">
@@ -155,7 +112,8 @@ export function WorkstreamBoard({
               size="sm"
               onClick={() => globalControl("running")}
               disabled={
-                data?.globalMode === "running" && !jobs.some((job) => job.paused || job.stopped)
+                actionsPending ||
+                (data?.globalMode === "running" && !jobs.some((job) => job.paused || job.stopped))
               }
             >
               <Play size={14} />
@@ -165,7 +123,7 @@ export function WorkstreamBoard({
               variant="outline"
               size="sm"
               onClick={() => globalControl("paused")}
-              disabled={data?.globalMode === "paused"}
+              disabled={actionsPending || data?.globalMode === "paused"}
             >
               <Pause size={14} />
               Pause all
@@ -174,7 +132,7 @@ export function WorkstreamBoard({
               variant="outline"
               size="sm"
               onClick={() => globalControl("stopped")}
-              disabled={data?.globalMode === "stopped"}
+              disabled={actionsPending || data?.globalMode === "stopped"}
             >
               <Square size={13} />
               Stop all
@@ -202,9 +160,9 @@ export function WorkstreamBoard({
               />
             </div>
             <Tabs value={filter} onValueChange={onFilterChange}>
-              <TabsList className="grid h-9 grid-cols-4">
+              <TabsList className="flex h-auto w-full flex-wrap">
                 {filterNames.map((name) => (
-                  <TabsTrigger key={name} value={name}>
+                  <TabsTrigger key={name} value={name} className="min-h-9 min-w-[7rem] flex-1">
                     {name}
                   </TabsTrigger>
                 ))}
@@ -212,7 +170,21 @@ export function WorkstreamBoard({
             </Tabs>
           </div>
         </div>
-        {!jobs.length && (
+        {!jobs.length && !data && error && (
+          <div
+            className="rounded-lg border border-destructive/30 bg-destructive/5 px-5 py-12 text-center"
+            role="status"
+          >
+            <h3 className="font-medium">Could not load workstreams</h3>
+            <p className="mt-2 text-sm text-muted-foreground">{error}</p>
+          </div>
+        )}
+        {!jobs.length && !data && !error && (
+          <div className="rounded-lg border border-dashed bg-card px-5 py-12 text-center">
+            <h3 className="font-medium">Loading workstreams…</h3>
+          </div>
+        )}
+        {!jobs.length && data && (
           <div className="rounded-lg border border-dashed bg-card px-5 py-16 text-center">
             <h3 className="font-medium">{data ? "No tickets yet" : "Loading workstreams…"}</h3>
             <p className="mt-2 text-sm text-muted-foreground">
@@ -226,17 +198,28 @@ export function WorkstreamBoard({
             <p className="mt-2 text-sm text-muted-foreground">
               Adjust your search or status filter.
             </p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-4"
+              onClick={() => {
+                searchFor("");
+                onFilterChange("All");
+              }}
+            >
+              Clear filters
+            </Button>
           </div>
         )}
         <div className="pb-3">
-          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))] xl:grid-cols-[repeat(4,minmax(0,1fr))]">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-[repeat(2,minmax(0,1fr))] xl:grid-cols-[repeat(4,minmax(0,1fr))]">
             {columns.map(({ id, label, hint, accepts }) => {
               const items = list
                 .filter(accepts)
                 .sort((a, b) => (a.queuePriority ?? 999999) - (b.queuePriority ?? 999999));
               return (
                 <Card
-                  className="max-h-[calc(100dvh-310px)] min-h-[450px] min-w-0 w-full flex-col gap-3 overflow-hidden bg-muted p-3 shadow-none"
+                  className="min-h-[220px] min-w-0 w-full flex-col gap-3 overflow-hidden bg-muted/70 p-3 shadow-none xl:max-h-[calc(100dvh-360px)] xl:min-h-[240px]"
                   key={id}
                   aria-label={label}
                 >
@@ -257,6 +240,8 @@ export function WorkstreamBoard({
                         key={item.key}
                         item={{ ...item, inQueue: id === "queue", inBacklog: id === "backlog" }}
                         selected={item.key === selection}
+                        pending={pendingTarget === item.key}
+                        actionsDisabled={actionsPending}
                         onSelect={() => onSelectTicket(item)}
                         onControl={async (kind) => {
                           if (kind === "start" && item.stage === "queued")

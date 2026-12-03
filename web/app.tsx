@@ -1,12 +1,19 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { z } from "zod";
 import { Maximize2, Minimize2, X } from "lucide-react";
 import { Button } from "./components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog";
 import { WorkbenchHeader } from "./features/workbench-header";
-import { WorkstreamBoard } from "./features/workstream-board";
-import { usePoll } from "./features/data";
-import { Inspector } from "./features/ticket-inspector";
+import { WorkstreamBoard } from "./features/workstream-board/board";
+import { usePoll } from "./features/queries";
+import { Inspector } from "./features/ticket-inspector/inspector";
 import { WorkerOutput } from "./features/worker-output";
 import { ConfigurationScreen } from "./features/configuration-screen";
 import { NotificationDetails } from "./features/notification-details";
@@ -16,13 +23,27 @@ import {
   clock,
   done,
   isReadyForReview,
-  overview,
-  title,
-  type Notification,
-  type WorkItem,
   type WorkstreamFilter,
-} from "./features/model";
+  title,
+} from "./features/helpers";
+import { overview, type Notification, type WorkItem } from "./features/schemas";
 import "./style.css";
+
+async function postControl(path: string, body: object) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (response.ok) return;
+  const payload: unknown = await response.json().catch(() => null);
+  const parsed = z.object({ error: z.string().optional() }).passthrough().safeParse(payload);
+  throw Error(
+    parsed.success
+      ? (parsed.data.error ?? "Could not update workstream")
+      : "Could not update workstream",
+  );
+}
 
 function App() {
   const queryClient = useQueryClient();
@@ -53,7 +74,7 @@ function App() {
     [selectedNotification, setSelectedNotification] = useState<Notification | null>(null),
     [inspectorExpanded, setInspectorExpanded] = useState(false),
     [controlMessage, setControlMessage] = useState(""),
-    [contentWidth, setContentWidth] = useState<"centered" | "full">("centered");
+    [pendingTarget, setPendingTarget] = useState<string | null>(null);
   const dialogRef = useRef<HTMLElement | null>(null);
   const selectionTrigger = useRef<HTMLElement | null>(null);
   const workerOutputTrigger = useRef<HTMLElement | null>(null);
@@ -67,82 +88,21 @@ function App() {
       notificationTrigger.current = null;
     }
   }, [selectedNotification]);
-  useEffect(() => {
-    if (!inspectorOpen) return;
-    const body = document.body;
-    const root = document.documentElement;
-    const scrollY = window.scrollY;
-    const bodyStyles = {
-      position: body.style.position,
-      top: body.style.top,
-      width: body.style.width,
-      overflow: body.style.overflow,
-    };
-    const rootOverflow = root.style.overflow;
-    body.style.position = "fixed";
-    body.style.top = `-${scrollY}px`;
-    body.style.width = "100%";
-    body.style.overflow = "hidden";
-    root.style.overflow = "hidden";
-    return () => {
-      body.style.position = bodyStyles.position;
-      body.style.top = bodyStyles.top;
-      body.style.width = bodyStyles.width;
-      body.style.overflow = bodyStyles.overflow;
-      root.style.overflow = rootOverflow;
-      window.scrollTo(0, scrollY);
-    };
-  }, [inspectorOpen]);
-  useEffect(() => {
-    if (!inspectorOpen) {
-      selectionTrigger.current?.focus();
-      return;
-    }
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const focusable = () =>
-      Array.from(
-        dialog.querySelectorAll<HTMLElement>(
-          'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])',
-        ),
-      );
-    focusable()[0]?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setInspectorOpen(false);
-      }
-      if (event.key === "Tab") {
-        const items = focusable();
-        if (!items.length) return;
-        const first = items[0],
-          last = items.at(-1);
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last?.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    const onFocusIn = (event: FocusEvent) => {
-      if (event.target instanceof Node && !dialog.contains(event.target)) focusable()[0]?.focus();
-    };
-    document.addEventListener("focusin", onFocusIn);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("focusin", onFocusIn);
-    };
-  }, [inspectorOpen]);
   const jobs: WorkItem[] = data?.jobs ?? [],
     daemon = data?.daemon ?? { active: [], queued: [], status: "connecting" };
-  useEffect(() => {
-    if (data) {
-      setContentWidth(data.preferences.contentWidth);
-    }
-  }, [data?.preferences.contentWidth]);
+  const contentWidth = data?.preferences.contentWidth ?? "centered";
+  const controlMutation = useMutation({
+    mutationFn: ({ path, body }: { path: string; body: object; ticketKey?: string }) =>
+      postControl(path, body),
+    onSuccess: async (_result, variables) => {
+      const invalidations = [queryClient.invalidateQueries({ queryKey: ["/api/overview"] })];
+      if (variables.ticketKey)
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: ["/api/tickets/" + variables.ticketKey] }),
+        );
+      await Promise.all(invalidations);
+    },
+  });
   const isBacklog = (j: WorkItem) => !done(j) && !j.pr && (j.inBacklog ?? j.queuePriority == null);
   const isOrdered = (j: WorkItem) => !done(j) && !isBacklog(j) && j.stage === "queued";
   const isInProgress = (j: WorkItem) => !done(j) && !isBacklog(j) && !isOrdered(j);
@@ -159,52 +119,54 @@ function App() {
         [j.key, j.repo, j.summary].join(" ").toLowerCase().includes(search.toLowerCase())
       );
     });
-  const selected = list.some((j) => j.key === selection) ? selection : null;
-  async function ticketControl(key: string, kind: string) {
-    try {
-      const r = await fetch("/api/tickets/" + key + "/control", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, token: crypto.randomUUID() }),
-      });
-      if (!r.ok) throw Error((await r.json()).error ?? "Could not update workstream");
-      void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
-      void queryClient.invalidateQueries({ queryKey: ["/api/tickets/" + key] });
-      setControlMessage(
-        key + " · " + (kind === "retry" ? "Retry started" : title(kind) + " recorded"),
-      );
-    } catch (e) {
-      setControlMessage(errorMessage(e, "Could not update workstream"));
+  useEffect(() => {
+    if (selection && !list.some((item) => item.key === selection)) {
+      selectionTrigger.current = null;
     }
+  }, [list, selection]);
+  const selected = selection;
+  async function runControl(
+    path: string,
+    body: object,
+    target: string,
+    successMessage: string,
+    ticketKey?: string,
+  ) {
+    if (controlMutation.isPending) return;
+    setPendingTarget(target);
+    try {
+      await controlMutation.mutateAsync({ path, body, ticketKey });
+      setControlMessage(successMessage);
+    } catch (error) {
+      setControlMessage(errorMessage(error, "Could not update workstream"));
+    } finally {
+      setPendingTarget(null);
+    }
+  }
+  async function ticketControl(key: string, kind: string) {
+    await runControl(
+      "/api/tickets/" + key + "/control",
+      { kind, token: crypto.randomUUID() },
+      key,
+      key + " · " + (kind === "retry" ? "Retry started" : title(kind) + " recorded"),
+      key,
+    );
   }
   async function globalControl(mode: "running" | "paused" | "stopped") {
-    try {
-      const r = await fetch("/api/workstreams/control", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode }),
-      });
-      if (!r.ok) throw Error((await r.json()).error ?? "Could not update all workstreams");
-      void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
-      setControlMessage("All workstreams · " + (mode === "running" ? "Start" : title(mode)));
-    } catch (e) {
-      setControlMessage(errorMessage(e, "Could not update all workstreams"));
-    }
+    await runControl(
+      "/api/workstreams/control",
+      { mode },
+      "all",
+      "All workstreams · " + (mode === "running" ? "Start" : title(mode)),
+    );
   }
   async function saveContentWidth(value: "centered" | "full") {
-    try {
-      const response = await fetch("/api/preferences/layout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contentWidth: value }),
-      });
-      if (!response.ok)
-        throw Error((await response.json()).error ?? "Could not save layout preference");
-      void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
-      setContentWidth(value);
-    } catch (error) {
-      setControlMessage(errorMessage(error, "Could not save layout preference"));
-    }
+    await runControl(
+      "/api/preferences/layout",
+      { contentWidth: value },
+      "layout",
+      "Layout preference saved",
+    );
   }
   const notifications = [
     ...(data?.notifications ?? []),
@@ -239,48 +201,19 @@ function App() {
       target = Math.max(0, Math.min(queued.length - 1, index + direction));
     if (index < 0 || target === index) return;
     [queued[index], queued[target]] = [queued[target], queued[index]];
-    try {
-      const r = await fetch("/api/queue/reorder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ keys: queued.map((j) => j.key) }),
-      });
-      if (!r.ok) throw Error((await r.json()).error ?? "Could not reorder the queue");
-      void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
-      setControlMessage("Queue order saved");
-    } catch (e) {
-      setControlMessage(errorMessage(e, "Could not reorder the queue"));
-    }
+    await runControl(
+      "/api/queue/reorder",
+      { keys: queued.map((j) => j.key) },
+      key,
+      "Queue order saved",
+    );
   }
   async function promoteToQueue(key: string) {
     const keys = [...jobs.filter((j) => isOrdered(j)).map((j) => j.key), key];
-    try {
-      const r = await fetch("/api/queue/reorder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ keys }),
-      });
-      if (!r.ok) throw Error((await r.json()).error ?? "Could not promote the ticket");
-      void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
-      setControlMessage(key + " added to To Do");
-    } catch (e) {
-      setControlMessage(errorMessage(e, "Could not promote the ticket"));
-    }
+    await runControl("/api/queue/reorder", { keys }, key, key + " added to To Do");
   }
   async function removeFromQueue(key: string) {
-    try {
-      const response = await fetch("/api/queue/remove", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key }),
-      });
-      if (!response.ok)
-        throw Error((await response.json()).error ?? "Could not remove the ticket from To Do");
-      void queryClient.invalidateQueries({ queryKey: ["/api/overview"] });
-      setControlMessage(key + " removed from To Do");
-    } catch (error) {
-      setControlMessage(errorMessage(error, "Could not remove the ticket from To Do"));
-    }
+    await runControl("/api/queue/remove", { key }, key, key + " removed from To Do");
   }
   return (
     <>
@@ -291,6 +224,7 @@ function App() {
         daemon={daemon}
         error={error}
         contentWidth={contentWidth}
+        layoutPending={controlMutation.isPending}
         onContentWidth={() => saveContentWidth(contentWidth === "centered" ? "full" : "centered")}
         onOpenConfiguration={() => setConfigurationOpen(true)}
         onOpenNotification={(notification, trigger) => {
@@ -305,7 +239,7 @@ function App() {
       <main
         className={
           (contentWidth === "centered" ? "mx-auto w-full max-w-7xl " : "w-full ") +
-          "space-y-6 px-4 py-6 md:px-6 md:py-8 xl:px-8"
+          "space-y-4 px-4 py-5 md:px-6 md:py-6 xl:px-8"
         }
       >
         {(error || daemon.status === "retrying" || daemon.status === "needs-attention") && (
@@ -321,6 +255,7 @@ function App() {
           list={list}
           data={data}
           daemon={daemon}
+          error={error}
           isBacklog={isBacklog}
           isOrdered={isOrdered}
           isInProgress={isInProgress}
@@ -340,6 +275,8 @@ function App() {
           promoteToQueue={promoteToQueue}
           removeFromQueue={removeFromQueue}
           ticketControl={ticketControl}
+          pendingTarget={pendingTarget}
+          actionsPending={controlMutation.isPending}
           selection={selection}
           onSelectTicket={(item) => {
             selectionTrigger.current =
@@ -349,51 +286,54 @@ function App() {
             setInspectorOpen(true);
           }}
         />
-        {inspectorOpen && selected && (
-          <div
-            className={`fixed inset-0 z-50 flex h-dvh w-screen items-center justify-center overflow-hidden overscroll-none bg-black/40 backdrop-blur-sm ${inspectorExpanded ? "p-0" : "p-0 sm:p-4"}`}
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) setInspectorOpen(false);
-            }}
-          >
-            <section
-              ref={dialogRef}
-              className={`relative ${inspectorExpanded ? "h-full w-full bg-card" : "h-dvh w-full bg-background sm:h-[90dvh] sm:w-[90vw] sm:rounded-lg"} overflow-y-auto overscroll-contain border shadow-2xl`}
-              role="dialog"
-              aria-modal="true"
-              aria-label={"Ticket details: " + selected}
+        <Dialog open={inspectorOpen && Boolean(selected)} onOpenChange={setInspectorOpen}>
+          {selected && (
+            <DialogContent
+              className={inspectorExpanded ? "max-w-none border-0 md:max-w-none" : ""}
+              initialFocus={() => dialogRef.current?.querySelector<HTMLElement>("button") ?? null}
+              finalFocus={() =>
+                selectionTrigger.current?.isConnected
+                  ? selectionTrigger.current
+                  : document.getElementById("ticket-flow-heading")
+              }
             >
-              <div className="absolute right-3 top-3 flex gap-2">
-                <Button
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label={
-                    inspectorExpanded
-                      ? "Restore ticket panel size"
-                      : "Expand ticket panel to full screen"
-                  }
-                  aria-pressed={inspectorExpanded}
-                  onClick={() => setInspectorExpanded((expanded) => !expanded)}
-                >
-                  {inspectorExpanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label="Close ticket details"
-                  onClick={() => setInspectorOpen(false)}
-                >
-                  <X size={18} />
-                </Button>
-              </div>
-              <div
-                className={`min-h-full ${inspectorExpanded ? "px-5 pb-6 pt-14 sm:px-8" : "px-5 pb-6 pt-14 max-sm:px-3"}`}
+              <DialogTitle className="sr-only">Ticket details: {selected}</DialogTitle>
+              <section
+                ref={dialogRef}
+                className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain"
               >
-                <Inspector key={selected} ticket={selected} expanded={inspectorExpanded} />
-              </div>
-            </section>
-          </div>
-        )}
+                <div className="sticky top-0 z-10 flex justify-end gap-2 border-b bg-card/95 px-4 py-3 backdrop-blur">
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label={
+                      inspectorExpanded
+                        ? "Restore ticket panel size"
+                        : "Expand ticket panel to full screen"
+                    }
+                    aria-pressed={inspectorExpanded}
+                    onClick={() => setInspectorExpanded((expanded) => !expanded)}
+                  >
+                    {inspectorExpanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="Close ticket details"
+                    onClick={() => setInspectorOpen(false)}
+                  >
+                    <X size={18} />
+                  </Button>
+                </div>
+                <div
+                  className={`min-h-full px-4 pb-6 pt-4 sm:px-6 ${inspectorExpanded ? "sm:px-8" : ""}`}
+                >
+                  <Inspector key={selected} ticket={selected} expanded={inspectorExpanded} />
+                </div>
+              </section>
+            </DialogContent>
+          )}
+        </Dialog>
         <footer className="text-xs text-muted-foreground">
           Last successful poll <time className="ml-1 font-mono">{clock(daemon.lastPoll)}</time>
         </footer>

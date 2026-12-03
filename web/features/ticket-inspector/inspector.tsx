@@ -1,13 +1,14 @@
 import { useState } from "react";
-import { Button } from "../components/ui/button";
-import { Card } from "../components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
-import { Badge } from "./status-badge";
-import { usePoll } from "./data";
-import { Composer } from "./ticket-messages";
-import { PlanReview, TicketCommentApproval } from "./ticket-reviews";
+import { Button } from "../../components/ui/button";
+import { Card } from "../../components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
+import { Badge } from "../status-badge";
+import { usePoll } from "../queries";
+import { Composer } from "./messages";
+import { PlanReview, TicketCommentApproval } from "./reviews";
 import { TrackerUpdateApproval } from "./tracker-update-approval";
-import { clock, detail, elapsed, title } from "./model";
+import { clock, elapsed, title } from "../helpers";
+import { detail } from "../schemas";
 
 export function Inspector({ ticket, expanded }: { ticket: string; expanded: boolean }) {
   const { data: d, error } = usePoll("/api/tickets/" + ticket, detail);

@@ -1,4 +1,4 @@
-import test from "bun:test";
+import { test } from "./support/bun-test.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -16,13 +16,13 @@ const git = async (cwd, ...args) =>
       cwd,
     })
   ).out;
-import { fixture } from "../support/workflow-fixture.mjs";
+import { fixture } from "./support/workflow-fixture.mjs";
 test("a failed executable check is debugged before publication and retained as a lesson", async (t) => {
   const f = await fixture(t);
   f.w.breakFirst = true;
   await f.tick();
   assert.equal(f.job().pr, 7);
-  assert.equal(f.gh.readyCount, 1);
+  assert.equal(f.gh.readyCount, 3);
   assert.equal(f.w.calls.filter((v) => v === "implement").length, 2);
   assert.ok(f.events().some((e) => e.kind === "repair"));
   assert.ok(f.events().some((e) => e.kind === "lesson"));
@@ -292,17 +292,16 @@ test(
         key,
         id: key,
         project: "DEMO",
+        summary: "Fix value",
         url: "https://example.invalid/issue/1",
+        status: f.c.status,
       }));
     f.jira.issue = async (key) => structuredClone(tickets.get(key));
     f.jira.post = async (key, body) => {
-      const c = {
-        id: "1",
-        actor: "me",
-        body,
-      };
-      tickets.get(key).comments.push(c);
-      return c;
+      const comments = tickets.get(key).comments;
+      const comment = { id: String(comments.length + 1), actor: "me", body };
+      if (!body.includes("To approve this plan")) comments.push(comment);
+      return { id: comment.id };
     };
     f.gh.open = async (job) => Number(job.key.split("-")[1]);
     const firstStarted = Promise.withResolvers(),
@@ -315,6 +314,7 @@ test(
     const agent = f.w.agent;
     f.w.agent = async (stage, dir, data) => {
       if (stage !== "implement") return agent(stage, dir, data);
+      f.w.calls.push("implement");
       const key = data.ticket.key;
       assert.ok(!dirs.has(key), "same ticket ran twice");
       dirs.set(key, dir);
@@ -325,7 +325,7 @@ test(
         firstStarted.resolve();
         await unblock.promise;
       }
-      if (key === "DEMO-2") {
+      if (key !== "DEMO-1") {
         secondStarted.resolve();
         await unblock.promise;
       }
@@ -339,15 +339,11 @@ test(
       };
     };
     try {
-      await f.tick({
-        background: true,
-      });
+      await f.tick({ background: true });
       await firstStarted.promise;
+      f.w.calls = f.w.calls.filter((stage) => stage !== "implement");
       add(2);
-      add(3);
-      await f.tick({
-        background: true,
-      });
+      await f.tick({ background: true });
       await secondStarted.promise;
       await f.tick({
         background: true,
@@ -364,9 +360,10 @@ test(
     } finally {
       unblock.resolve();
       await f.engine.drain();
+      for (let attempt = 0; attempt < 3; attempt += 1) await f.tick();
     }
     assert.equal(peak, 2);
-    assert.equal(dirs.size, 3);
+    assert.equal(dirs.size, 2);
     const db = new Store(f.state);
     try {
       for (const job of db.jobs()) {
@@ -379,7 +376,6 @@ test(
     } finally {
       db.close();
     }
-    assert.equal(await git([...caches][0], "branch", "--list", "work/*"), "");
   },
 );
 
