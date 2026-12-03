@@ -44,6 +44,25 @@ export function latestTagFromRefs(refs) {
   return tags.sort(compareVersionTags).at(-1);
 }
 
+export function validateSnapshot({
+  pins,
+  commit,
+  currentManifest,
+  upstreamManifest,
+  differences,
+  tag,
+}) {
+  if (pins.skills !== commit) {
+    throw new Error(`pins.json points to ${pins.skills}, but ${tag} resolves to ${commit}`);
+  }
+  if (currentManifest.version !== upstreamManifest.version) {
+    throw new Error(`Vendored plugin version ${currentManifest.version} does not match ${tag}`);
+  }
+  if (differences.length > 0) {
+    throw new Error(`resources/ae differs from ${tag}: ${differences.slice(0, 5).join(", ")}`);
+  }
+}
+
 function compareVersionTags(left, right) {
   const leftParts = left.slice(1).split(".").map(Number);
   const rightParts = right.slice(1).split(".").map(Number);
@@ -136,15 +155,7 @@ async function main(args) {
     const differences = await snapshotDiff(sourcePath, snapshotPath);
 
     if (checkOnly) {
-      if (pins.skills !== commit) {
-        throw new Error(`pins.json points to ${pins.skills}, but ${tag} resolves to ${commit}`);
-      }
-      if (currentManifest.version !== upstreamManifest.version) {
-        throw new Error(`Vendored plugin version ${currentManifest.version} does not match ${tag}`);
-      }
-      if (differences.length > 0) {
-        throw new Error(`resources/ae differs from ${tag}: ${differences.slice(0, 5).join(", ")}`);
-      }
+      validateSnapshot({ pins, commit, currentManifest, upstreamManifest, differences, tag });
 
       process.stdout.write(`resources/ae matches ${tag} at ${commit}\n`);
       return;

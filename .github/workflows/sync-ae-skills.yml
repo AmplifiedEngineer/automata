@@ -55,6 +55,20 @@ jobs:
             exit 0
           fi
 
+          body_file="$(mktemp)"
+          cat > "$body_file" <<EOF
+          ## Summary
+
+          Sync the vendored AE skills to upstream v${version} and record the source commit in pins.json.
+          EOF
+
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            gh pr create --draft --base main --head "$branch" \
+              --title "chore(skills): sync AE skills to v${version}" \
+              --body-file "$body_file"
+            exit 0
+          fi
+
           git switch -c "$branch"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -62,12 +76,6 @@ jobs:
           git commit -m "chore(skills): sync AE skills to v${version}"
           git push origin "$branch"
 
-          body_file="$(mktemp)"
-          cat > "$body_file" <<EOF
-          ## Summary
-
-          Sync the vendored AE skills to upstream v${version} and record the source commit in pins.json.
-          EOF
           gh pr create --draft --base main --head "$branch" \
             --title "chore(skills): sync AE skills to v${version}" \
             --body-file "$body_file"
