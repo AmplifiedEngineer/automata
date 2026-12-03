@@ -9,4 +9,4 @@ test-results/
 tenant.json
 configuration.db*
 docs/ae/
-.ae/plans/
+.ae/
