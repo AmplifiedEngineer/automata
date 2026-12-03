@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button } from "../../components/ui/button";
-import { Card } from "../../components/ui/card";
-import { errorMessage } from "../error-message";
+import { Button } from "#/web/components/ui/button";
+import { Card } from "#/web/components/ui/card";
+import { errorMessage } from "#/web/features/error-message";
 
 type Update = {
   id: string;

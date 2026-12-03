@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Bell, Maximize2, Minimize2, Moon, Settings2, Sun, Terminal } from "lucide-react";
-import { Button } from "../components/ui/button";
+import { Button } from "#/web/components/ui/button";
 import { Badge } from "./status-badge";
 import type { Notification, Overview } from "./schemas";
 

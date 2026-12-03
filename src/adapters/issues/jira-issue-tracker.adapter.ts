@@ -1,6 +1,6 @@
-import type { Config } from "../configuration/schema.ts";
+import type { Config } from "#/src/adapters/configuration/schema.ts";
 import { Jira } from "./jira-cli.adapter.ts";
-import type { DiscoveredIssue, TrackerIssue } from "../../application/ports/issue-tracker.ts";
+import type { DiscoveredIssue, TrackerIssue } from "#/src/application/ports/issue-tracker.ts";
 import { issue as issueSchema, parse } from "./issue-tracker.schema.ts";
 
 import { JiraRest } from "./jira-rest.adapter.ts";

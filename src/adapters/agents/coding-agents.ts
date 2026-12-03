@@ -1,5 +1,5 @@
-import type { CodingProvider } from "../../application/ports/workflow.ts";
-import type { ProviderName } from "../../domain/model.ts";
+import type { CodingProvider } from "#/src/application/ports/workflow.ts";
+import type { ProviderName } from "#/src/domain/model.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -11,9 +11,9 @@ import {
   command,
   interactiveCommand,
   workerEnv,
-} from "../runtime/process.ts";
-import { codexHomeDir } from "../configuration/paths.ts";
-import { withCodexSubscriptionSession } from "../runtime/codex-auth-lock.ts";
+} from "#/src/adapters/runtime/process.ts";
+import { codexHomeDir } from "#/src/adapters/configuration/paths.ts";
+import { withCodexSubscriptionSession } from "#/src/adapters/runtime/codex-auth-lock.ts";
 
 const envelope = z.object({
   type: z.literal("result"),
@@ -227,7 +227,7 @@ export function containerAgentCommand(
   runtime: string,
   image: string,
   provider: ProviderName,
-  stage: keyof import("../../application/ports/workflow.ts").Stages,
+  stage: keyof import("#/src/application/ports/workflow.ts").Stages,
   cwd: string,
   tmp: string,
   uid: number,

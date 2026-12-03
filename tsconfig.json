@@ -4,6 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "allowImportingTsExtensions": true,
+    "paths": { "#/*": ["./*"] },
     "noEmit": true,
     "skipLibCheck": true,
     "jsx": "react-jsx",

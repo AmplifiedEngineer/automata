@@ -2,8 +2,12 @@ import { access, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/p
 import { dirname, resolve, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { automataConfigDir, automataConfigPath, codexHomeDir } from "../configuration/paths.ts";
-import { configuration } from "../configuration/libsql-config.ts";
+import {
+  automataConfigDir,
+  automataConfigPath,
+  codexHomeDir,
+} from "#/src/adapters/configuration/paths.ts";
+import { configuration } from "#/src/adapters/configuration/libsql-config.ts";
 import {
   bootstrap,
   parse,
@@ -12,9 +16,9 @@ import {
   spec,
   tenantId,
   trackerConfig,
-} from "../configuration/schema.ts";
-import type { Stages } from "../../application/ports/workflow.ts";
-import { command, interactiveCommand } from "../runtime/process.ts";
+} from "#/src/adapters/configuration/schema.ts";
+import type { Stages } from "#/src/application/ports/workflow.ts";
+import { command, interactiveCommand } from "#/src/adapters/runtime/process.ts";
 
 function errorCode(value: unknown): string | undefined {
   return value instanceof Error && "code" in value && typeof value.code === "string"
@@ -324,7 +328,7 @@ async function detectLocalTools(host = "github.com") {
   let githubAuthenticated = false;
   if (gh) {
     try {
-      const { command } = await import("../runtime/process.ts");
+      const { command } = await import("#/src/adapters/runtime/process.ts");
       const result = await command(gh, ["auth", "status", "--hostname", host], {
         timeout: 3000,
         allow: [0, 1],
@@ -771,7 +775,7 @@ export async function runSetupWizard(configPath: string) {
     process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
   try {
     await (
-      await import("../runtime/process.ts")
+      await import("#/src/adapters/runtime/process.ts")
     ).command(opener, process.platform === "win32" ? ["/c", "start", "", url] : [url], {
       timeout: 5000,
     });

@@ -1,5 +1,5 @@
-import type { Memory, Journal } from "../../application/ports/workflow.ts";
-import type { Recollection } from "../../domain/model.ts";
+import type { Memory, Journal } from "#/src/application/ports/workflow.ts";
+import type { Recollection } from "#/src/domain/model.ts";
 
 const words = (value: string) =>
   new Set(

@@ -1,4 +1,4 @@
-import type { Policy } from "../domain/model.ts";
+import type { Policy } from "#/src/domain/model.ts";
 import type { Journal, Memory, Workspace } from "./ports/workflow.ts";
 export async function ask(
   { c, store, memory, worker }: { c: Policy; store: Journal; memory: Memory; worker: Workspace },

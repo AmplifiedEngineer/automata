@@ -1,4 +1,4 @@
-import type { TicketDetail, WorkItem } from "../../web/features/schemas";
+import type { TicketDetail, WorkItem } from "#/web/features/schemas";
 
 export function backlogTicket(): WorkItem {
   return {

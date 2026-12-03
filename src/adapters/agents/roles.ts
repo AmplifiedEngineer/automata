@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Config } from "../configuration/schema.ts";
-import type { Stages } from "../../application/ports/workflow.ts";
+import type { Config } from "#/src/adapters/configuration/schema.ts";
+import type { Stages } from "#/src/application/ports/workflow.ts";
 
 export const skillsRoot = fileURLToPath(new URL("../../../resources/ae/skills/", import.meta.url));
 export const roleSkills = {

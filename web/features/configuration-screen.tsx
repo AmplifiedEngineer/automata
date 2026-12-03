@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { ArrowLeft, Save } from "lucide-react";
-import { Button } from "../components/ui/button";
-import { Card } from "../components/ui/card";
-import { Input } from "../components/ui/input";
+import { Button } from "#/web/components/ui/button";
+import { Card } from "#/web/components/ui/card";
+import { Input } from "#/web/components/ui/input";
 import { errorMessage } from "./error-message";
 
 type Values = Record<string, string>;

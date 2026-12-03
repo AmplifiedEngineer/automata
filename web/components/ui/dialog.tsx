@@ -6,7 +6,7 @@ import {
   DialogTitle as DialogTitlePrimitive,
   DialogTrigger,
 } from "@ui-sdk/react/dialog";
-import { cn } from "../../lib/utils";
+import { cn } from "#/web/lib/utils";
 
 export const Dialog = DialogPrimitive;
 export { DialogTrigger };

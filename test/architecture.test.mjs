@@ -4,7 +4,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Workstream } from "../src/domain/workstream.ts";
-const src = fileURLToPath(new URL("../src/", import.meta.url));
+const root = fileURLToPath(new URL("../", import.meta.url));
+const src = join(root, "src");
 test("domain and application dependencies point inward", async () => {
   for (const layer of ["domain", "application"]) {
     const files = await readdir(join(src, layer), { recursive: true });
@@ -15,14 +16,16 @@ test("domain and application dependencies point inward", async () => {
         /(?:^import\s+[\w\s{},*]+?\s+from\s+|^import\s*\(\s*|^import\s*)['"]([^'"]+)['"]/gm,
       )) {
         const target = m[1];
-        if (!target.startsWith(".")) {
+        if (!target.startsWith(".") && !target.startsWith("#/")) {
           assert.ok(
             ["node:crypto", "neverthrow", "ts-pattern", "zod"].includes(target),
             file + " imports " + target,
           );
           continue;
         }
-        const dest = resolve(path, "..", target);
+        const dest = target.startsWith("#/")
+          ? resolve(root, target.slice(2))
+          : resolve(path, "..", target);
         assert.ok(
           [layer, "domain"].some((d) => dest.startsWith(join(src, d) + sep)),
           file + " imports " + target,

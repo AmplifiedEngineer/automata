@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Maximize2, Minimize2, X } from "lucide-react";
-import { Button } from "../components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "../components/ui/dialog";
+import { Button } from "#/web/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "#/web/components/ui/dialog";
 import { z } from "zod";
 import { usePoll } from "./queries";
 import { clock } from "./helpers";

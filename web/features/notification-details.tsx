@@ -1,6 +1,6 @@
 import { ExternalLink, X } from "lucide-react";
-import { Button } from "../components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "../components/ui/dialog";
+import { Button } from "#/web/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "#/web/components/ui/dialog";
 
 type Notification = {
   key: string;

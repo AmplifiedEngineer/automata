@@ -1,5 +1,5 @@
 import { LinearClient, type LinearDocument, type WorkflowState } from "@linear/sdk";
-import type { Config } from "../configuration/schema.ts";
+import type { Config } from "#/src/adapters/configuration/schema.ts";
 
 function linearFetch(url: string, init: RequestInit) {
   return fetch(url, {

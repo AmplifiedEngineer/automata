@@ -1,7 +1,7 @@
 import { createCloudClient } from "jira.js";
-import type { Config } from "../configuration/schema.ts";
+import type { Config } from "#/src/adapters/configuration/schema.ts";
 import { fields, plain } from "./jira-cli.adapter.ts";
-import type { DiscoveredIssue, TrackerIssue } from "../../application/ports/issue-tracker.ts";
+import type { DiscoveredIssue, TrackerIssue } from "#/src/application/ports/issue-tracker.ts";
 
 function required<T>(value: T | null | undefined, name: string): T {
   if (value === null || value === undefined) throw Error(`Jira response is missing ${name}`);

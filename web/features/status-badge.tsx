@@ -1,4 +1,4 @@
-import { Badge as ShadcnBadge } from "../components/ui/badge";
+import { Badge as ShadcnBadge } from "#/web/components/ui/badge";
 import { title } from "./helpers";
 
 export function Badge({ state }: { state: string }) {

@@ -1,10 +1,10 @@
-import { bootstrap } from "../configuration/schema.ts";
+import { bootstrap } from "#/src/adapters/configuration/schema.ts";
 import { homedir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdir, readFile, writeFile, rm, access, rename } from "node:fs/promises";
-import { command } from "../runtime/process.ts";
-import { automataConfigPath } from "../configuration/paths.ts";
+import { command } from "#/src/adapters/runtime/process.ts";
+import { automataConfigPath } from "#/src/adapters/configuration/paths.ts";
 import { z } from "zod";
 
 const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));

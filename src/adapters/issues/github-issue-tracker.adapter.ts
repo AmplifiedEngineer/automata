@@ -1,6 +1,6 @@
-import type { Config } from "../configuration/schema.ts";
+import type { Config } from "#/src/adapters/configuration/schema.ts";
 import type { Github } from "./github.adapter.ts";
-import type { DiscoveredIssue, TrackerIssue } from "../../application/ports/issue-tracker.ts";
+import type { DiscoveredIssue, TrackerIssue } from "#/src/application/ports/issue-tracker.ts";
 import { z } from "zod";
 
 const ghIssue = z.object({
