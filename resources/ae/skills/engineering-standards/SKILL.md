@@ -79,7 +79,7 @@ A PR MUST meet these criteria before requesting review:
 
 ### Review Comments
 
-- Code review comments SHOULD use Conventional Comments format: `<label> [decorations]: <subject>`, for example `issue (blocking): ...`. The labels are listed in the review skill (`ae:review` in Claude Code when installed as a plugin, `review` when copied in by hand, `$review` in Codex), in the Labels section of its `findings.md` reference.
+- Code review comments SHOULD use Conventional Comments format: `<label> [decorations]: <subject>`, for example `issue (blocking): ...`. The labels are listed in the Labels section of `plugins/ae/skills/review/references/findings.md` in this repository (`skills/review/references/findings.md` in an installed plugin). Read that file directly. Do not call the review skill for a label.
 - Blocking comments are for issues that MUST be resolved before merge: quality gaps, undocumented tech debt, security or data integrity concerns, missing tests, or architectural issues affecting future maintenance.
 - Blocking comments SHOULD be treated as opportunities for discussion, not hard stops. Valid resolutions: fix immediately, create a follow-up ticket, document the limitation, agree the concern is out of scope, or escalate to a design discussion.
 - Non-blocking feedback SHOULD be framed as suggestions: "one option here..." or "worth considering...".
