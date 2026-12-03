@@ -1,8 +1,8 @@
 import { Octokit } from "@octokit/rest";
 import { pull } from "./issue-tracker.schema.ts";
-import { command } from "../runtime/process.ts";
-import type { WorkstreamState } from "../../domain/model.ts";
-import type { PullRequests } from "../../application/ports/workflow.ts";
+import { command } from "#/src/adapters/runtime/process.ts";
+import type { WorkstreamState } from "#/src/domain/model.ts";
+import type { PullRequests } from "#/src/application/ports/workflow.ts";
 import { z } from "zod";
 
 const commentFields = "id body author {login __typename} authorAssociation";

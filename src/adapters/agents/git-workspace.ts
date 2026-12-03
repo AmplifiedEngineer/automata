@@ -1,16 +1,16 @@
 import { resolveRole, roleText, roleSkills, roleAssets, skillsRoot } from "./roles.ts";
-import type { Store } from "../journal/sqlite-journal.ts";
-import type { tracing } from "../telemetry/tracing.ts";
-import type { Config } from "../configuration/schema.ts";
-import type { Workspace, Stages } from "../../application/ports/workflow.ts";
+import type { Store } from "#/src/adapters/journal/sqlite-journal.ts";
+import type { tracing } from "#/src/adapters/telemetry/tracing.ts";
+import type { Config } from "#/src/adapters/configuration/schema.ts";
+import type { Workspace, Stages } from "#/src/application/ports/workflow.ts";
 import type {
   WorkstreamState,
   Checkout,
   Plan,
   Review,
   Implementation,
-} from "../../domain/model.ts";
-import type { Config as Policy } from "../configuration/schema.ts";
+} from "#/src/domain/model.ts";
+import type { Config as Policy } from "#/src/adapters/configuration/schema.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { agentProvider, containerAgentCommand } from "./coding-agents.ts";
 import { z } from "zod";
@@ -27,7 +27,7 @@ import {
 } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkProse } from "../../domain/public-text.ts";
+import { checkProse } from "#/src/domain/public-text.ts";
 import {
   claudeAuthMethod,
   codexAuthMethod,
@@ -36,11 +36,11 @@ import {
   limited,
   withCommandTicket,
   workerEnv,
-} from "../runtime/process.ts";
-import { Semaphore } from "../runtime/semaphore.ts";
-import { planMarkdown, planFilePath } from "../../domain/plan-markdown.ts";
-import { codexHomeDir } from "../configuration/paths.ts";
-import { withCodexSubscriptionSession } from "../runtime/codex-auth-lock.ts";
+} from "#/src/adapters/runtime/process.ts";
+import { Semaphore } from "#/src/adapters/runtime/semaphore.ts";
+import { planMarkdown, planFilePath } from "#/src/domain/plan-markdown.ts";
+import { codexHomeDir } from "#/src/adapters/configuration/paths.ts";
+import { withCodexSubscriptionSession } from "#/src/adapters/runtime/codex-auth-lock.ts";
 
 const skills = [
   "plan",

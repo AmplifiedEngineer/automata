@@ -1,15 +1,15 @@
 import { Database as DatabaseSync } from "bun:sqlite";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { identity } from "../issues/issue-tracker.factory.ts";
-import { Engine } from "../../application/workstreams.ts";
-import { terminateCommands } from "../runtime/process.ts";
-import { needsOperatorAction, retryDelayMs } from "../../domain/retry-policy.ts";
-import type { Store } from "../journal/sqlite-journal.ts";
-import type { Config } from "../configuration/schema.ts";
-import type { IssueTracker } from "../../application/ports/issue-tracker.ts";
-import type { PullRequests, Memory } from "../../application/ports/workflow.ts";
-import type { Worker } from "../agents/git-workspace.ts";
+import { identity } from "#/src/adapters/issues/issue-tracker.factory.ts";
+import { Engine } from "#/src/application/workstreams.ts";
+import { terminateCommands } from "#/src/adapters/runtime/process.ts";
+import { needsOperatorAction, retryDelayMs } from "#/src/domain/retry-policy.ts";
+import type { Store } from "#/src/adapters/journal/sqlite-journal.ts";
+import type { Config } from "#/src/adapters/configuration/schema.ts";
+import type { IssueTracker } from "#/src/application/ports/issue-tracker.ts";
+import type { PullRequests, Memory } from "#/src/application/ports/workflow.ts";
+import type { Worker } from "#/src/adapters/agents/git-workspace.ts";
 
 const HEARTBEAT_MS = 5000;
 export const STALE_MS = HEARTBEAT_MS * 4;

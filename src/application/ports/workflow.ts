@@ -1,5 +1,5 @@
 import type { IssueTracker } from "./issue-tracker.ts";
-import type { CommandJournal } from "../../domain/direction.ts";
+import type { CommandJournal } from "#/src/domain/direction.ts";
 import type {
   WorkstreamState,
   Checkout,
@@ -9,7 +9,7 @@ import type {
   Implementation,
   Recollection,
   PullDiscussion,
-} from "../../domain/model.ts";
+} from "#/src/domain/model.ts";
 export interface Journal extends CommandJournal {
   startRun(
     ticket: string,

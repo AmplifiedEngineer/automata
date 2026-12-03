@@ -1,9 +1,9 @@
-import type { IssueTracker } from "../../application/ports/issue-tracker.ts";
-import type { Config } from "../configuration/schema.ts";
-import type { TrackerIssue } from "../../application/ports/issue-tracker.ts";
+import type { IssueTracker } from "#/src/application/ports/issue-tracker.ts";
+import type { Config } from "#/src/adapters/configuration/schema.ts";
+import type { TrackerIssue } from "#/src/application/ports/issue-tracker.ts";
 import { z } from "zod";
 import { parse, discovered, issue } from "./issue-tracker.schema.ts";
-import { text } from "../configuration/schema.ts";
+import { text } from "#/src/adapters/configuration/schema.ts";
 import { ResultAsync } from "neverthrow";
 import { match } from "ts-pattern";
 import { JiraTracker } from "./jira-issue-tracker.adapter.ts";

@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Button } from "../../components/ui/button";
-import { Card } from "../../components/ui/card";
-import { Textarea } from "../../components/ui/textarea";
-import { errorMessage } from "../error-message";
+import { Button } from "#/web/components/ui/button";
+import { Card } from "#/web/components/ui/card";
+import { Textarea } from "#/web/components/ui/textarea";
+import { errorMessage } from "#/web/features/error-message";
 
 export function PlanReview({
   ticket,

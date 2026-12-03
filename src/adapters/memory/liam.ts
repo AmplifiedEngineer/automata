@@ -4,9 +4,9 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { Database as DatabaseSync } from "bun:sqlite";
 import { join } from "node:path";
-import { digest } from "../runtime/process.ts";
-import type { Config } from "../configuration/schema.ts";
-import type { Store } from "../journal/sqlite-journal.ts";
+import { digest } from "#/src/adapters/runtime/process.ts";
+import type { Config } from "#/src/adapters/configuration/schema.ts";
+import type { Store } from "#/src/adapters/journal/sqlite-journal.ts";
 
 const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const RPC_TIMEOUT_MS = 12000;

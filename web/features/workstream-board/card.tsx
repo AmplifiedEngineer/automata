@@ -9,17 +9,17 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { Button } from "../../components/ui/button";
-import { Card } from "../../components/ui/card";
-import { attention, title } from "../helpers";
-import type { WorkItem } from "../schemas";
-import { Badge } from "../status-badge";
+import { Button } from "#/web/components/ui/button";
+import { Card } from "#/web/components/ui/card";
+import { attention, title } from "#/web/features/helpers";
+import type { WorkItem } from "#/web/features/schemas";
+import { Badge } from "#/web/features/status-badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "../../components/ui/dropdown-menu";
+} from "#/web/components/ui/dropdown-menu";
 
 type WorkCardItem = WorkItem & { inQueue?: boolean; inBacklog?: boolean };
 type WorkCardProps = {

@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-export { digest, limited } from "../../domain/identity.ts";
-import { limited } from "../../domain/identity.ts";
-import { codexHomeDir } from "../configuration/paths.ts";
-import type { ProviderName } from "../../domain/model.ts";
+export { digest, limited } from "#/src/domain/identity.ts";
+import { limited } from "#/src/domain/identity.ts";
+import { codexHomeDir } from "#/src/adapters/configuration/paths.ts";
+import type { ProviderName } from "#/src/domain/model.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 const commandTicket = new AsyncLocalStorage<{
   ticket: string;

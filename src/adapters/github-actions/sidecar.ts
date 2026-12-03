@@ -6,7 +6,7 @@ import { existsSync, renameSync, rmdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createServer } from "node:http";
 import { z } from "zod";
-import { automataConfigDir } from "../configuration/paths.ts";
+import { automataConfigDir } from "#/src/adapters/configuration/paths.ts";
 
 const repoSchema = z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/);
 const dispatchInput = z.strictObject({

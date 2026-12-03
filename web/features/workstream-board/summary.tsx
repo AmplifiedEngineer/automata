@@ -1,6 +1,6 @@
 import { Activity, CheckCircle2, CircleAlert, ListTodo } from "lucide-react";
-import { Card } from "../../components/ui/card";
-import type { WorkItem } from "../schemas";
+import { Card } from "#/web/components/ui/card";
+import type { WorkItem } from "#/web/features/schemas";
 
 type WorkstreamSummaryProps = {
   jobs: WorkItem[];

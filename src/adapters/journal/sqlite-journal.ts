@@ -1,11 +1,11 @@
 import type { Message } from "./message-schema.ts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { key as ticketKey, repo as repository } from "../configuration/schema.ts";
-import type { WorkstreamState } from "../../domain/model.ts";
-import type { OperatorCommand, ControlState } from "../../domain/direction.ts";
-import type { IssueTracker } from "../../application/ports/issue-tracker.ts";
-import type { Config } from "../configuration/schema.ts";
+import { key as ticketKey, repo as repository } from "#/src/adapters/configuration/schema.ts";
+import type { WorkstreamState } from "#/src/domain/model.ts";
+import type { OperatorCommand, ControlState } from "#/src/domain/direction.ts";
+import type { IssueTracker } from "#/src/application/ports/issue-tracker.ts";
+import type { Config } from "#/src/adapters/configuration/schema.ts";
 type JournalEvent = { id: number; at: string; body: string; kind: string };
 import { Database as DatabaseSync } from "bun:sqlite";
 import { join } from "node:path";

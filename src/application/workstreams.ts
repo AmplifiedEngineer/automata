@@ -6,15 +6,15 @@ import type {
   Operation,
   Comment,
   PullDiscussion,
-} from "../domain/model.ts";
-import type { Phase } from "../domain/workflow-state.ts";
+} from "#/src/domain/model.ts";
+import type { Phase } from "#/src/domain/workflow-state.ts";
 import type { DiscoveredIssue } from "./ports/issue-tracker.ts";
-import { transition } from "../domain/workflow-state.ts";
-import { Workstream } from "../domain/workstream.ts";
-import { checkProse } from "../domain/public-text.ts";
-import { digest, limited } from "../domain/identity.ts";
-import { inputs, event } from "../domain/discussion.ts";
-import { needsOperatorAction, retryAfterMs, retryDelayMs } from "../domain/retry-policy.ts";
+import { transition } from "#/src/domain/workflow-state.ts";
+import { Workstream } from "#/src/domain/workstream.ts";
+import { checkProse } from "#/src/domain/public-text.ts";
+import { digest, limited } from "#/src/domain/identity.ts";
+import { inputs, event } from "#/src/domain/discussion.ts";
+import { needsOperatorAction, retryAfterMs, retryDelayMs } from "#/src/domain/retry-policy.ts";
 import { z } from "zod";
 
 const approvalLine = /^approve plan (?:[a-f0-9]{16}|[1-9]\d*)$/i;

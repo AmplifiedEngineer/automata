@@ -1,5 +1,5 @@
-import type { Config } from "../configuration/schema.ts";
-import { command } from "../runtime/process.ts";
+import type { Config } from "#/src/adapters/configuration/schema.ts";
+import { command } from "#/src/adapters/runtime/process.ts";
 import { z } from "zod";
 
 export const fields = ["summary", "description", "assignee", "reporter", "status", "project"];

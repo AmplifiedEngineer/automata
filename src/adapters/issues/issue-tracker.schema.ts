@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { text, key, projectKey } from "../configuration/schema.ts";
+import { text, key, projectKey } from "#/src/adapters/configuration/schema.ts";
 export const discovered = z.array(
   z.object({
     key,

@@ -1,4 +1,4 @@
-import type { WorkItem } from "../schemas";
+import type { WorkItem } from "#/web/features/schemas";
 
 type WorkstreamColumn = {
   id: string;

@@ -1,6 +1,6 @@
-import { message } from "../journal/message-schema.ts";
+import { message } from "#/src/adapters/journal/message-schema.ts";
 import { Database as DatabaseSync } from "bun:sqlite";
-import { controlWorkstream } from "../../application/control.ts";
+import { controlWorkstream } from "#/src/application/control.ts";
 import { controlCommand, question as askRequest } from "./message-schema.ts";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -10,13 +10,13 @@ import { ResultAsync } from "neverthrow";
 import { match } from "ts-pattern";
 import { z } from "zod";
 import { STALE_MS } from "./daemon.ts";
-import { planMarkdown } from "../../domain/plan-markdown.ts";
+import { planMarkdown } from "#/src/domain/plan-markdown.ts";
 import { readSetupConfiguration, updateSetupConfiguration } from "./setup-wizard.ts";
-import type { Store } from "../journal/sqlite-journal.ts";
-import type { Config } from "../configuration/schema.ts";
-import type { WorkstreamState } from "../../domain/model.ts";
-import type { ControlState } from "../../domain/direction.ts";
-import type { IssueTracker } from "../../application/ports/issue-tracker.ts";
+import type { Store } from "#/src/adapters/journal/sqlite-journal.ts";
+import type { Config } from "#/src/adapters/configuration/schema.ts";
+import type { WorkstreamState } from "#/src/domain/model.ts";
+import type { ControlState } from "#/src/domain/direction.ts";
+import type { IssueTracker } from "#/src/application/ports/issue-tracker.ts";
 
 const root = fileURLToPath(new URL("../../../dist/", import.meta.url));
 const allowedFile = /^\/(?:index\.html|assets\/[\w.-]+\.(?:js|css))$/;
