@@ -8,6 +8,16 @@ user-invocable: false
 
 Team engineering standards for code design, commits, pull requests, testing, and deployment. RFC 2119 keywords (MUST, SHOULD, etc.) carry their standard meanings.
 
+## Language rules
+
+When the code or diff touches a file of one of these kinds, load the matching index reference, then only the topic files the change needs. The Python and Rust indexes list their topic files and say when to load each one. The JavaScript reference is a single file, so load it whole.
+
+- `.js`, `.jsx`, `.ts`, `.tsx`, `.mjs`, `.cjs`: [references/javascript.md](references/javascript.md)
+- `.py`, `.pyi`: [references/python.md](references/python.md)
+- `.rs`: [references/rust.md](references/rust.md)
+
+The project's own conventions, config and linters win where they disagree with these references. Check `pyproject.toml`, `ruff.toml`, `Cargo.toml`, `clippy.toml`, the ESLint or Biome config, CI and the contributing guide first. When you review a diff, cite the rule and the lint or command that checks it.
+
 ## Code Design
 
 ### Principles
@@ -22,7 +32,7 @@ Team engineering standards for code design, commits, pull requests, testing, and
 ### Boundaries and interfaces
 
 - A module's dependencies MUST point one way. No import cycles between modules.
-- Untrusted or untyped input MUST be validated at the boundary where it enters, before any use. Boundaries include HTTP requests, environment variables and config, external API responses, queue and event payloads, and anything parsed off disk. Follow the project's own language conventions and linters for how to do this.
+- Untrusted or untyped input MUST be validated at the boundary where it enters, before any use. Boundaries include HTTP requests, environment variables and config, external API responses, queue and event payloads, and anything parsed off disk. Follow the project's own language conventions and linters for how to do this, and see the language references for tool-specific advice.
 - A change to a published interface (an API response, a database schema, an event payload, an exported function) MUST be additive first: add the new shape, migrate the readers, remove the old shape in a later change. Never break a consumer and its producer in the same deploy.
 - Model a multi-step process as a named sequence of steps, not implicit control flow spread across helpers.
 
@@ -39,7 +49,7 @@ Team engineering standards for code design, commits, pull requests, testing, and
 - An error MUST NOT be silently swallowed. Handle it, log it with context, or let it propagate to a layer that does.
 - Error messages state exactly what failed and why, in plain language. They MUST NOT carry PII or PHI; reference a record by a non-sensitive identifier instead.
 - Service and API operations SHOULD be idempotent and safely retryable wherever the operation allows. Retries SHOULD use backoff.
-- Log at boundaries and at each failure point of a multi-step process, so a failure's location is visible from the logs alone. Logs MUST NOT contain secrets, PII, or PHI.
+- Log at boundaries, and at each step of a multi-step process that handles a failure, so a failure's location is visible from the logs alone. A step that re-raises the error logs nothing, so each failure is logged once, where it is handled. Logs MUST NOT contain secrets, PII, or PHI.
 
 ## Commits
 
