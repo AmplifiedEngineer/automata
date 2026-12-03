@@ -9,10 +9,13 @@ For each finding:
 1. **True.** Read the cited lines again. Follow the failure where that is cheap. Confirm an `[unverified]` finding, drop it, or keep it with the tag stated.
 2. **Label.** The label and its decorations match the real impact.
 3. **Place.** The file and line are right. In a stack of PRs, the finding sits on the PR that owns the code.
+4. **Level, in both directions.** Compare each finding with "What blocks a merge" in `findings.md`. Lower a blocking finding that does not meet it. Raise a non-blocking finding or a `question` that does: a traced defect a user meets in normal use blocks, whatever the reviewer called it.
+
+Then close the map. Lay the reviewers' maps over your own. An item counts as covered when one reviewer wrote what it tried, with a place in the code. An item of yours that no reviewer listed, or that has only `not checked` or a bare "ok", is not covered: apply its check yourself now, and add what you find to the list. Run steps 1 to 4 on every finding you add here too. This step is where a finding that one reviewer in several would catch stops depending on luck.
 
 Drop a finding that does not hold. Relabel one with the wrong label. Move one in the wrong place. Merge duplicates from different lenses and keep the clearest. Drop praise and asides that ask for no change.
 
-Check the label of every blocking finding against "What blocks a merge" in `findings.md`, and lower the ones that do not meet it. Re-read the test yourself for any finding that says what a test does or does not cover. Those claims are wrong more often than claims about the code under test.
+Re-read the test yourself for any finding that says what a test does or does not cover. Those claims are wrong more often than claims about the code under test.
 
 Read the cited lines and what the trace needs, not whole files. Then work out the verdict, the confidence and the order again from the swept list.
 
@@ -25,7 +28,8 @@ Mode: <lenses with separate reviewers | lenses in one session | one pass> · <N>
 
 ### Overview
 <one to three sentences: why this verdict>
-Sweep: <N> kept, <N> dropped, <N> relabelled, <N> moved
+Sweep: <N> kept, <N> dropped, <N> relabelled, <N> moved, <N> raised
+Map: <N> items · <N> ruled by reviewers · <N> ruled in the sweep · <N> not checked
 
 ### Reviewers
 <lens reviews only: each lens with its result, for example "security: 2 · tests: 0 · perf: not run">
