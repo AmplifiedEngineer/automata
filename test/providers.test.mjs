@@ -1,34 +1,38 @@
-import test from "bun:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { Jira } from "../src/adapters/issues/jira-cli.adapter.ts";
 import { Github } from "../src/adapters/issues/github.adapter.ts";
 import { inputs } from "../src/domain/discussion.ts";
-test("Jira cursor pagination uses the current user, project routing and exact configured status", async () => {
-  const j = new Jira({
-    projects: {
-      CLIP: {},
-    },
-    status: "In Progress",
-  });
-  const calls = [];
-  j.api = async (path, body) => {
-    calls.push({
-      path,
-      body,
-    });
-    return body.nextPageToken
-      ? {
-          issues: [2],
-        }
-      : {
-          issues: [1],
-          nextPageToken: "next",
-        };
+test("Jira discovery builds the configured project query and maps work items", async () => {
+  const j = new Jira({ projects: { CLIP: {} }, status: "In Progress" });
+  let twgArgs;
+  let acliArgs;
+  j.invoke = async (twg, acli) => {
+    twgArgs = twg;
+    acliArgs = acli;
+    return {
+      source: "twg",
+      value: {
+        issues: [
+          {
+            key: "CLIP-1",
+            fields: {
+              summary: "Fix the issue",
+              project: { key: "CLIP" },
+              status: { name: "In Progress" },
+            },
+          },
+        ],
+      },
+    };
   };
-  assert.deepEqual(await j.discover(), [1, 2]);
-  assert.equal(calls[0].path, "search/jql");
-  assert.match(calls[0].body.jql, /assignee = currentUser\(\) AND status = "In Progress"/);
-  assert.equal(calls[1].body.nextPageToken, "next");
+  const [issue] = await j.discover();
+  assert.equal(issue.key, "CLIP-1");
+  assert.equal(issue.fields.project.key, "CLIP");
+  assert.equal(issue.fields.summary, "Fix the issue");
+  assert.match(twgArgs[twgArgs.indexOf("--jql") + 1], /project in \(CLIP\)/);
+  assert.match(twgArgs[twgArgs.indexOf("--jql") + 1], /assignee = currentUser\(\)/);
+  assert.ok(acliArgs.includes("--json"));
 });
 test("Jira reporter and configured decision makers can answer a planning question", () => {
   const i = {
@@ -85,17 +89,16 @@ test("nested GitHub review thread comments are paged past 100 entries", async ()
                 {
                   id: "T",
                   isResolved: false,
+                  isOutdated: false,
+                  path: "src/example.ts",
+                  line: 4,
                   comments: {
                     nodes: [c],
-                    pageInfo: {
-                      hasNextPage: true,
-                    },
+                    pageInfo: { hasNextPage: true, endCursor: "comment-1" },
                   },
                 },
               ],
-              pageInfo: {
-                hasNextPage: false,
-              },
+              pageInfo: { hasNextPage: false, endCursor: null },
             },
           },
         },
@@ -110,13 +113,8 @@ test("nested GitHub review thread comments are paged past 100 entries", async ()
             },
           ],
           pageInfo: vars.after
-            ? {
-                hasNextPage: false,
-              }
-            : {
-                hasNextPage: true,
-                endCursor: "next",
-              },
+            ? { hasNextPage: false, endCursor: null }
+            : { hasNextPage: true, endCursor: "next" },
         },
       },
     };
@@ -142,6 +140,7 @@ test("CI adapter ignores a superseded legacy failure and retains latest failing 
           {
             id: 1,
             name: "build",
+            html_url: "https://github.com/test/repo/actions/runs/1",
             conclusion: "failure",
             output: {
               summary: "bad",
@@ -151,14 +150,23 @@ test("CI adapter ignores a superseded legacy failure and retains latest failing 
       : [
           {
             context: "lint",
+            id: 2,
+            target_url: null,
+            description: null,
             state: "success",
           },
           {
             context: "lint",
+            id: 3,
+            target_url: null,
+            description: null,
             state: "failure",
           },
           {
             context: "e2e",
+            id: 4,
+            target_url: null,
+            description: null,
             state: "error",
           },
         ];

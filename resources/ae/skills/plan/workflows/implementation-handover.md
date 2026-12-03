@@ -1,14 +1,17 @@
 # Implementation Handover
 
 ## Purpose
+
 Translate architectural decisions into actionable implementation instructions.
 
 ## Required references
+
 - `../references/document-storage.md`
 - `../references/knowledge-model.md`
 - `../references/evidence.md`
 
 ## Procedure
+
 1. Confirm scope and acceptance criteria.
 2. Summarise relevant architecture and decisions.
 3. Identify affected components and interfaces.
@@ -21,7 +24,9 @@ Translate architectural decisions into actionable implementation instructions.
 10. Identify unresolved decisions and risks.
 
 ## Output
-A traceable implementation plan, saved in the plans folder of the document root (default `docs/ae/plans/<slug>.md`) with `Status: draft` as the storage contract says. Ask the user to approve it. Set `Status: approved` only on their confirmation, and hand the plan to the implement skill only after that. The plan contains:
+
+A traceable implementation plan, saved in the plans folder of the document root (default `docs/ae/plans/<slug>.md`, unless repository guidance configures another root) with `Status: draft` as the storage contract says. Ask the user to approve it. Set `Status: approved` only on their confirmation, and hand the plan to the implement skill only after that. The plan contains:
+
 - Objective and scope
 - Requirements
 - Design decisions
@@ -37,11 +42,13 @@ Design the how, not only the what. The implement skill executes the plan and fil
 Ask the right questions early. Before you write the increments, list every decision that evidence cannot settle. Walk these areas: interfaces, data shapes and migration, error and failure behaviour, security and privacy, performance limits, compatibility, rollout and rollback, and tests. Ask the user one question at a time, with your recommended answer. Skip a question the repository or the research skill already answers.
 
 For security, settle these in every plan that adds an entry point, a link, a token or a credential:
+
 - Who can reach the new behaviour and how the code checks it. If the repository has no sign-in or roles, that is still a decision: ask whether anyone may use it or whether access needs a new check.
 - Where each secret, token or credential is created, stored, rotated and expired.
 - Whether it may appear in logs, error messages, URLs or test output.
 
 A good plan has no open decisions and no gap that could block the implement skill. Before you ask for approval, read each increment as the implement skill would and ask: can I do this with no question? Check these:
+
 - Every file, interface and data shape the step touches is named, and you confirmed it exists or is to be created.
 - The order of steps and the dependencies between them are explicit.
 - Every edge case, error path and failure mode has a stated behaviour.

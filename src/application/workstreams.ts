@@ -868,8 +868,10 @@ export class Engine {
         await this.workspace.push(j, work, sha);
       }
       if (this.interrupted(j, true)) return;
-      const prText = required(o.prText, "prepared pull request text");
-      if (!j.pr) j.pr = await this.pullRequests.open(j, prText.title, prText.body);
+      if (!j.pr) {
+        const prText = required(o.prText, "prepared pull request text");
+        j.pr = await this.pullRequests.open(j, prText.title, prText.body);
+      }
       transition(o, "receipt");
       this.save(j, "published", {
         pr: j.pr,
@@ -1170,7 +1172,7 @@ export class Engine {
       !this.stopping &&
       this.journal.workMode() === "running" &&
       this.queue.size &&
-      this.active.size === 0
+      this.active.size < this.c.maxParallelWorkstreams
     ) {
       const entry = this.queue.entries().next().value;
       if (!entry) return;

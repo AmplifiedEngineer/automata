@@ -6,7 +6,7 @@ import { dirname, resolve, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { bootstrap, spec, settings, project, parse } from "./schema.ts";
-import { automataConfigDir } from "./paths.ts";
+import { automataConfigDir, expandHomePath } from "./paths.ts";
 
 const tables = [
   "CREATE TABLE IF NOT EXISTS tenants(id TEXT PRIMARY KEY, settings TEXT NOT NULL)",
@@ -19,7 +19,7 @@ function errorCode(value: unknown): string | undefined {
     : undefined;
 }
 async function stateRootFor(base: string, configured: string) {
-  const root = resolve(configured);
+  const root = resolve(base, expandHomePath(configured));
   if (resolve(base) !== resolve(automataConfigDir())) return root;
   const parts = relative(base, root).split(sep);
   if (parts[0] !== "var") return root;
@@ -59,13 +59,13 @@ export async function configuration(
   const base = dirname(resolve(path)),
     raw = z.record(z.string(), z.unknown()).parse(JSON.parse(await readFile(path, "utf8"))),
     boot = parse(bootstrap, raw, "bootstrap");
-  const stateRoot = await stateRootFor(base, resolve(base, boot.stateDir)),
+  const stateRoot = await stateRootFor(base, boot.stateDir),
     stateDir = boot.tenant === "default" ? stateRoot : join(stateRoot, "tenants", boot.tenant);
   await mkdir(stateDir, { recursive: true, mode: 0o700 });
   const cache = join(stateDir, "dashboard-settings.json");
   let url = boot.registryUrl;
   if (url.startsWith("file:")) {
-    const db = resolve(base, url.slice(5));
+    const db = resolve(base, expandHomePath(url.slice(5)));
     await mkdir(dirname(db), { recursive: true });
     url = pathToFileURL(db).href;
   }

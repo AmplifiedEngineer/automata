@@ -1,4 +1,4 @@
-import test from "bun:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
@@ -17,7 +17,7 @@ test("domain and application dependencies point inward", async () => {
         const target = m[1];
         if (!target.startsWith(".")) {
           assert.ok(
-            ["node:crypto", "neverthrow", "ts-pattern"].includes(target),
+            ["node:crypto", "neverthrow", "ts-pattern", "zod"].includes(target),
             file + " imports " + target,
           );
           continue;

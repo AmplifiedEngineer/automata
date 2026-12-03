@@ -1,10 +1,10 @@
 import React, { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
-import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
-import { Textarea } from "../components/ui/textarea";
-import { errorMessage } from "./error-message";
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
+import { Textarea } from "../../components/ui/textarea";
+import { errorMessage } from "../error-message";
 
 export function Composer({ ticket, closed }: { ticket: string; closed: boolean }) {
   const queryClient = useQueryClient();

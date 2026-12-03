@@ -11,5 +11,11 @@
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "strict": true
   },
-  "include": ["src/**/*.ts", "web/**/*.tsx", "vite.config.ts"]
+  "include": [
+    "src/**/*.ts",
+    "web/**/*.tsx",
+    "e2e/**/*.ts",
+    "playwright.config.ts",
+    "vite.config.ts"
+  ]
 }

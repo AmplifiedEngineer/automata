@@ -727,7 +727,7 @@ export class Worker implements Workspace {
   async planFile(job: WorkstreamState, plan: Plan, approval: string): Promise<string> {
     const worktree = job.op?.w?.dir;
     if (!worktree) throw Error("Cannot save approved plan without an active worktree");
-    const dir = join(worktree, "docs", "ae", "plans");
+    const dir = join(worktree, ".ae", "plans");
     await mkdir(dir, {
       recursive: true,
     });

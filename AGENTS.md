@@ -1,5 +1,7 @@
 # Engineering guidance
 
+- Store repository plans under `.ae/plans/`; keep `docs/ae/` ignored as requested.
+
 Follow the repository's [engineering standards](resources/ae/skills/engineering-standards/SKILL.md) and [architecture compliance rules](resources/ae/skills/implement/references/architecture-compliance.md). These project-specific rules make those standards concrete for AE Automata.
 
 ## Web application
@@ -8,6 +10,7 @@ Follow the repository's [engineering standards](resources/ae/skills/engineering-
 - Use TanStack Query for server state: fetching, caching, mutation state, invalidation and refetching. Do not copy query data into component state. Use React state or reducers for short-lived UI state, and effects only to synchronize with browser or external systems.
 - Keep UI modules feature-oriented and composable. Prefer small components with explicit props and callbacks over one large component or implicit shared state. Add a state library only when a concrete coordination problem is not handled cleanly by React and TanStack Query.
 - Use the existing shadcn components and semantic theme tokens. Keep keyboard access, focus behavior, responsive layouts and reduced-motion support in scope. Avoid custom CSS unless a layout cannot be expressed clearly with the existing tokens and utilities.
+- UI SDK currently backs the shared dialog behavior. Before adding or changing UI SDK components, read `node_modules/@ui-sdk/react/docs/llms.txt` and the relevant component guide; keep the library behind `web/components/ui` and preserve the app's theme tokens.
 
 ## Worker and backend
 

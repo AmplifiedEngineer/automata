@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
 import { ExternalLink, X } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "../components/ui/dialog";
 
 type Notification = {
   key: string;
@@ -52,15 +52,6 @@ export function NotificationDetails({
   onClose: () => void;
   onOpenTicket: (key: string) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    element.showModal();
-    return () => element.close();
-  }, []);
-
   const details = notification.details ?? {};
   const kindLabel =
     notification.kind === "error"
@@ -76,69 +67,60 @@ export function NotificationDetails({
               : label(notification.kind);
 
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby="notification-detail-title"
-      className="m-0 h-dvh w-screen max-h-dvh max-w-none overflow-hidden bg-transparent p-0 text-foreground backdrop:bg-black/40 backdrop:backdrop-blur-sm sm:m-auto sm:h-[90dvh] sm:w-[90vw] sm:max-h-[90dvh] sm:rounded-xl sm:border sm:bg-card"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === dialog.current) onClose();
-      }}
-    >
-      <section className="flex h-full min-h-0 flex-col bg-card text-card-foreground">
-        <header className="flex items-start justify-between gap-4 border-b bg-muted/50 px-4 py-4 sm:px-6">
-          <div className="min-w-0">
-            <p className="m-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {kindLabel} · {notification.key}
-            </p>
-            <h2 id="notification-detail-title" className="mt-1 break-words text-lg font-semibold">
-              {notification.message || kindLabel}
-            </h2>
-            <time className="mt-1 block text-xs text-muted-foreground">
-              {new Date(notification.at).toLocaleString()}
-            </time>
-          </div>
-          <Button
-            variant="outline"
-            size="icon-sm"
-            aria-label="Close notification details"
-            onClick={onClose}
-          >
-            <X />
-          </Button>
-        </header>
-        <div className="min-h-0 flex-1 space-y-5 overflow-auto p-4 sm:p-6">
-          {Object.entries(details).length ? (
-            <dl className="space-y-4">
-              {Object.entries(details).map(([key, value]) => (
-                <div className="min-w-0 border-b pb-3 last:border-0" key={key}>
-                  <dt className="mb-1 text-xs font-medium capitalize text-muted-foreground">
-                    {label(key)}
-                  </dt>
-                  <dd className="m-0 break-words text-sm leading-relaxed">
-                    <Value value={value} />
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className="text-sm text-muted-foreground">No additional details were recorded.</p>
-          )}
-          {notification.key !== "Dashboard" && (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="md:left-1/2 md:right-auto md:top-1/2 md:h-[90dvh] md:w-[90vw] md:max-w-5xl md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-xl">
+        <section className="flex h-full min-h-0 flex-col bg-card text-card-foreground">
+          <header className="flex items-start justify-between gap-4 border-b bg-muted/50 px-4 py-4 sm:px-6">
+            <div className="min-w-0">
+              <p className="m-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                {kindLabel} · {notification.key}
+              </p>
+              <DialogTitle className="mt-1 break-words text-lg">
+                {notification.message || kindLabel}
+              </DialogTitle>
+              <time className="mt-1 block text-xs text-muted-foreground">
+                {new Date(notification.at).toLocaleString()}
+              </time>
+            </div>
             <Button
-              onClick={() => {
-                onClose();
-                onOpenTicket(notification.key);
-              }}
+              variant="outline"
+              size="icon-sm"
+              aria-label="Close notification details"
+              onClick={onClose}
             >
-              Open ticket <ExternalLink />
+              <X />
             </Button>
-          )}
-        </div>
-      </section>
-    </dialog>
+          </header>
+          <div className="min-h-0 flex-1 space-y-5 overflow-auto p-4 sm:p-6">
+            {Object.entries(details).length ? (
+              <dl className="space-y-4">
+                {Object.entries(details).map(([key, value]) => (
+                  <div className="min-w-0 border-b pb-3 last:border-0" key={key}>
+                    <dt className="mb-1 text-xs font-medium capitalize text-muted-foreground">
+                      {label(key)}
+                    </dt>
+                    <dd className="m-0 break-words text-sm leading-relaxed">
+                      <Value value={value} />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="text-sm text-muted-foreground">No additional details were recorded.</p>
+            )}
+            {notification.key !== "Dashboard" && (
+              <Button
+                onClick={() => {
+                  onClose();
+                  onOpenTicket(notification.key);
+                }}
+              >
+                Open ticket <ExternalLink />
+              </Button>
+            )}
+          </div>
+        </section>
+      </DialogContent>
+    </Dialog>
   );
 }
