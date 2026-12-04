@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ae",
-  "version": "0.15.0",
-  "description": "Plan, implement, research, review, audit, debug, fix, commit, pull-request, pr-comments, handoff and atlassian skills, plus the writing-style and engineering-standards skills that other skills load, for Codex and Claude Code.",
+  "version": "0.16.0",
+  "description": "Plan, implement, research, review, audit, debug, fix, commit, pull-request, pr-comments, handoff, atlassian and install-agents skills, plus the writing-style and engineering-standards skills that other skills load, and ten subagents (explorer, reviewer, critic, builder and others), for Codex and Claude Code.",
   "author": {
     "name": "Igor Santos"
   },
