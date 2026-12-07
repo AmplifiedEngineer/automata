@@ -12,7 +12,7 @@ case "${1:-}" in
 esac
 
 # Codex reads every agent from one shared folder, so the prefix keeps ours apart from the user's.
-# check.mjs fails when this differs from CODEX_NAME_PREFIX in .github/scripts/codex-agents.mjs.
+# check.mjs fails when this differs from INSTALL_FILE_PREFIX in .github/scripts/codex-agents.mjs.
 prefix="ae-"
 here=$(cd "$(dirname "$0")" && pwd)
 src="$here/../../../agents"
