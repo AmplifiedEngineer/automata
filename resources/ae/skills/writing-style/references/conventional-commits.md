@@ -48,7 +48,7 @@ Pick the type from what the change does for the user, and from what the files ar
 | `chore` | Upkeep that fits no other type | `chore: remove the unused fixtures` |
 | `revert` | Undo an earlier commit | `revert: undo the retry change in the sync job` |
 
-Use exactly these 11 lowercase types in a commit message and a PR title, and no other. The type must not contradict the changed files: a change to only docs files cannot be `feat`, `fix`, `refactor` or `perf`; only test files cannot be `feat`, `refactor`, `perf` or `docs`; only CI files cannot be `feat` or `docs`; only lock files, or manifests next to a lock file, cannot be `feat`, `fix`, `refactor` or `docs`. Apply this rule to every commit, every amend and every PR title.
+Use exactly these 11 lowercase types in a commit message and a PR title, and no other. The type must not contradict the changed files: a change to only docs files cannot be `feat`, `fix`, `refactor` or `perf`; only test files cannot be `feat`, `refactor`, `perf` or `docs`; only CI files cannot be `feat` or `docs`; only lock files, or manifests next to a lock file, cannot be `feat`, `fix`, `refactor` or `docs`. Apply this rule to every commit, every amend and every PR title. A Markdown file under a `skills`, `agents`, `commands` or `prompts` folder is a prompt that ships, not a docs file, so a change to it follows the behavior it changes.
 
 ## Scope
 

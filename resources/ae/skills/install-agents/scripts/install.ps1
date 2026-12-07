@@ -8,7 +8,7 @@ param([switch]$Force)
 $ErrorActionPreference = 'Stop'
 
 # Codex reads every agent from one shared folder, so the prefix keeps ours apart from the user's.
-# check.mjs fails when this differs from CODEX_NAME_PREFIX in .github/scripts/codex-agents.mjs.
+# check.mjs fails when this differs from INSTALL_FILE_PREFIX in .github/scripts/codex-agents.mjs.
 $prefix = 'ae-'
 $pluginRoot = Join-Path $PSScriptRoot (Join-Path '..' (Join-Path '..' '..'))
 $source = Join-Path $pluginRoot 'agents'
