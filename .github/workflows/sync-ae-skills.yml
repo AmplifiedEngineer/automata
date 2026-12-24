@@ -76,6 +76,15 @@ jobs:
           git commit -m "chore(skills): sync AE skills to v${version}"
           git push origin "$branch"
 
+          # The branch rules need signed commits. GitHub signs a commit that a
+          # bot makes through the API, so replace the pushed one with a copy.
+          signed="$(gh api "repos/$GITHUB_REPOSITORY/git/commits" \
+            -f "message=$(git log -1 --format=%B)" \
+            -f "tree=$(git rev-parse 'HEAD^{tree}')" \
+            -f "parents[]=$(git rev-parse HEAD^)" --jq .sha)"
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" \
+            -f "sha=$signed" -F force=true >/dev/null
+
           gh pr create --draft --base main --head "$branch" \
             --title "chore(skills): sync AE skills to v${version}" \
             --body-file "$body_file"
