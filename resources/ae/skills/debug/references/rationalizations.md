@@ -11,7 +11,7 @@ Read this when tempted to skip a phase of the debug process.
 | "Several fixes at once saves time" | You cannot tell what worked, and it causes new bugs. |
 | "The reference is long, I will adapt the gist" | Partial understanding guarantees bugs. Read it fully. |
 | "I see the problem, let me fix it" | Seeing the symptom is not understanding the cause. |
-| "One more fix attempt" (after 2+) | 3+ failures means an architecture problem. Question the pattern, do not fix again. |
+| "One more fix attempt" (after 2+) | 3+ failures on one problem mean an architecture problem for that problem. Question its pattern, do not fix it again. Other problems keep their own counts. |
 
 ## More red flags
 
