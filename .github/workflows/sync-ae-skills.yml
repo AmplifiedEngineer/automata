@@ -48,7 +48,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="$(bun -e 'console.log((await Bun.file("resources/ae/plugin.json").json()).version)')"
-          branch="automation/sync-ae-skills-v${version}"
+          branch="tmp/prove-sync-v${version}"
           existing="$(gh pr list --state all --head "$branch" --json number --jq 'length')"
           if [ "$existing" -gt 0 ]; then
             echo "A PR for v${version} already exists."
