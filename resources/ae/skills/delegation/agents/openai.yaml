@@ -1,0 +1,7 @@
+interface:
+  display_name: "Delegation"
+  short_description: "When to delegate, which agent to pick, how to brief it and check the result"
+  default_prompt: "Load $delegation before you start a subagent, and when one returns or goes quiet."
+
+policy:
+  allow_implicit_invocation: true
