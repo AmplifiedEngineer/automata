@@ -25,6 +25,7 @@ Read the cited lines and what the trace needs, not whole files. Then work out th
 ## <PR number or branch>: <title>
 <N> files · +<added> -<removed> · <VERDICT> · confidence <HIGH|MEDIUM|LOW>
 Mode: <lenses with separate reviewers | lenses in one session | one pass> · <N> changed lines · <why, when one pass>
+Stack: <only for a PR in a stack: `Stack of <n> PRs (<open> open, <merged> merged). Scope: this PR only | whole stack.`>
 
 ### Overview
 <one to three sentences: why this verdict>
@@ -38,7 +39,7 @@ Map: <N> items · <N> ruled by reviewers · <N> ruled in the sweep · <N> not ch
 <numbered findings in full: every blocking finding, then questions, then at most five non-blocking findings, the most useful first>
 
 ### Also noted
-<the remaining non-blocking findings, one line each: `file:line` and the point. Group ones that share a cause.>
+<the remaining non-blocking findings, one line each: `file:line` and the point. Group ones that share a cause. In a stack, add one line per finding dropped as `fixed above in #<n>`.>
 
 ### Verification
 | File | Read | Lines | Findings |
