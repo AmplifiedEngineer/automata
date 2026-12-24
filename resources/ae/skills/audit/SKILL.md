@@ -48,7 +48,16 @@ Check each dimension in [references/dimensions.md](references/dimensions.md). Fo
 - List what the repo does well. Strengths show what to keep.
 - Put the ugly parts that need the most urgent action first. Do not bury a Critical finding in a table.
 
-When your host can start subagents and the repo is large, split this phase: one subagent per group of dimensions, all started in the same turn. Give each the hard rules above, its dimensions, the repo path and the churn results. Treat what comes back as leads. Open the cited file and line yourself before a finding goes in the report. With no subagents, work the dimensions one after another.
+If you are a subagent, such as `ae:auditor`, or your host has no subagents, work the dimensions yourself, one after another. Otherwise, when the repo is large, split this phase: one subagent per group of dimensions, all started in the same turn. Load the delegation skill first (`ae:delegation` in Claude Code when installed as a plugin, `delegation` when copied in by hand, `$delegation` in Codex). If it is not available, carry on with the steps here.
+
+Start each as `ae:reviewer`, or as a general subagent when that agent is not available. Its brief holds:
+
+- The hard rules above, its dimensions, the Severity section of [references/dimensions.md](references/dimensions.md), the repo path and the churn results.
+- There is no diff, head commit or change map, so the reviewer rules on those and the `[]` reply do not apply.
+- Read only: do not edit, install or post anything, and do not run project code.
+- Return every finding in full with `file:line`, the exact code, the severity, and `fact` or `judgment`, plus one sentence for each healthy dimension.
+
+Treat what comes back as leads. Open the cited file and line yourself before a finding goes in the report.
 
 ### Phase 3: Strategy
 
