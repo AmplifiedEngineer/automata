@@ -2,7 +2,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 const target = "http://127.0.0.1:" + (process.env.AE_DASHBOARD_PORT ?? "4781");
 export default defineConfig({
-  plugins:[tailwindcss()],
+  plugins: [tailwindcss()],
   root: "web",
   build: { outDir: "../dist", emptyOutDir: true },
   server: {

@@ -67,11 +67,11 @@ This is an **illustrative managed-service estimate**, not an invoice forecast. I
 
 ### Cloudflare costs
 
-| Deployment shape | Cloudflare Tunnel | Cloudflare Access | Cost implication |
-| --- | ---: | ---: | --- |
-| Hosted SaaS, shared API | One/few shared tunnels | Access for staff/admins; customer users authenticate through product identity | First 1,000 tunnels are included. Tenant count alone does not add tunnel charges. |
-| Customer-hosted agent, one tunnel per tenant | One tunnel per installation | Access users per installation/account | First 1,000 tunnels included; additional tunnels are $4.50 each/month. |
-| Every product user authenticated as an Access seat | Shared tunnel | First 50 active users free, then $7/active user/month | 1,000 users: $6,650/month. Prefer application-level customer identity to avoid charging Access per SaaS user. |
+| Deployment shape                                   |           Cloudflare Tunnel |                                                             Cloudflare Access | Cost implication                                                                                              |
+| -------------------------------------------------- | --------------------------: | ----------------------------------------------------------------------------: | ------------------------------------------------------------------------------------------------------------- |
+| Hosted SaaS, shared API                            |      One/few shared tunnels | Access for staff/admins; customer users authenticate through product identity | First 1,000 tunnels are included. Tenant count alone does not add tunnel charges.                             |
+| Customer-hosted agent, one tunnel per tenant       | One tunnel per installation |                                         Access users per installation/account | First 1,000 tunnels included; additional tunnels are $4.50 each/month.                                        |
+| Every product user authenticated as an Access seat |               Shared tunnel |                         First 50 active users free, then $7/active user/month | 1,000 users: $6,650/month. Prefer application-level customer identity to avoid charging Access per SaaS user. |
 
 For a tunnel-per-customer model, 10,000 tenants means 9,000 paid tunnels: **$40,500/month** (about **A$60,900/month** at USD/AUD 1.5042). For a shared hosted service, the tunnel line remains near zero; use Access for the small operator/admin group and use the product's own tenant auth for customer seats.
 
@@ -87,10 +87,10 @@ For a tunnel-per-customer model, 10,000 tenants means 9,000 paid tunnels: **$40,
 Assume **10 tickets per tenant per month**, with 2 worker task-hours per ticket, and one 2 vCPU / 4 GB always-on control-plane task. This cost table uses shared Cloudflare ingress, product-level tenant authentication, one Turso Developer plan, and no Access charge for customer seats.
 
 | Tenants | Tickets/month | Worker compute | Model: GPT-6.2 Sol | Model: GPT-6.2 Astra | Estimated subtotal: Sol to Astra |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 10 | 100 | $23.68 | $200 | $800 | **$315 to $915/month** |
-| 100 | 1,000 | $236.80 | $2,000 | $8,000 | **$2,328 to $8,328/month** |
-| 1,000 | 10,000 | $2,368.00 | $20,000 | $80,000 | **$22,459 to $82,459/month** |
+| ------: | ------------: | -------------: | -----------------: | -------------------: | -------------------------------: |
+|      10 |           100 |         $23.68 |               $200 |                 $800 |           **$315 to $915/month** |
+|     100 |         1,000 |        $236.80 |             $2,000 |               $8,000 |       **$2,328 to $8,328/month** |
+|   1,000 |        10,000 |      $2,368.00 |            $20,000 |              $80,000 |     **$22,459 to $82,459/month** |
 
 Subtotals include $86.43 shared control plane and $4.99 Turso Developer plan. The 10-tenant scenario could be about $5/month cheaper if it stays within Turso Free. At the reference FX rate of USD 1 = AUD 1.5042, the 1,000-tenant subtotal is about **A$33.8k to A$124.0k/month**. The model is the dominant cost and should be budgeted per tenant with hard monthly caps, per-stage model routing, cached prompts, and usage alerts.
 
@@ -111,10 +111,10 @@ Treat the Fargate worker cost as a lower-bound compute model: durable worktree s
 This alternative keeps the same 10 tickets/tenant workload and uses Cloudflare Containers at 20% average CPU activity, one $5/month Workers Paid account, one $4.99/month Turso Developer plan, and one shared tunnel. Container free allowances are applied once at the account level. The $5 Workers price is only the starting account charge; excess Workers/DO activity, storage snapshots, R2/FUSE, and egress can raise it. Tenant BYOK is the default; the optional Qwen column below is platform COGS only if inference is called through the platform's own Workers AI account. If the tenant supplies a key to a compatible provider endpoint, that provider bills the tenant instead.
 
 | Tenants | Tickets/month | BYOK harness infrastructure | Optional platform Qwen usage | Platform total with Qwen |
-| ---: | ---: | ---: | ---: | ---: |
-| 10 | 100 | **$30** | $43 | **$73/month** |
-| 100 | 1,000 | **$219** | $430 | **$649/month** |
-| 1,000 | 10,000 | **$2,106** | $4,300 | **$6,406/month** |
+| ------: | ------------: | --------------------------: | ---------------------------: | -----------------------: |
+|      10 |           100 |                     **$30** |                          $43 |            **$73/month** |
+|     100 |         1,000 |                    **$219** |                         $430 |           **$649/month** |
+|   1,000 |        10,000 |                  **$2,106** |                       $4,300 |         **$6,406/month** |
 
 The BYOK infrastructure column is the relevant platform cost when tenants use their own keys. It is roughly **14 to 74% lower** than the Fargate baseline under these assumptions, mostly because the $5 Workers starting charge replaces an always-on Fargate controller. Container compute itself is only modestly cheaper at low CPU activity. Add Cloudflare Container snapshots and storage once retention and checkpoint frequency are chosen.
 
@@ -126,11 +126,11 @@ At the 20% average CPU assumption, estimated Cloudflare Container charges are ab
 
 With the same 500k input / 100k output token assumption, the tenant's estimated model spend is:
 
-| Model assumption | Per ticket | Per day (200 tickets) | Per 30-day month |
-| --- | ---: | ---: | ---: |
-| Qwen 2.5 Coder 32B | $0.43 | $86 | **$2,580** |
-| GPT-6.2 Sol | $2 | $400 | **$12,000** |
-| GPT-6.2 Astra | $8 | $1,600 | **$48,000** |
+| Model assumption   | Per ticket | Per day (200 tickets) | Per 30-day month |
+| ------------------ | ---------: | --------------------: | ---------------: |
+| Qwen 2.5 Coder 32B |      $0.43 |                   $86 |       **$2,580** |
+| GPT-6.2 Sol        |         $2 |                  $400 |      **$12,000** |
+| GPT-6.2 Astra      |         $8 |                $1,600 |      **$48,000** |
 
 These are usage examples, not provider quotes. The tenant pays these amounts when calls use its own provider key. If the harness uses the platform's shared Workers AI account, that model usage becomes platform cost instead. Before selling this workload, benchmark token consumption and CPU on representative tickets, enforce per-tenant daily concurrency and spend alerts, and test provider rate limits with both users active.
 
