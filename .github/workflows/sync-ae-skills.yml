@@ -5,9 +5,7 @@ on:
     - cron: "43 5 * * 1"
   workflow_dispatch:
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 concurrency:
   group: ae-skills-sync
@@ -15,11 +13,21 @@ concurrency:
 
 jobs:
   sync:
+    name: sync
+    # Holds the credentials of the igorjs app.
+    environment:
+      name: cicd
+      deployment: false
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile --ignore-scripts
@@ -42,11 +50,23 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # GitHub starts no checks for a pull request that the workflow token opens.
+      - name: Create the app token
+        if: steps.changes.outputs.changed == 'true'
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - if: steps.changes.outputs.changed == 'true'
         name: Open a draft update PR
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
+          gh auth setup-git
           version="$(bun -e 'console.log((await Bun.file("resources/ae/plugin.json").json()).version)')"
           branch="automation/sync-ae-skills-v${version}"
           existing="$(gh pr list --state all --head "$branch" --json number --jq 'length')"
