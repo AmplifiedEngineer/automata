@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createClient } from "@libsql/client";
+import { build } from "vite";
 import { configuration } from "../src/adapters/configuration/libsql-config.ts";
 import { createTracker } from "../src/adapters/issues/issue-tracker.factory.ts";
 import { GithubIssues } from "../src/adapters/issues/github-issue-tracker.adapter.ts";
@@ -558,4 +559,29 @@ test("Codex doctor reports a blocked Linux sandbox before model work", async () 
     throw Error("bwrap: loopback: Failed to create NETLINK_ROUTE socket: Operation not permitted");
   });
   await assert.rejects(adapter.check(), /Codex sandbox could not start on this host/);
+});
+test("the dashboard serves every file its page loads, and the page has no inline script", async (t) => {
+  await build({ logLevel: "silent" });
+  const dir = await temp(t),
+    store = new Store(dir);
+  const server = await openDashboard(
+    {
+      store,
+      c: { ...seed, stateDir: dir },
+      tracker: { type: "github", namespace: "github.com" },
+      configPath: join(dir, "config.json"),
+      askTicket: async () => "",
+    },
+    0,
+  );
+  t.after(async () => {
+    await new Promise((r) => server.close(r));
+    store.close();
+  });
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const page = await (await fetch(origin)).text();
+  assert.equal(page.match(/<script(?![^>]*\ssrc=)[^>]*>/), null);
+  const files = [...page.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map((match) => match[1]);
+  assert.ok(files.some((file) => file.endsWith(".svg")));
+  for (const file of files) assert.equal((await fetch(origin + file)).status, 200, file);
 });
