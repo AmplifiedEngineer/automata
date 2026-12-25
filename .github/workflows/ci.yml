@@ -1,0 +1,74 @@
+name: ci
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "29 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # A push to main always finishes, so main always has a full result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5 # the version in mise.toml
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Types, tests, behaviour specs and build
+        run: bun run verify
+
+      - name: Verify the skills snapshot pin
+        run: bun run skills:check
+
+  zizmor:
+    name: zizmor
+    permissions:
+      contents: read
+    uses: AmplifiedEngineer/workflows/.github/workflows/zizmor.yml@d9dac8093f9e8e6bc959db222c255e10840cc61c # v0.8.0
+
+  # Both gates need always(): a failed job would skip them, and GitHub counts a skipped check as
+  # passed.
+  pr-gate:
+    name: pr-gate
+    if: always()
+    needs: [verify, zizmor]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: AmplifiedEngineer/workflows/ci/gate@d9dac8093f9e8e6bc959db222c255e10840cc61c # v0.8.0
+        with:
+          needs: ${{ toJSON(needs) }}
+
+  release-gate:
+    name: ${{ github.ref == 'refs/heads/main' && 'release-gate' || 'release-gate (preview)' }}
+    if: always()
+    needs: [verify, zizmor]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: AmplifiedEngineer/workflows/ci/gate@d9dac8093f9e8e6bc959db222c255e10840cc61c # v0.8.0
+        with:
+          needs: ${{ toJSON(needs) }}
