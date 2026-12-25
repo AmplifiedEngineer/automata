@@ -19,8 +19,13 @@ import type { ControlState } from "#/src/domain/direction.ts";
 import type { IssueTracker } from "#/src/application/ports/issue-tracker.ts";
 
 const root = fileURLToPath(new URL("../../../dist/", import.meta.url));
-const allowedFile = /^\/(?:index\.html|assets\/[\w.-]+\.(?:js|css))$/;
-const mime = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html" };
+const allowedFile = /^\/(?:index\.html|assets\/[\w.-]+\.(?:js|css|svg))$/;
+const mime = {
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".html": "text/html",
+  ".svg": "image/svg+xml",
+};
 const globalModeCommand = z.strictObject({ mode: z.enum(["running", "paused", "stopped"]) });
 const queueOrderCommand = z.strictObject({
   keys: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/)).max(500),
@@ -640,7 +645,7 @@ export async function openDashboard(
       const path = url.pathname === "/" ? "/index.html" : url.pathname;
       if (req.method !== "GET" || !allowedFile.test(path)) return send(404, { error: "Not found" });
       try {
-        const extension = z.enum([".js", ".css", ".html"]).parse(extname(path));
+        const extension = z.enum([".js", ".css", ".html", ".svg"]).parse(extname(path));
         return send(200, await readFile(join(root, path)), mime[extension]);
       } catch {
         return send(404, { error: "Dashboard assets are missing. Run bun run build." });
