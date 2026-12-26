@@ -55,7 +55,6 @@ export function detailFor(job: WorkItem): TicketDetail {
     pendingTicketComment: null,
     pendingTrackerUpdates: [],
     blockedReason: null,
-    runBudgets: { totalSeconds: 900, extraSeconds: 0 },
     conversation: [],
     agentRuns: [],
     control: { paused: false, stopped: false, revision: 0, retryRevision: 0, notes: [] },

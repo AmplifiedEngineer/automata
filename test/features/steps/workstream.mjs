@@ -15,7 +15,8 @@ When("the daemon processes the issue", async function () {
 });
 Then("one pull request is ready for human review", function () {
   assert.equal(this.f.gh.openCount, 1);
-  assert.equal(this.f.gh.readyCount, 1);
+  // Receipt retries while a ticket comment awaits approval; marking ready is idempotent.
+  assert.ok(this.f.gh.readyCount >= 1);
 });
 Then("the ticket contains a link to the pull request", function () {
   assert.match(this.f.issue.comments.at(-1).body, /https:\/\/example.invalid\/pr\/7/);

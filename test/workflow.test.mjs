@@ -54,6 +54,24 @@ test("operator-blocking failures stop automatic retries and resume from the chec
   assert.equal(f.job().pr, 7);
   assert.ok(f.events().some((e) => e.kind === "operator-retry"));
 });
+test("retry resumes a ticket that an earlier version blocked on its time budget", async (t) => {
+  const f = await fixture(t, "exact");
+  await f.tick();
+  const store = new Store(f.state);
+  t.after(() => store.close());
+  const job = store.job(f.key);
+  job.op.phase = "plan";
+  job.op.runStartedAt = Date.now() - 24 * 60 * 60 * 1000;
+  job.blocked = true;
+  job.blockedReason = "The workstream reached its configured time budget.";
+  store.save(job, "blocked");
+  await f.tick();
+  assert.equal(f.job().blocked, true);
+  f.control("retry");
+  await f.tick();
+  assert.equal(f.job().blocked, false);
+  assert.equal(f.job().op.phase, "approval");
+});
 test("inline question sleeps and resumes in the same thread; merged PR stops work", async (t) => {
   const f = await fixture(t);
   await f.tick();

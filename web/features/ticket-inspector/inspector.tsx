@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Button } from "#/web/components/ui/button";
 import { Card } from "#/web/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/web/components/ui/tabs";
 import { Badge } from "#/web/features/status-badge";
@@ -91,41 +90,13 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
       )}
       {d.blockedReason && (
         <section className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-foreground">
-          <h3 className="text-sm font-semibold">
-            {d.blockedReason.includes("time budget was reached")
-              ? "Run budget reached"
-              : "Action required before retry"}
-          </h3>
+          <h3 className="text-sm font-semibold">Action required before retry</h3>
           <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
             {d.blockedReason}
           </p>
-          {d.blockedReason.includes("time budget was reached") ? (
-            <>
-              <p>
-                Base budget: {Math.round(d.runBudgets.totalSeconds / 60)} minutes. Added this run:{" "}
-                {Math.round(d.runBudgets.extraSeconds / 60)} minutes.
-              </p>
-              <Button
-                onClick={async () => {
-                  const r = await fetch("/api/tickets/" + ticket + "/budget", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ seconds: 1800 }),
-                  });
-                  if (r.ok) location.reload();
-                }}
-              >
-                Add 30 minutes &amp; resume
-              </Button>
-              {d.blockedReason.includes("older run did not retain") && (
-                <p>This earlier run has no saved checkpoint; resuming will restart planning.</p>
-              )}
-            </>
-          ) : (
-            <p>
-              Resolve the issue described above, then send <code>/retry</code> in Conversation.
-            </p>
-          )}
+          <p>
+            Resolve the issue described above, then send <code>/retry</code> in Conversation.
+          </p>
         </section>
       )}
       <Tabs value={tab} onValueChange={setTab}>
@@ -283,10 +254,6 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
               ) : (
                 d.agentRuns.map((run) => {
                   const runtime = Math.max(0, (run.ended ?? Date.now()) - run.started),
-                    budget = run.budgetMs ?? 0,
-                    budgetPercent = budget
-                      ? Math.min(100, Math.round((runtime / budget) * 100))
-                      : 0,
                     responseBytes =
                       run.output == null
                         ? null
@@ -327,14 +294,10 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
                           }
                           className="space-y-2 rounded border bg-muted/50 p-2"
                         >
-                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                          <div className="grid grid-cols-2 gap-2">
                             <div>
                               <span className="block text-muted-foreground">Elapsed</span>
                               <strong>{elapsed(runtime)}</strong>
-                            </div>
-                            <div>
-                              <span className="block text-muted-foreground">Stage budget</span>
-                              <strong>{budget ? elapsed(budget) : "Not recorded"}</strong>
                             </div>
                             <div>
                               <span className="block text-muted-foreground">Response size</span>
@@ -345,21 +308,6 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
                               </strong>
                             </div>
                           </div>
-                          {budget > 0 && (
-                            <div
-                              role="progressbar"
-                              aria-label="Stage budget used"
-                              aria-valuemin={0}
-                              aria-valuemax={100}
-                              aria-valuenow={budgetPercent}
-                              className="h-1 overflow-hidden rounded bg-muted"
-                            >
-                              <div
-                                className={`h-full bg-primary ${run.ended == null ? "motion-safe:animate-pulse" : ""}`}
-                                style={{ width: budgetPercent + "%" }}
-                              />
-                            </div>
-                          )}
                         </section>
                         {run.skillTrace.skills.length > 0 && (
                           <details className="rounded border">

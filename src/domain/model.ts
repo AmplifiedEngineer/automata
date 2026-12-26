@@ -22,8 +22,6 @@ export interface Policy {
   repairAttempts: number;
   maxParallelWorkstreams: number;
   maxConcurrentChecks: number;
-  stageBudgetSeconds: Partial<Record<"plan" | "implement" | "review" | "write" | "ask", number>>;
-  runBudgetSeconds: number;
   repeatedFailureLimit: number;
   trackerUpdateGates: {
     workStarted: "manual" | "automatic";
@@ -95,8 +93,6 @@ export interface Operation {
   w?: Checkout;
   memory?: Recollection;
   plan?: Plan;
-  runStartedAt?: number;
-  runBudgetExtensionSeconds?: number;
   loopKey?: string;
   feedback?: string;
   approval?: string;
@@ -156,7 +152,6 @@ export interface WorkstreamState {
   claimed?: boolean;
   handedOff?: boolean;
   completed?: boolean;
-  runBudgetExtensionSeconds?: number;
   url?: string;
   issueChannel?: string;
   seen: Record<string, string>;

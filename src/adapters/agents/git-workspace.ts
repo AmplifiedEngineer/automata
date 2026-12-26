@@ -12,7 +12,7 @@ import type {
 } from "#/src/domain/model.ts";
 import type { Config as Policy } from "#/src/adapters/configuration/schema.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { agentProvider, containerAgentCommand } from "./coding-agents.ts";
+import { agentProvider, agentTimeoutMs, containerAgentCommand } from "./coding-agents.ts";
 import { z } from "zod";
 import {
   cp,
@@ -345,8 +345,6 @@ export class Worker implements Workspace {
     if (!projectKey) throw Error("Agent execution requires a project context");
     const { provider, instructions } = resolveRole(policy, projectKey, stage);
     const ticket = this.ticket.getStore();
-    const budgetMs = (policy.stageBudgetSeconds?.[stage] ?? 600) * 1000;
-    const startedAt = Date.now();
     const priorRun = ticket
       ? this.history
           ?.runs(ticket)
@@ -368,13 +366,9 @@ export class Worker implements Workspace {
       skills: assets.skills,
       guides: assets.guides,
       worktree: cwd,
-      budgetMs,
-      runBudgetSeconds: policy.runBudgetSeconds,
       replayOf: priorRun?.id ?? null,
     };
-    const id = ticket
-      ? this.history?.startRun(ticket, stage, provider, manifest, budgetMs)
-      : undefined;
+    const id = ticket ? this.history?.startRun(ticket, stage, provider, manifest) : undefined;
     const span = this.telemetry?.tracer?.startSpan("agent." + stage, {
       attributes: {
         "agent.provider": provider,
@@ -382,10 +376,6 @@ export class Worker implements Workspace {
       },
     });
     try {
-      const remaining = Math.max(
-        1,
-        (policy.runBudgetSeconds ?? 5400) * 1000 - (Date.now() - startedAt),
-      );
       const project = policy.projects[projectKey];
       const allowedCommands =
         stage === "implement"
@@ -403,16 +393,7 @@ export class Worker implements Workspace {
                 .filter(Boolean),
             ]
           : [];
-      const runAgent = () =>
-        this.invoke(
-          stage,
-          cwd,
-          data,
-          provider,
-          instructions,
-          Math.min(budgetMs, remaining),
-          allowedCommands,
-        );
+      const runAgent = () => this.invoke(stage, cwd, data, provider, instructions, allowedCommands);
       const result = id ? await this.outputRun.run(id, runAgent) : await runAgent();
       if (id) this.history?.endRun(id, "completed", result);
       span?.setStatus({ code: 1 });
@@ -431,7 +412,6 @@ export class Worker implements Workspace {
     data: Record<string, unknown>,
     name: "codex" | "claude",
     instructions: string,
-    budgetMs: number,
     allowedCommands: string[] = [],
   ): Promise<Stages[S]> {
     const tmp = await mkdtemp(join(this.c.stateDir, "invocation-"));
@@ -508,7 +488,6 @@ export class Worker implements Workspace {
         prompt: JSON.stringify(data) + evidence,
         images,
         attachmentDir: evidence.includes("Operator attachment") ? tmp : undefined,
-        timeout: budgetMs,
         allowedCommands,
       };
       const value =
@@ -579,7 +558,7 @@ export class Worker implements Workspace {
           await command(bin, args, {
             cwd: input.cwd,
             env,
-            timeout: input.timeout ?? 20 * 60 * 1000,
+            timeout: agentTimeoutMs,
             max: 16 * 1024 * 1024,
             onOutput: (stream, chunk) => {
               if (name !== "claude" || stream !== "stderr") return;

@@ -451,8 +451,6 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
         maxConcurrentChecks: config.maxConcurrentChecks,
         intervalSeconds: config.intervalSeconds,
         repairAttempts: config.repairAttempts,
-        stageBudgetSeconds: config.stageBudgetSeconds,
-        runBudgetSeconds: config.runBudgetSeconds,
         repeatedFailureLimit: config.repeatedFailureLimit,
         trackerUpdateGates: config.trackerUpdateGates,
         projects: config.projects,

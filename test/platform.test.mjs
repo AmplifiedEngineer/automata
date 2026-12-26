@@ -61,6 +61,28 @@ test("legacy config seeds once, then libSQL is authoritative", async (t) => {
   await writeFile(file, JSON.stringify({ ...legacy, status: "Changed" }));
   assert.equal((await configuration(file)).status, "In Progress");
 });
+test("stored and imported settings with retired budget keys still load", async (t) => {
+  const dir = await temp(t),
+    boot = join(dir, "boot.json"),
+    file = join(dir, "tenant.json"),
+    budgets = { stageBudgetSeconds: { plan: 600 }, runBudgetSeconds: 5400 };
+  await writeFile(boot, JSON.stringify({ registryUrl: "file:settings.db" }));
+  await writeFile(file, JSON.stringify({ ...seed, ...budgets }));
+  assert.equal("runBudgetSeconds" in (await configuration(boot, { importFile: file })), false);
+  const db = createClient({ url: "file:" + join(dir, "settings.db") });
+  try {
+    const { projects, ...tenant } = seed;
+    await db.execute({
+      sql: "UPDATE tenants SET settings=?",
+      args: [JSON.stringify({ ...tenant, ...budgets })],
+    });
+  } finally {
+    db.close();
+  }
+  const loaded = await configuration(boot);
+  assert.equal(loaded.status, seed.status);
+  assert.equal("stageBudgetSeconds" in loaded, false);
+});
 test("GitHub Issues maps labels and multiple assignees and excludes PRs", async () => {
   const api = {
     api: async (path) =>

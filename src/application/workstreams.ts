@@ -479,7 +479,6 @@ export class Engine {
         data: input.data,
       });
     }
-    o.runStartedAt ??= Date.now();
     const e = ss.events.find((v) => v.target === o.target);
     // A pushed candidate can change mergeability. Finish its receipt from the journal.
     const delivered = Boolean(
@@ -555,24 +554,6 @@ export class Engine {
       context.memory = o.memory;
     }
     if (o.phase === "plan") {
-      const runBudgetMs =
-        ((this.c.runBudgetSeconds ?? 5400) +
-          (j.runBudgetExtensionSeconds ?? o.runBudgetExtensionSeconds ?? 0)) *
-        1000;
-      if (Date.now() - (o.runStartedAt ?? Date.now()) >= runBudgetMs) {
-        const elapsedMs = Date.now() - (o.runStartedAt ?? Date.now());
-        j.blocked = true;
-        j.blockedReason =
-          "The workstream reached its configured time budget. Its checkpoint is saved; add 30 minutes for this ticket to resume, or reduce the scope.";
-        j.retryThrough = this.journal.control(j.key).retryRevision;
-        this.save(j, "blocked", {
-          category: "run-budget",
-          elapsedMs,
-          budgetMs: runBudgetMs,
-          checkpoint: o.phase,
-        });
-        return;
-      }
       const loopKey =
         o.target === "ci"
           ? digest([
@@ -1097,32 +1078,14 @@ export class Engine {
         this.save(j, "queue-state-initialized", { queueState: j.queueState });
       }
       const control = this.journal.control(j.key);
-      const oldBudgetQuestion = Object.entries(j.waiting ?? {}).find(([, body]) =>
-        /configured workstream time budget was reached/i.test(body),
-      );
-      if (oldBudgetQuestion && !j.blocked) {
-        if (j.waiting) delete j.waiting[oldBudgetQuestion[0]];
-        delete j.seen[oldBudgetQuestion[0]];
-        j.blocked = true;
-        j.blockedReason =
-          "This older workstream reached its time budget and did not retain a resumable checkpoint. Add 30 minutes to resume planning, which will restart the plan.";
-        j.retryThrough = control.retryRevision;
-        this.save(j, "blocked", { category: "run-budget-migration", target: oldBudgetQuestion[0] });
-      }
       if (j.blocked && control.retryRevision > (j.retryThrough ?? 0)) {
-        const budgetRetry = /time budget was reached/i.test(j.blockedReason ?? "");
         j.blocked = false;
         j.blockedReason = undefined;
         j.errors = 0;
         j.retryAfter = 0;
         j.retryThrough = control.retryRevision;
-        if (budgetRetry) {
-          j.runBudgetExtensionSeconds = (j.runBudgetExtensionSeconds ?? 0) + 1800;
-          if (j.op) j.op.runBudgetExtensionSeconds = (j.op.runBudgetExtensionSeconds ?? 0) + 1800;
-        }
         this.save(j, "operator-retry", {
           retryRevision: control.retryRevision,
-          budgetRestarted: budgetRetry && !!j.op,
         });
       }
       if (

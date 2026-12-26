@@ -11,13 +11,7 @@ import type {
   PullDiscussion,
 } from "#/src/domain/model.ts";
 export interface Journal extends CommandJournal {
-  startRun(
-    ticket: string,
-    stage: string,
-    provider: string,
-    manifest?: unknown,
-    budgetMs?: number,
-  ): number;
+  startRun(ticket: string, stage: string, provider: string, manifest?: unknown): number;
   endRun(id: number, outcome: string, output?: unknown): void;
   runs(ticket: string): unknown[];
   overlapping(
@@ -73,7 +67,6 @@ export interface CodingProvider {
     schema: object;
     images?: string[];
     attachmentDir?: string;
-    timeout?: number;
     allowedCommands?: string[];
   }): Promise<unknown>;
 }
