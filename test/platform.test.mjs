@@ -1,4 +1,4 @@
-import { test } from "./support/bun-test.mjs";
+import { test } from "node:test";
 import { get as httpGet } from "node:http";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -305,7 +305,7 @@ test("web serves journal details offline, blocks external origins and handles Q&
 });
 test("service definitions include restart policy, absolute commands and independent processes", () => {
   const opts = {
-    exe: "/opt/bin/bun",
+    exe: "/opt/bin/node",
     cwd: "/some project",
     config: "/some project/config.json",
     envFile: "/private/env",
@@ -316,7 +316,7 @@ test("service definitions include restart policy, absolute commands and independ
     const defs = definitions({ ...opts, platform });
     assert.equal(defs.length, 2);
     assert.ok(
-      defs.every((d) => d.body.includes("/opt/bin/bun") && d.body.includes("/private/env")),
+      defs.every((d) => d.body.includes("/opt/bin/node") && d.body.includes("/private/env")),
     );
     assert.match(defs[0].body, /--worker-only/);
     assert.match(defs[0].body, platform === "darwin" ? /KeepAlive/ : /Restart=always/);

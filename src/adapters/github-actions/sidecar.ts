@@ -1,5 +1,5 @@
 import { createPrivateKey, createPublicKey, createVerify, randomBytes, sign } from "node:crypto";
-import { Database as DatabaseSync } from "bun:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { readFile, mkdir } from "node:fs/promises";
 import { mkdirSync } from "node:fs";
 import { existsSync, renameSync, rmdirSync } from "node:fs";
@@ -89,10 +89,12 @@ function settings(): Settings {
 
 export class GithubActionsSidecar {
   private readonly db: DatabaseSync;
+  private readonly config: Settings;
   constructor(
-    private readonly config: Settings = settings(),
+    config: Settings = settings(),
     dbPath = process.env.GH_RUNNER_JOBS_DB ?? jobDatabasePath(),
   ) {
+    this.config = config;
     mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(dbPath);
     this.db.exec(

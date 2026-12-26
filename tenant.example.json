@@ -8,8 +8,8 @@
     "CLIP": {
       "repo": "YOUR-ORG/YOUR-REPO",
       "base": "main",
-      "image": "oven/bun:1",
-      "checks": [["bun", "test"]],
+      "image": "node:26",
+      "checks": [["npm", "test"]],
       "reviewers": [],
       "watchCI": true,
       "planAuthority": "standing"

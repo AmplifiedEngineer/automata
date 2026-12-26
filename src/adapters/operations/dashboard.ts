@@ -1,5 +1,5 @@
 import { message } from "#/src/adapters/journal/message-schema.ts";
-import { Database as DatabaseSync } from "bun:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { controlWorkstream } from "#/src/application/control.ts";
 import { controlCommand, question as askRequest } from "./message-schema.ts";
 import { createServer } from "node:http";
@@ -609,7 +609,7 @@ export async function openDashboard(
         const extension = z.enum([".js", ".css", ".html", ".svg"]).parse(extname(path));
         return send(200, await readFile(join(root, path)), mime[extension]);
       } catch {
-        return send(404, { error: "Dashboard assets are missing. Run bun run build." });
+        return send(404, { error: "Dashboard assets are missing. Run npm run build." });
       }
     } catch (error) {
       if (!res.headersSent) send(500, { error: "Dashboard request failed" });

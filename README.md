@@ -4,12 +4,12 @@ A local TypeScript service that delivers an assigned issue to a GitHub pull requ
 
 ## Run it
 
-Bun is the required JavaScript runtime and package manager; `bun.lock` is committed, and `bun install --frozen-lockfile` installs the locked dependencies. The project pins Bun 1.4.5 in `mise.toml` and `package.json`. With mise, run `mise install`; use `mise exec -- bun …` or initialise mise in your shell so its shims precede Homebrew in `PATH`. Otherwise, `which bun` can continue to resolve to Homebrew.
+Node.js 26 is the required runtime, and npm is the package manager. `package-lock.json` is committed, and `npm ci` installs the locked dependencies. The project pins Node 26.15.1 in `mise.toml`. With mise, run `mise install`; use `mise exec -- node …` or initialise mise in your shell so its shims precede Homebrew in `PATH`. Otherwise, `which node` can continue to resolve to Homebrew. Node runs the TypeScript sources directly, without a compile step.
 
 Install Git, GitHub CLI, TWG CLI (recommended for Jira), ACLI (Jira fallback), and Podman or Docker. During setup, choose either ChatGPT subscription sign-in or an OpenAI API key for Codex, and either Claude subscription sign-in or an Anthropic API key for Claude Code. The subscription sign-in runs on the host in your browser. Set `agentExecution` to `host` in `config.json` to run the installed CLIs directly. Start the container runtime, then run:
 
 ```sh
-bun install --frozen-lockfile
+npm ci
 gh auth login --hostname github.com
 gh auth setup-git --hostname github.com
 twg login
@@ -23,7 +23,7 @@ Stop the worker and dashboard before reconfiguring. Run `npm run setup` to repla
 
 The setup wizard also lets you choose whether to build the agent image locally or pull a prebuilt image, and limit parallel verification containers independently of agent workstreams. Checks each use a container capped at 4 GiB; leave the limit at one on smaller hosts.
 
-For networks that block public npm access, point Bun installs at your company npm mirror with `bun install --registry="$NPM_REGISTRY"`. The agent runtime image is built for `linux/amd64` and `linux/arm64` and published to GitHub Container Registry as `ghcr.io/amplifiedengineer/ae-automata-agent:1` when files under `support/agent-runtime/` or the publishing workflow change on `main`. The GHCR package is public, so Podman and Docker can pull it without registry login. See [GitHub's GHCR authentication instructions](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) if you choose to authenticate:
+For networks that block public npm access, point npm at your company mirror with `npm ci --registry="$NPM_REGISTRY"`. The agent runtime image is built for `linux/amd64` and `linux/arm64` and published to GitHub Container Registry as `ghcr.io/amplifiedengineer/ae-automata-agent:1` when files under `support/agent-runtime/` or the publishing workflow change on `main`. The GHCR package is public, so Podman and Docker can pull it without registry login. See [GitHub's GHCR authentication instructions](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) if you choose to authenticate:
 
 ```sh
 podman pull ghcr.io/amplifiedengineer/ae-automata-agent:1
@@ -34,18 +34,18 @@ For Docker, replace `podman` with `docker`. If preflight reports `unauthorized`,
 Set a Git author name and email. The worker builds the configured agent image in `build` mode or pulls it in `pull` mode. It also pulls each verification image through Docker or Podman when needed. `.env` selects one authentication method per provider with `CODEX_AUTH_METHOD` and `CLAUDE_AUTH_METHOD`. API-key mode passes `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` as appropriate. Codex subscription mode mounts its dedicated private `CODEX_HOME` into the sandbox so Codex can read and refresh `auth.json`; Claude subscription mode passes `CLAUDE_CODE_OAUTH_TOKEN`. Credentials are supplied at runtime and are not baked into the image. Jira uses the authenticated TWG CLI first and falls back to authenticated ACLI when TWG is unavailable or unauthenticated. Jira API credentials are not stored by the harness. For Linear, `.env` needs `LINEAR_API_KEY`. Then install and check the supervisors:
 
 ```sh
-bun --no-env-file src/cli.ts doctor
-bun --no-env-file src/cli.ts service install
-bun --no-env-file src/cli.ts service status
+node src/cli.ts doctor
+node src/cli.ts service install
+node src/cli.ts service status
 ```
 
 `npm start` builds the web assets, starts the worker and dashboard together, prints the dashboard URL, and opens it in your default browser. The dashboard shows only tickets assigned to the authenticated tracker user in a kanban from queue through human review. Ticket cards show workflow progress, start/pause/stop actions and queue ordering; global controls apply to all workstreams. Selecting a card opens its checkpoint, conversation, worktree, PR and event history. Agent output shows streaming Claude text and structured results. The Worker output button opens a terminal view of the master orchestrator log, refreshed every second and capped at 200 KB. Stop preserves the checkpoint. The dashboard can display local state and accept control commands while the worker is stopped.
 
 Use the header controls to change layout width or theme, open notifications, view the master worker terminal, and open Configuration. The Configuration screen reads and updates the setup values without exposing credentials. Runtime configuration changes require restarting the worker and dashboard. Tickets in To Do can be removed back to the backlog from their card. Dashboard and workstream failures also appear in Notifications.
 
-Oxfmt formats the code. `bun run format` formats the repository, and the pre-commit hook formats staged source files automatically. `bun install` registers the repository hook through the `prepare` script.
+Oxfmt formats the code. `npm run format` formats the repository, and the pre-commit hook formats staged source files automatically. `npm ci` registers the repository hook through the `prepare` script.
 
-`service install` installs and starts two per-user launchd jobs on macOS, or two systemd user units on Linux. macOS user agents run while the account is logged in. Both supervisors restart failed processes. Use `service stop`, `start`, `restart` and `uninstall` for the pair. Installation captures the current executable, working directory, PATH, `.env` file path and optional LIAM_CONFIG. Config, secrets, database and state default under `~/.config/ae/automata/`. Set `AE_CONFIG` and `AE_ENV_FILE` to select different files. For a foreground worker without a dashboard, use `bun --no-env-file src/cli.ts run --worker-only`; `bun --no-env-file src/cli.ts web` runs only the dashboard. The CLI loads `.env` beside its config file, with exported environment variables taking precedence. `once` runs one live polling cycle.
+`service install` installs and starts two per-user launchd jobs on macOS, or two systemd user units on Linux. macOS user agents run while the account is logged in. Both supervisors restart failed processes. Use `service stop`, `start`, `restart` and `uninstall` for the pair. Installation captures the current executable, working directory, PATH, `.env` file path and optional LIAM_CONFIG. Config, secrets, database and state default under `~/.config/ae/automata/`. Set `AE_CONFIG` and `AE_ENV_FILE` to select different files. For a foreground worker without a dashboard, use `node src/cli.ts run --worker-only`; `node src/cli.ts web` runs only the dashboard. The CLI loads `.env` beside its config file, with exported environment variables taking precedence. `once` runs one live polling cycle.
 
 At service startup the worker preflights the bundled skills, the configured agent runtime and its credentials, the container runtime and configured images (building or pulling the agent image, then pulling missing verification images), and the Git author identity. It does not pick up tickets while preflight is failing. Tracker identity and GitHub API access are checked before work starts; use `doctor` to check repository access and configured base branches as well.
 
@@ -75,12 +75,12 @@ The default CLI mode needs no personal Jira API token.
 ## Pause, resume and steer
 
 ```sh
-bun --no-env-file src/cli.ts pause CLIP-123
-bun --no-env-file src/cli.ts stop CLIP-123
-bun --no-env-file src/cli.ts start CLIP-123
-bun --no-env-file src/cli.ts context CLIP-123 "Mobile clients can still send an empty value."
-bun --no-env-file src/cli.ts request CLIP-123 "Add a regression case for those clients."
-bun --no-env-file src/cli.ts resume CLIP-123
+node src/cli.ts pause CLIP-123
+node src/cli.ts stop CLIP-123
+node src/cli.ts start CLIP-123
+node src/cli.ts context CLIP-123 "Mobile clients can still send an empty value."
+node src/cli.ts request CLIP-123 "Add a regression case for those clients."
+node src/cli.ts resume CLIP-123
 ```
 
 A pause or stop takes effect at the next safe checkpoint. An in-flight CLI call, test or remote operation can finish. Both preserve the current workstream checkpoint; Start resumes it. The dashboard also has global Start, Pause and Stop controls. Reordering queued cards changes the durable dispatch order. A verified candidate can proceed to publication without rebuilding. An interrupted implementation call is replayed from the last committed candidate in a private worktree.
@@ -91,7 +91,7 @@ Context records a fact or constraint. A side request asks for a change to the ti
 
 The **Workstream** aggregate owns the lifecycle of one ticket. Its state machine covers planning, optional approval, implementation, checks, self-review, publication, and acknowledgement or clarification. A failed check or blocking self-review feeds the implementation repair loop. Operator pause is independent of the checkpoint, so pausing at review preserves the candidate and the passing checks.
 
-The harness runs on Bun and uses Bun’s native `bun:sqlite` driver for its local journals and locks. Remaining `node:` imports are compatibility APIs supported by Bun, retained where their established process, stream, filesystem or cryptographic semantics are useful.
+The harness runs on Node.js and uses the built-in `node:sqlite` driver for its local journals and locks.
 
 | Layer                 | Code                                             | Responsibility                                                                                                       |
 | --------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
@@ -116,7 +116,7 @@ Use the LIAM source revision in `pins.json`. Its workspace and daemon use Apache
 
 ```sh
 git clone https://github.com/protocortex/liam.git vendor/liam
-LIAM_REVISION="$(bun -e 'console.log((await Bun.file("pins.json").json()).liam)')"
+LIAM_REVISION="$(node -p 'require("./pins.json").liam')"
 git -C vendor/liam checkout --detach "$LIAM_REVISION"
 (cd vendor/liam && cargo install --locked --path crates/daemon)
 mkdir -p ~/.liam
@@ -157,24 +157,24 @@ Using your personal GitHub login makes it the PR author. If you want to be the a
 
 The harness commits locally, archives the exact SHA and runs the configured command arrays in order inside one disposable container. The runner has a read-only root, a writable temporary working directory, no external network and no mounted Git, Jira or Codex credentials. The image must contain `sh`, `tar` and your build toolchain. Each check must return non-zero on failure. Changes to test files during execution are discarded with the container.
 
-For projects with package dependencies, pre-build an image with the package manager and an offline cache for the target lockfile. For a Bun project, bake Bun and its cache into the image, install from the committed `bun.lock` in frozen mode, then run build, lint and test. Pin production verification images by digest and refresh the cache when dependencies change. For a Rust project, supply Rust, the locked crate dependencies and a suitable offline Cargo configuration. Tests that require network services need a project-specific runner extension.
+For projects with package dependencies, pre-build an image with the package manager and an offline cache for the target lockfile. For an npm project, bake the npm cache into the image, install from the committed `package-lock.json` with `npm ci --offline`, then run build, lint and test. Pin production verification images by digest and refresh the cache when dependencies change. For a Rust project, supply Rust, the locked crate dependencies and a suitable offline Cargo configuration. Tests that require network services need a project-specific runner extension.
 
-Agent stages run in short lived containers from `support/agent-runtime/Dockerfile`. Claude runs through the Claude Code CLI with structured results and streaming output. Codex runs through its CLI. Credentials are passed only at runtime and are not baked into the image. For Codex subscription authentication, a single process-wide lock serializes Codex runs that share the refreshable auth file. Planning, review, writing and Q&A mount a private clone of the active worktree read-only. Implementation can write to its private clone. The harness applies only the resulting patch to the ticket worktree. Task files mount read-only. Containers have a read-only root, dropped Linux capabilities, no-new-privileges, process, memory and CPU limits, and no engine socket or general host home mount. Codex subscription mode mounts only its dedicated credential directory read-write so refreshed credentials persist. Agent containers need network access to provider APIs. Treat prompt injection as a risk because code running in the agent container can read the provider credential and use the container network. Set `agentExecution` to `host` to use installed CLIs with the configured credentials. `bun run dev` starts the harness dashboard and worker logs. `bun --no-env-file src/cli.ts containers` lists harness containers. Use `containers inspect ID`, `containers logs ID` and `containers stop ID` to manage a harness container.
+Agent stages run in short lived containers from `support/agent-runtime/Dockerfile`. Claude runs through the Claude Code CLI with structured results and streaming output. Codex runs through its CLI. Credentials are passed only at runtime and are not baked into the image. For Codex subscription authentication, a single process-wide lock serializes Codex runs that share the refreshable auth file. Planning, review, writing and Q&A mount a private clone of the active worktree read-only. Implementation can write to its private clone. The harness applies only the resulting patch to the ticket worktree. Task files mount read-only. Containers have a read-only root, dropped Linux capabilities, no-new-privileges, process, memory and CPU limits, and no engine socket or general host home mount. Codex subscription mode mounts only its dedicated credential directory read-write so refreshed credentials persist. Agent containers need network access to provider APIs. Treat prompt injection as a risk because code running in the agent container can read the provider credential and use the container network. Set `agentExecution` to `host` to use installed CLIs with the configured credentials. `npm run dev` starts the harness dashboard and worker logs. `node src/cli.ts containers` lists harness containers. Use `containers inspect ID`, `containers logs ID` and `containers stop ID` to manage a harness container.
 
 ## Ask questions and inspect memory
 
 ```sh
-bun --no-env-file src/cli.ts status
-bun --no-env-file src/cli.ts history CLIP-123
-bun --no-env-file src/cli.ts ask CLIP-123 "Why did you choose this design, and what proved the fix?"
-bun --no-env-file src/cli.ts ask YOUR-ORG/YOUR-REPO "Which review mistakes keep recurring?"
+node src/cli.ts status
+node src/cli.ts history CLIP-123
+node src/cli.ts ask CLIP-123 "Why did you choose this design, and what proved the fix?"
+node src/cli.ts ask YOUR-ORG/YOUR-REPO "Which review mistakes keep recurring?"
 ```
 
 Plans, failed checks, clarifications, self-reviews and verified corrections are exported to LIAM with `remember`. Each memory identifies its source ticket and journal event. Planning recalls related experience with `recall` and supplies it to implementation. Q&A also recalls from LIAM. Repository scopes separate unrelated projects. Ticket-specific Q&A includes recent journal evidence for the current operation. The writing and engineering standards take precedence over remembered observations.
 
 LIAM is optional at runtime. If `liamd` is missing or unavailable, the harness recalls relevant prior plans, repairs, completed changes and verified lessons from the local journal and continues the workstream. Unreviewed or pending lessons are excluded. The journal remains authoritative, and event exports stay queued; LIAM is retried with backoff and catches up after it returns. The `doctor` command reports `local-journal` when running in fallback mode. Back up the harness state directory for local memory and Liam's event log and database for the shared memory store.
 
-`bun run test:liam` runs an explicit live smoke test against the configured daemon. It records and recalls one diagnostic memory in a fresh diagnostics scope. `doctor` only negotiates tools and does not write a diagnostic memory.
+`npm run test:liam` runs an explicit live smoke test against the configured daemon. It records and recalls one diagnostic memory in a fresh diagnostics scope. `doctor` only negotiates tools and does not write a diagnostic memory.
 
 ## Public replies
 
@@ -182,7 +182,7 @@ Each coding CLI invocation loads the pinned writing-style and engineering-standa
 
 ## Retry and operator recovery
 
-Transient workstream errors retry with jittered exponential backoff, capped at 15 minutes, and honour a supplied `Retry-After` value. Errors that usually need a human change (missing executables, credentials, permissions, images or invalid project routing) put that workstream in **blocked** state instead of retrying on a loop. Fix the cause, then send `/retry` in Conversation or run `bun --no-env-file src/cli.ts retry CLIP-123`; the saved checkpoint is retried. Unknown errors continue with backoff. Startup preflight failures show `needs-attention` and are retried periodically so a corrected local setup can recover without restarting the service.
+Transient workstream errors retry with jittered exponential backoff, capped at 15 minutes, and honour a supplied `Retry-After` value. Errors that usually need a human change (missing executables, credentials, permissions, images or invalid project routing) put that workstream in **blocked** state instead of retrying on a loop. Fix the cause, then send `/retry` in Conversation or run `node src/cli.ts retry CLIP-123`; the saved checkpoint is retried. Unknown errors continue with backoff. Startup preflight failures show `needs-attention` and are retried periodically so a corrected local setup can recover without restarting the service.
 
 The dashboard shows blocked jobs, their recorded reason, daemon health, queued work and verification container use. `maxConcurrentChecks` limits simultaneous test containers independently of `maxParallelWorkstreams`; it defaults to one because each test container is capped at 4 GiB.
 
@@ -197,17 +197,17 @@ See [docs/backup-restore.md](docs/backup-restore.md) for a consistent backup and
 ## Development and verification
 
 ```sh
-bun run typecheck
-bun test
-bun run bdd
-bun run build
+npm run typecheck
+npm test
+npm run bdd
+npm run build
 # Or run all four
-bun run verify
+npm run verify
 ```
 
 Executable Gherkin features in `features/workstream.feature` drive the application through its ports. Scenarios cover verified delivery, clarification in the same review thread, reassignment, interruption after a push, pause and resume across restart, and a side request during verification. Integration tests use real local Git repositories, worktrees, journals and libSQL databases. Tracker services, coding responses, Liam and hosted CI are simulated in the offline suite. `doctor` checks the configured live integrations.
 
-Run `bun run dev` to start the daemon, dashboard API and Vite development server together. Frontend and daemon logs stay in the terminal, and the dashboard Worker output view mirrors the master orchestrator log. The Vite server proxies dashboard API requests to the configured dashboard port. Use `bun run web` to run only the dashboard backend.
+Run `npm run dev` to start the daemon, dashboard API and Vite development server together. Frontend and daemon logs stay in the terminal, and the dashboard Worker output view mirrors the master orchestrator log. The Vite server proxies dashboard API requests to the configured dashboard port. Use `npm run web` to run only the dashboard backend.
 
 [Amplified Engineer skills](https://github.com/AmplifiedEngineer/skills) · [Liam](https://github.com/protocortex/liam) · [Codex CLI](https://developers.openai.com/codex/noninteractive/) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) · [Turso](https://docs.turso.tech/sdk/ts/reference)
 
@@ -235,10 +235,10 @@ Paste files or images into the message box, or use the multiple-file picker. Eac
 
 ## Built-in roles and live stage routing
 
-The release bundles the Amplified Engineer skills, their workflows, templates, examples and references in `resources/ae/skills`. The upstream licence is included and the source revision is recorded in `pins.json`. This is a generated snapshot and should not be edited directly; see [resources/README.md](resources/README.md). Run `bun run skills:sync` to update the snapshot, or `bun run skills:check` to verify it. A weekly workflow opens a draft pull request when upstream publishes a newer tag. Each invocation receives its own reference copy. The planner uses plan and research, the implementer uses implement and commit, the reviewer uses review, and the writer uses pull-request when preparing PR text. Writing style and engineering standards apply throughout.
+The release bundles the Amplified Engineer skills, their workflows, templates, examples and references in `resources/ae/skills`. The upstream licence is included and the source revision is recorded in `pins.json`. This is a generated snapshot and should not be edited directly; see [resources/README.md](resources/README.md). Run `npm run skills:sync` to update the snapshot, or `npm run skills:check` to verify it. A weekly workflow opens a draft pull request when upstream publishes a newer tag. Each invocation receives its own reference copy. The planner uses plan and research, the implementer uses implement and commit, the reviewer uses review, and the writer uses pull-request when preparing PR text. Writing style and engineering standards apply throughout.
 
 Configure `stages` on a tenant or project in the import JSON. Allowed stage names are `plan`, `implement`, `review`, `write` and `ask`. Each accepts a `provider` and additional trusted `instructions`. Provider precedence is project stage, tenant stage, project default, then tenant default. Instructions combine tenant and project guidance with the built-in role.
 
-Edit the stage settings and run `bun --no-env-file src/cli.ts config import tenant.json` while a ticket is active. The next invocation reads the committed libSQL settings. An invocation already running finishes with the role and provider it started with. With a shared registry the update applies to all workers using that tenant and project. Use Conversation to steer the requirements of an individual ticket.
+Edit the stage settings and run `node src/cli.ts config import tenant.json` while a ticket is active. The next invocation reads the committed libSQL settings. An invocation already running finishes with the role and provider it started with. With a shared registry the update applies to all workers using that tenant and project. Use Conversation to steer the requirements of an individual ticket.
 
 The harness passes trusted role instructions through Codex's developer-instruction configuration or Claude Code's appended system prompt. The user prompt carries ticket context, steering, the approved plan, available evidence and recalled Liam lessons. The plan is checkpointed locally before implementation. The reviewer receives the plan, candidate and verification evidence. The daemon retains authority over publication, retries and approvals.

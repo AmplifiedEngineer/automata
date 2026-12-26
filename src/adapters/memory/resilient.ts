@@ -12,7 +12,10 @@ const words = (value: string) =>
   );
 
 export class LocalJournalMemory implements Memory {
-  constructor(private journal: Journal) {}
+  private journal: Journal;
+  constructor(journal: Journal) {
+    this.journal = journal;
+  }
 
   async sync() {}
 
@@ -73,11 +76,15 @@ export class ResilientMemory implements Memory {
   private readonly now: () => number;
   private readonly retryBaseMs: number;
 
+  private primary: Memory & { close?: () => void };
+  private fallback: Memory;
   constructor(
-    private primary: Memory & { close?: () => void },
-    private fallback: Memory,
+    primary: Memory & { close?: () => void },
+    fallback: Memory,
     options: { now?: () => number; retryBaseMs?: number } = {},
   ) {
+    this.primary = primary;
+    this.fallback = fallback;
     this.now = options.now ?? Date.now;
     this.retryBaseMs = options.retryBaseMs ?? 10_000;
   }

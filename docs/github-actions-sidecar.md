@@ -36,8 +36,8 @@ Keep the private key readable only by the harness service account. The sidecar b
 ## Run
 
 ```sh
-bun --no-env-file src/cli.ts runner serve
-bun --no-env-file src/cli.ts runner dispatch acme/project-x main "Implement issue PROJ-123; open a draft PR"
+node src/cli.ts runner serve
+node src/cli.ts runner dispatch acme/project-x main "Implement issue PROJ-123; open a draft PR"
 ```
 
 Use the returned job ID in the UI/activity record; do not print task payloads or the GitHub App token in logs. Job rows are retained for audit and one-time-claim enforcement; add retention only after the harness has persisted the result.

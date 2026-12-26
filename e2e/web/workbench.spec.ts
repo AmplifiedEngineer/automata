@@ -70,7 +70,7 @@ test("configuration save ignores duplicate form submissions while pending", asyn
           repo: "owner/project",
           base: "main",
           image: "node:latest",
-          checkCommand: "bun test",
+          checkCommand: "npm test",
           agentImage: "agent:latest",
           agentContainerMemory: "2g",
           agentContainerCpus: "1",

@@ -28,21 +28,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          bun-version: 1.4.5 # the version in mise.toml
+          node-version: 26.15.1 # the version in mise.toml
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile --ignore-scripts
+        run: npm ci --ignore-scripts
 
       - name: Formatting
-        run: bun run format:check
+        run: npm run format:check
 
       - name: Types, tests, behaviour specs and build
-        run: bun run verify
+        run: npm run verify
 
       - name: Verify the skills snapshot pin
-        run: bun run skills:check
+        run: npm run skills:check
 
   zizmor:
     name: zizmor

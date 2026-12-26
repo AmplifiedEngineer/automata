@@ -14,10 +14,12 @@ export class Linear {
   namespace = "";
   private user = "";
 
-  constructor(
-    private readonly config: Config,
-    private client?: LinearClient,
-  ) {}
+  private readonly config: Config;
+  private client?: LinearClient;
+  constructor(config: Config, client?: LinearClient) {
+    this.config = config;
+    this.client = client;
+  }
 
   private sdk() {
     if (this.client) return this.client;
