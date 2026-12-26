@@ -21,7 +21,8 @@ const envelope = z.object({
   is_error: z.literal(false).optional(),
   structured_output: z.record(z.string(), z.unknown()),
 });
-const timeout = 20 * 60 * 1000;
+// Stops a hung CLI from holding a workstream slot forever.
+export const agentTimeoutMs = 20 * 60 * 1000;
 const claudeLoginPrompted = new Set<string>();
 type CodingInvocation = Parameters<CodingProvider["invoke"]>[0];
 
@@ -71,7 +72,6 @@ export class CodexCli implements CodingProvider {
     prompt,
     systemPrompt = "",
     images = [],
-    timeout: budget = timeout,
   }: CodingInvocation): Promise<unknown> {
     const schemaFile = join(tmp, "schema.json"),
       result = join(tmp, "result.json");
@@ -99,7 +99,7 @@ export class CodexCli implements CodingProvider {
           result,
           "-",
         ],
-        { cwd, input: prompt, env: workerEnv("codex"), timeout: budget },
+        { cwd, input: prompt, env: workerEnv("codex"), timeout: agentTimeoutMs },
       ),
     ).catch(codexStartupError);
     return JSON.parse(await readFile(result, "utf8"));
@@ -175,7 +175,6 @@ export class ClaudeCodeCli implements CodingProvider {
     systemPrompt = "",
     skillsRoot = undefined,
     attachmentDir = undefined,
-    timeout: budget = timeout,
     allowedCommands = [],
   }: CodingInvocation): Promise<unknown> {
     const tools = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"];
@@ -212,7 +211,7 @@ export class ClaudeCodeCli implements CodingProvider {
         "--allowedTools",
         allowedTools.join(","),
       ],
-      { cwd, input: prompt, env: workerEnv("claude"), timeout: budget },
+      { cwd, input: prompt, env: workerEnv("claude"), timeout: agentTimeoutMs },
     );
     return envelope.parse(JSON.parse(out)).structured_output;
   }

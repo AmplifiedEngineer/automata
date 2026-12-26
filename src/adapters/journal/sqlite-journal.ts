@@ -102,7 +102,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS uploads_by_message ON uploads(message);
       CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,question TEXT NOT NULL,answer TEXT NOT NULL,at TEXT DEFAULT CURRENT_TIMESTAMP);
       CREATE INDEX IF NOT EXISTS chat_by_ticket ON chat(ticket,id);
-      CREATE TABLE IF NOT EXISTS agent_runs(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,stage TEXT NOT NULL,provider TEXT NOT NULL,started INTEGER NOT NULL,ended INTEGER,outcome TEXT,manifest TEXT,budget_ms INTEGER,output TEXT);
+      CREATE TABLE IF NOT EXISTS agent_runs(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,stage TEXT NOT NULL,provider TEXT NOT NULL,started INTEGER NOT NULL,ended INTEGER,outcome TEXT,manifest TEXT,output TEXT);
       CREATE TABLE IF NOT EXISTS agent_streams(run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id) ON DELETE CASCADE, text TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS runs_by_ticket ON agent_runs(ticket,id);
       CREATE TABLE IF NOT EXISTS runtime (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
@@ -124,8 +124,6 @@ export class Store {
       .map((c) => z.string().parse(c.name));
     if (!runColumns.includes("manifest"))
       this.db.exec("ALTER TABLE agent_runs ADD COLUMN manifest TEXT");
-    if (!runColumns.includes("budget_ms"))
-      this.db.exec("ALTER TABLE agent_runs ADD COLUMN budget_ms INTEGER");
     if (!runColumns.includes("output"))
       this.db.exec("ALTER TABLE agent_runs ADD COLUMN output TEXT");
     this.db.prepare("INSERT OR IGNORE INTO liam_export VALUES (1,?,0)").run(randomUUID());
@@ -386,20 +384,12 @@ export class Store {
       .all(ticket, ticket, limit)
       .reverse();
   }
-  startRun(ticket: string, stage: string, provider: string, manifest?: unknown, budgetMs?: number) {
+  startRun(ticket: string, stage: string, provider: string, manifest?: unknown) {
     return Number(
       this.db
-        .prepare(
-          "INSERT INTO agent_runs(ticket,stage,provider,started,manifest,budget_ms) VALUES(?,?,?,?,?,?)",
-        )
-        .run(
-          ticket,
-          stage,
-          provider,
-          Date.now(),
-          manifest ? JSON.stringify(manifest) : null,
-          budgetMs ?? null,
-        ).lastInsertRowid,
+        .prepare("INSERT INTO agent_runs(ticket,stage,provider,started,manifest) VALUES(?,?,?,?,?)")
+        .run(ticket, stage, provider, Date.now(), manifest ? JSON.stringify(manifest) : null)
+        .lastInsertRowid,
     );
   }
   endRun(id: number, outcome: string, output?: unknown) {
@@ -417,14 +407,13 @@ export class Store {
   runs(ticket: string) {
     return this.db
       .prepare(
-        "SELECT r.id,r.stage,r.provider,r.started,r.ended,r.outcome,r.manifest,r.budget_ms,r.output,s.text AS stream,s.updated AS stream_updated FROM agent_runs r LEFT JOIN agent_streams s ON s.run_id=r.id WHERE r.ticket=? ORDER BY r.id DESC LIMIT 100",
+        "SELECT r.id,r.stage,r.provider,r.started,r.ended,r.outcome,r.manifest,r.output,s.text AS stream,s.updated AS stream_updated FROM agent_runs r LEFT JOIN agent_streams s ON s.run_id=r.id WHERE r.ticket=? ORDER BY r.id DESC LIMIT 100",
       )
       .all(ticket)
       .map((row) => {
         const manifest = row.manifest == null ? null : JSON.parse(String(row.manifest));
         return {
           ...row,
-          budgetMs: row.budget_ms == null ? null : Number(row.budget_ms),
           output: row.output == null ? null : JSON.parse(String(row.output)),
           stream: row.stream == null ? "" : String(row.stream),
           streamUpdated: row.stream_updated == null ? null : Number(row.stream_updated),

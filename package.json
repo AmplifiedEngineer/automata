@@ -16,7 +16,7 @@
     "build": "bun run vite build",
     "dev": "bun --no-env-file src/cli.ts dev",
     "web": "bun --no-env-file src/cli.ts web",
-    "bdd": "bun run --bun cucumber-js --import features/steps/workstream.mjs",
+    "bdd": "bun run --bun cucumber-js test/features/workstream.feature --import test/features/steps/workstream.mjs",
     "verify": "bun run typecheck && bun run test && bun run bdd && bun run build",
     "typecheck": "bun run --bun tsc --noEmit && bun run --bun tsc -p tsconfig.domain.json",
     "format": "oxfmt .",

@@ -71,16 +71,17 @@ export const settings = z.strictObject({
   maxConcurrentChecks: z.int().min(1).max(32).default(1),
   intervalSeconds: z.int().positive().default(60),
   repairAttempts: z.int().positive().default(3),
-  stageBudgetSeconds: z
-    .partialRecord(
-      z.enum(["plan", "implement", "review", "write", "ask"]),
-      z.int().positive().max(7200),
-    )
-    .default({ plan: 600, implement: 1200, review: 600, write: 180, ask: 300 }),
-  runBudgetSeconds: z.int().positive().max(28800).default(5400),
   repeatedFailureLimit: z.int().positive().max(10).default(2),
   trackerUpdateGates,
 });
+// Stored tenant settings and exported tenant files may still hold these removed keys.
+const retiredSettings = new Set(["stageBudgetSeconds", "runBudgetSeconds"]);
+export function withoutRetiredSettings(value: unknown): unknown {
+  const parsed = z.record(z.string(), z.unknown()).safeParse(value);
+  return parsed.success
+    ? Object.fromEntries(Object.entries(parsed.data).filter(([name]) => !retiredSettings.has(name)))
+    : value;
+}
 export const spec = settings
   .extend({
     projects: z

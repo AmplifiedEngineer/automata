@@ -91,11 +91,6 @@ export const detail = job.extend({
     }),
   ),
   blockedReason: z.string().nullable(),
-  runBudgets: z.object({
-    stageSeconds: z.record(z.string(), z.number()).optional(),
-    totalSeconds: z.number(),
-    extraSeconds: z.number(),
-  }),
   conversation: z.array(
     z.object({ id: z.number(), at: z.string(), question: z.string(), answer: z.string() }),
   ),
@@ -107,7 +102,6 @@ export const detail = job.extend({
       started: z.number(),
       ended: z.number().nullable(),
       outcome: z.string().nullable(),
-      budgetMs: z.number().nullable(),
       output: z.unknown().nullable(),
       stream: z.string(),
       streamUpdated: z.number().nullable(),

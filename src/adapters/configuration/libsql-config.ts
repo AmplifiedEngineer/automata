@@ -5,7 +5,7 @@ import { readFile, mkdir, writeFile, rename, access, rmdir } from "node:fs/promi
 import { dirname, resolve, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
-import { bootstrap, spec, settings, project, parse } from "./schema.ts";
+import { bootstrap, spec, settings, project, parse, withoutRetiredSettings } from "./schema.ts";
 import { automataConfigDir, expandHomePath } from "./paths.ts";
 
 const tables = [
@@ -82,7 +82,11 @@ export async function configuration(
       rows = await client.batch(reads, "read");
       if (importFile || (!rows[0].rows.length && raw.projects && !raw.registryUrl)) {
         const seed = importFile
-          ? parse(spec, JSON.parse(await readFile(importFile, "utf8")), "tenant import")
+          ? parse(
+              spec,
+              withoutRetiredSettings(JSON.parse(await readFile(importFile, "utf8"))),
+              "tenant import",
+            )
           : legacy(raw);
         const { projects, ...tenant } = seed;
         const tx = await client.transaction("write");
@@ -125,7 +129,7 @@ export async function configuration(
         .record(z.string(), z.unknown())
         .parse(JSON.parse(await readFile(cache, "utf8")));
       if (saved.registry !== url || saved.tenant !== boot.tenant) throw e;
-      stored = parse(spec, saved.spec, "cached dashboard config");
+      stored = parse(spec, withoutRetiredSettings(saved.spec), "cached dashboard config");
     }
     if (!stored) {
       if (!rows) throw Error("Configuration registry did not return tenant settings.");
@@ -137,7 +141,7 @@ export async function configuration(
         );
       const tenant = parse(
         settings,
-        JSON.parse(z.string().parse(rows[0].rows[0].settings)),
+        withoutRetiredSettings(JSON.parse(z.string().parse(rows[0].rows[0].settings))),
         "tenant settings",
       );
       stored = parse(
