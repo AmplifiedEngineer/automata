@@ -16,7 +16,7 @@
     "build": "vite build",
     "dev": "node src/cli.ts dev",
     "web": "node src/cli.ts web",
-    "bdd": "cucumber-js test/features/workstream.feature --import test/features/steps/workstream.mjs",
+    "bdd": "node scripts/run-bdd.mjs",
     "verify": "npm run typecheck && npm run test && npm run bdd && npm run build",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.domain.json",
     "format": "oxfmt .",
