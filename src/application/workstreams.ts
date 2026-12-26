@@ -109,6 +109,7 @@ export class Engine {
   }
   ticketCommentApproved(j: WorkstreamState, body: string) {
     const fingerprint = digest([j.key, body]);
+    if (j.rejectedTicketComment === fingerprint) return false;
     const pending = j.pendingTicketComment;
     if (pending?.fingerprint === fingerprint) {
       if (j.approvedTicketComment !== pending.id) return false;
@@ -324,8 +325,12 @@ export class Engine {
       throw Error("Waiting for comment acknowledgement");
     if (this.interrupted(j, j.op?.phase === "receipt")) return false;
     const deliveryBody = required(delivery.body, "comment body");
-    if (isIssue(target) && this.ticketCommentRejected(j, deliveryBody)) {
-      // The operator declined this comment, so drop it and let the operation finish.
+    if (
+      isIssue(target) &&
+      j.op?.phase === "receipt" &&
+      this.ticketCommentRejected(j, deliveryBody)
+    ) {
+      // Only the receipt is optional. Questions and plan approvals need their comment to reach the ticket.
       delivery.rejected = true;
       delete delivery.body;
       delete delivery.prior;
