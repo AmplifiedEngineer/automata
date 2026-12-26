@@ -104,9 +104,11 @@ export class Engine {
   save(j: WorkstreamState, k: string, d?: unknown) {
     this.journal.save(j, k, d);
   }
+  ticketCommentRejected(j: WorkstreamState, body: string) {
+    return j.rejectedTicketComment === digest([j.key, body]);
+  }
   ticketCommentApproved(j: WorkstreamState, body: string) {
     const fingerprint = digest([j.key, body]);
-    if (j.rejectedTicketComment === fingerprint) return false;
     const pending = j.pendingTicketComment;
     if (pending?.fingerprint === fingerprint) {
       if (j.approvedTicketComment !== pending.id) return false;
@@ -269,7 +271,7 @@ export class Engine {
     if (msgs.some((c) => c.actor === actor && c.body.includes("[ae-harness " + id + "]"))) return;
     j.deliveries ??= {};
     let delivery = j.deliveries[id];
-    if (delivery?.sent) return;
+    if (delivery?.sent || delivery?.rejected) return;
     if (!delivery) {
       const op = required(j.op, "operation");
       const kind = op.phase === "approval" ? "planApproval" : isIssue(target) ? "ticket" : "reply";
@@ -322,6 +324,14 @@ export class Engine {
       throw Error("Waiting for comment acknowledgement");
     if (this.interrupted(j, j.op?.phase === "receipt")) return false;
     const deliveryBody = required(delivery.body, "comment body");
+    if (isIssue(target) && this.ticketCommentRejected(j, deliveryBody)) {
+      // The operator declined this comment, so drop it and let the operation finish.
+      delivery.rejected = true;
+      delete delivery.body;
+      delete delivery.prior;
+      this.save(j, "ticket-comment-rejected", { channel: delivery.channel });
+      return;
+    }
     if (isIssue(target) && !this.ticketCommentApproved(j, deliveryBody)) return false;
     delivery.attemptedAt = Date.now();
     this.save(j, "comment-sending", {

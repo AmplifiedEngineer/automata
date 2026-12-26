@@ -50,6 +50,7 @@ export async function fixture(t, authority = "standing") {
   await git(source, "add", ".");
   await git(source, "commit", "-m", "initial");
   await git(source, "push", "origin", "main");
+  let rejectTicketComments = false;
   const project = {
     repo: "example/repo",
     base: "main",
@@ -267,6 +268,9 @@ export async function fixture(t, authority = "standing") {
         token: crypto.randomUUID(),
       });
     },
+    rejectTicketComments() {
+      rejectTicketComments = true;
+    },
     async tick(options) {
       await engine.tick(options);
       if (authority !== "standing") return;
@@ -275,7 +279,14 @@ export async function fixture(t, authority = "standing") {
         let approved = false;
         for (const current of store.jobs()) {
           if (!current.op) continue;
-          if (current.pendingTicketComment) {
+          if (current.pendingTicketComment && rejectTicketComments) {
+            // Mirrors the dashboard decision handler.
+            current.rejectedTicketComment = current.pendingTicketComment.fingerprint;
+            delete current.pendingTicketComment;
+            delete current.approvedTicketComment;
+            store.save(current, "ticket-comment-approval", { decision: "reject" });
+            approved = true;
+          } else if (current.pendingTicketComment) {
             current.approvedTicketComment = current.pendingTicketComment.id;
             store.save(current, "test-comment-approved");
             approved = true;

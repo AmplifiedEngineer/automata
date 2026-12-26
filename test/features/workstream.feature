@@ -47,3 +47,11 @@ Feature: Deliver an assigned issue through human review
     And the daemon processes the issue
     Then the revised plan and implementation both receive the saved direction
     And one pull request is ready for human review
+
+  Scenario: The operator rejects the ticket comment
+    Given the operator will reject the ticket comment
+    When the daemon processes the issue
+    Then one pull request is ready for human review
+    And the ticket is not left waiting in receipt
+    And no comment is posted to the ticket
+    And the rejection is recorded for the dashboard
