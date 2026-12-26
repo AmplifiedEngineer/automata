@@ -608,7 +608,7 @@ test("the dashboard serves every file its page loads, and the page has no inline
   for (const file of files) assert.equal((await fetch(origin + file)).status, 200, file);
 });
 
-test("a containerised agent repairs a merge conflict that commits as a merge", async (t) => {
+async function containerFixture(t, agentScript) {
   const { Worker } = await import("../src/adapters/agents/git-workspace.ts");
   const { chmod, mkdir } = await import("node:fs/promises");
   const { execFileSync } = await import("node:child_process");
@@ -633,6 +633,39 @@ test("a containerised agent repairs a merge conflict that commits as a merge", a
   await writeFile(join(repo, "a.txt"), "base\n");
   run("add", "a.txt");
   run("commit", "--quiet", "-m", "base");
+  // Stands in for the container runtime: the agent sees only the mounted workspace.
+  await writeFile(
+    runtime,
+    `#!/usr/bin/env node
+const fs=require('node:fs'),args=process.argv.slice(2);
+const mount=args.find((a)=>a.endsWith(':/workspace:rw')).split(':/workspace')[0];
+if(args[0]==='run'){${agentScript}console.log('{}');}`,
+  );
+  await chmod(runtime, 0o755);
+  const worker = new Worker({
+    container: runtime,
+    agentImage: "unused",
+    agentExecution: "container",
+  });
+  const invoke = () =>
+    worker.invokeContainer("codex", {
+      stage: "implement",
+      cwd: repo,
+      tmp: task,
+      schema: {},
+      prompt: "implement",
+      images: [],
+    });
+  return { worker, repo, run, invoke };
+}
+
+test("a containerised agent repairs a merge conflict that commits as a merge", async (t) => {
+  const { repo, run, invoke, worker } = await containerFixture(
+    t,
+    `const file=mount+'/a.txt';
+if(!fs.readFileSync(file,'utf8').includes('<<<<<<<'))throw Error('agent copy has no conflict markers');
+fs.writeFileSync(file,'resolved\\n');`,
+  );
   run("checkout", "--quiet", "-b", "work");
   await writeFile(join(repo, "a.txt"), "work\n");
   run("commit", "--quiet", "-am", "work");
@@ -640,37 +673,62 @@ test("a containerised agent repairs a merge conflict that commits as a merge", a
   await writeFile(join(repo, "a.txt"), "main\n");
   run("commit", "--quiet", "-am", "main");
   run("checkout", "--quiet", "work");
-
-  // Stands in for the container runtime: the agent sees only the mounted workspace.
-  await writeFile(
-    runtime,
-    `#!/usr/bin/env node
-const fs=require('node:fs'),args=process.argv.slice(2);
-const mount=args.find((a)=>a.endsWith(':/workspace:rw')).split(':/workspace')[0];
-if(args[0]==='run'){const file=mount+'/a.txt';
-if(!fs.readFileSync(file,'utf8').includes('<<<<<<<'))throw Error('agent copy has no conflict markers');
-fs.writeFileSync(file,'resolved\\n');console.log('{}');}`,
-  );
-  await chmod(runtime, 0o755);
-
-  const worker = new Worker({
-    container: runtime,
-    agentImage: "unused",
-    agentExecution: "container",
-  });
-  const head = run("rev-parse", "HEAD");
-  const work = { cache: repo, dir: repo, head, base: "main", localBranch: "work" };
+  const work = {
+    cache: repo,
+    dir: repo,
+    head: run("rev-parse", "HEAD"),
+    base: "main",
+    localBranch: "work",
+  };
   await worker.merge(work);
-  await worker.invokeContainer("codex", {
-    stage: "implement",
-    cwd: repo,
-    tmp: task,
-    schema: {},
-    prompt: "resolve the conflict",
-    images: [],
-  });
+  await invoke();
   await worker.commit({ branch: "work", key: "CLIP" }, work, "chore(CLIP): merge main");
 
   assert.equal(await readFile(join(repo, "a.txt"), "utf8"), "resolved\n");
   assert.equal(run("rev-list", "--parents", "-n", "1", "HEAD").split(" ").length, 3);
+});
+
+test("a containerised agent run applies a new untracked file without a merge", async (t) => {
+  const { repo, invoke } = await containerFixture(
+    t,
+    `fs.writeFileSync(mount+'/new.txt','fresh\\n');`,
+  );
+
+  await invoke();
+
+  assert.equal(await readFile(join(repo, "new.txt"), "utf8"), "fresh\n");
+});
+
+test("a containerised agent patch ending in a whitespace-only line applies exactly", async (t) => {
+  const { repo, invoke } = await containerFixture(
+    t,
+    `fs.writeFileSync(mount+'/a.txt','base\\nx\\n   \\n');`,
+  );
+
+  await invoke();
+
+  assert.equal(await readFile(join(repo, "a.txt"), "utf8"), "base\nx\n   \n");
+});
+
+test("a failed patch leaves the host's conflicted merge in place", async (t) => {
+  const { repo, run, invoke, worker } = await containerFixture(
+    t,
+    `fs.writeFileSync(mount+'/a.txt','resolved\\n');fs.writeFileSync(mount+'/extra.txt','agent copy\\n');`,
+  );
+  run("checkout", "--quiet", "-b", "work");
+  await writeFile(join(repo, "a.txt"), "work\n");
+  run("commit", "--quiet", "-am", "work");
+  run("checkout", "--quiet", "main");
+  await writeFile(join(repo, "a.txt"), "main\n");
+  run("commit", "--quiet", "-am", "main");
+  run("checkout", "--quiet", "work");
+  await worker.merge({ cache: repo, dir: repo, head: run("rev-parse", "HEAD"), base: "main" });
+  // A file the patch adds already exists untracked on the host, so the patch cannot apply.
+  await writeFile(join(repo, "extra.txt"), "host copy\n");
+
+  await assert.rejects(invoke());
+
+  const restored = await readFile(join(repo, "a.txt"), "utf8");
+  assert.match(restored, /^<<<<<<< HEAD\nwork\n=======\nmain\n>>>>>>> /);
+  assert.equal(run("rev-parse", "-q", "--verify", "MERGE_HEAD").length > 0, true);
 });

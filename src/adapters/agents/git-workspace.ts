@@ -24,6 +24,7 @@ import {
   rm,
   chmod,
   rename,
+  stat,
 } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -506,6 +507,20 @@ export class Worker implements Workspace {
     const head = await git(cwd, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], { allow: [0, 1] });
     return head.code === 0 ? head.out : null;
   }
+  // The patch is relative to HEAD, so clear the conflicted tree first, keeping MERGE_HEAD so the
+  // result still commits as a merge. If the patch does not apply, rebuild the conflict for a retry.
+  private async applyOverMerge(cwd: string, patch: string, mergeHead: string) {
+    await git(cwd, ["read-tree", "--reset", "-u", "HEAD"]);
+    try {
+      await git(cwd, ["apply", "--binary", patch]);
+    } catch (error) {
+      await git(cwd, ["merge", "--abort"]);
+      await git(cwd, ["merge", "--no-edit", "--no-commit", "--no-ff", mergeHead], {
+        allow: [0, 1],
+      });
+      throw error;
+    }
+  }
   private async invokeContainer(
     name: "codex" | "claude",
     input: Parameters<ReturnType<typeof agentProvider>["invoke"]>[0],
@@ -603,11 +618,13 @@ export class Worker implements Workspace {
     const result = JSON.parse(out);
     if (input.stage === "implement") {
       await git(isolatedWorktree, ["add", "-A"]);
-      const patch = await git(isolatedWorktree, ["diff", "--cached", "--binary", "HEAD"]);
-      // Drop the host's conflicted state but keep MERGE_HEAD so the result still commits as a merge.
-      if (pendingMerge) await git(input.cwd, ["read-tree", "--reset", "-u", "HEAD"]);
-      // Command output is trimmed, and git apply rejects a patch without its final newline.
-      if (patch.out) await git(input.cwd, ["apply", "--binary", "-"], { input: patch.out + "\n" });
+      // Command output is trimmed, which corrupts whitespace at the end of a patch, so use a file.
+      const patch = join(tmp, "agent.patch");
+      await git(isolatedWorktree, ["diff", "--cached", "--binary", "--output=" + patch, "HEAD"]);
+      if ((await stat(patch)).size) {
+        if (!pendingMerge) await git(input.cwd, ["apply", "--binary", patch]);
+        else await this.applyOverMerge(input.cwd, patch, pendingMerge);
+      }
     }
     return name === "claude"
       ? z.object({ structured_output: z.record(z.string(), z.unknown()) }).parse(result)
@@ -764,12 +781,7 @@ export class Worker implements Workspace {
       )
     )
       throw Error("Candidate includes credential-like file");
-    const merge =
-      (
-        await git(w.dir, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], {
-          allow: [0, 1],
-        })
-      ).code === 0;
+    const merge = (await this.pendingMergeHead(w.dir)) !== null;
     if (
       !merge &&
       !(
