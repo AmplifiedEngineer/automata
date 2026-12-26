@@ -108,6 +108,21 @@ test("exact approval is tied to the plan and operator", async (t) => {
   await f.tick();
   assert.equal(f.gh.openCount, 1);
 });
+test("a rejected plan approval comment is held back, not dropped", async (t) => {
+  const f = await fixture(t, "exact");
+  await f.tick();
+  const store = new Store(f.state);
+  t.after(() => store.close());
+  const job = store.job(f.key);
+  assert.ok(job.pendingTicketComment);
+  job.rejectedTicketComment = job.pendingTicketComment.fingerprint;
+  delete job.pendingTicketComment;
+  store.save(job, "ticket-comment-approval", { decision: "reject" });
+  await f.tick();
+  assert.equal(f.job().op.phase, "approval");
+  assert.equal(f.issue.comments.length, 0);
+  assert.ok(!f.events().some((e) => e.kind === "ticket-comment-rejected"));
+});
 test("recovery after push reuses the verified SHA", async (t) => {
   const f = await fixture(t);
   f.gh.failOpen = true;

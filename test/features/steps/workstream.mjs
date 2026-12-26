@@ -104,3 +104,17 @@ Then("the revised plan and implementation both receive the saved direction", fun
       "Document the empty case",
     ]);
 });
+Given("the operator will reject the ticket comment", function () {
+  this.f.rejectTicketComments();
+});
+Then("the ticket is not left waiting in receipt", function () {
+  const j = this.f.job();
+  assert.equal(j.op, null);
+  assert.equal(j.pendingTicketComment, undefined);
+});
+Then("no comment is posted to the ticket", function () {
+  assert.equal(this.f.issue.comments.length, 0);
+});
+Then("the rejection is recorded for the dashboard", function () {
+  assert.ok(this.f.events().some((e) => e.kind === "ticket-comment-rejected"));
+});

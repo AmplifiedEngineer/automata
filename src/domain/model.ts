@@ -121,6 +121,7 @@ export interface Delivery {
   commentId?: string;
   attemptedAt?: number;
   sent?: boolean;
+  rejected?: boolean;
 }
 export interface PendingExternalAction {
   id: string;
