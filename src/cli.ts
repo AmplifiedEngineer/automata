@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
 import { controlWorkstream } from "./application/control.ts";
 import { controlCommand } from "./adapters/operations/message-schema.ts";
-import { Database as DatabaseSync } from "bun:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { once } from "node:events";
 import { z } from "zod";
@@ -218,7 +218,7 @@ async function main() {
           console.log("Development dashboard " + frontendUrl);
           console.log("Dashboard API " + url);
           console.log("Starting Vite with live frontend logs. Press Ctrl+C to stop.");
-          vite = spawn("bun", ["run", "vite"], {
+          vite = spawn(process.execPath, ["node_modules/vite/bin/vite.js"], {
             env: { ...process.env, AE_DASHBOARD_PORT: String(c.dashboardPort) },
             stdio: "inherit",
           });

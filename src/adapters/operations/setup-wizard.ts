@@ -1,5 +1,8 @@
-import { access, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, resolve, join } from "node:path";
+import { constants } from "node:fs";
+import { access, chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { once } from "node:events";
+import { delimiter, dirname, resolve, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -218,7 +221,7 @@ function tokenize(command: string): string[] {
   }
   if (escape || quote) throw Error("The check command has an unfinished quote or escape.");
   if (started) args.push(word);
-  if (!args.length || !args[0]) throw Error("Enter a test command, for example: bun test");
+  if (!args.length || !args[0]) throw Error("Enter a test command, for example: npm test");
   return args;
 }
 
@@ -319,11 +322,22 @@ export function recommendSetup(tools: Record<string, string | null>) {
   };
 }
 
+async function findExecutable(name: string) {
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    const path = join(dir || ".", name);
+    try {
+      await access(path, constants.X_OK);
+      if ((await stat(path)).isFile()) return path;
+    } catch {
+      /* Try the next PATH entry. */
+    }
+  }
+  return null;
+}
+
 async function detectLocalTools(host = "github.com") {
-  const bun = globalThis as typeof globalThis & { Bun?: { which?(name: string): string | null } };
-  const which = (name: string) => bun.Bun?.which?.(name) ?? null;
   const [twg, acli, liamd, gh, codex, claude, podman, docker] = await Promise.all(
-    ["twg", "acli", "liamd", "gh", "codex", "claude", "podman", "docker"].map(which),
+    ["twg", "acli", "liamd", "gh", "codex", "claude", "podman", "docker"].map(findExecutable),
   );
   let githubAuthenticated = false;
   if (gh) {
@@ -398,7 +412,7 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
       config.stages?.[stage]?.provider ??
       project?.agentProvider ??
       config.agentProvider;
-    const check = project?.checks?.[0] ?? ["bun", "test"];
+    const check = project?.checks?.[0] ?? ["npm", "test"];
     return {
       tenant: boot.tenant,
       registryUrl: boot.registryUrl,
@@ -622,6 +636,39 @@ export function updateSetupConfiguration(path: string, input: unknown) {
   return saveSetup(resolve(path), input);
 }
 
+const maxSetupBytes = 16000;
+
+/** Runs a Fetch API handler behind a Node HTTP request. */
+async function respond(
+  req: IncomingMessage,
+  res: ServerResponse,
+  handle: (request: Request) => Promise<Response>,
+) {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size <= maxSetupBytes) chunks.push(chunk);
+  }
+  if (size > maxSetupBytes) {
+    res.writeHead(413, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "Setup form is too large." }));
+    return;
+  }
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers))
+    if (value !== undefined) headers.set(name, String(value));
+  const response = await handle(
+    new Request(new URL(req.url ?? "/", "http://127.0.0.1"), {
+      method: req.method,
+      headers,
+      body: chunks.length ? Buffer.concat(chunks) : undefined,
+    }),
+  );
+  res.writeHead(response.status, Object.fromEntries(response.headers));
+  res.end(Buffer.from(await response.arrayBuffer()));
+}
+
 export async function runSetupWizard(configPath: string) {
   const absolute = resolve(
     configPath === "config.json" && process.env.AE_CONFIG === undefined
@@ -629,144 +676,135 @@ export async function runSetupWizard(configPath: string) {
       : configPath,
   );
   const page = await readFile(new URL("../../../web/setup.html", import.meta.url), "utf8");
-  const bun = (
-    globalThis as typeof globalThis & {
-      Bun?: {
-        serve(options: unknown): { hostname: string; port: number; stop(force?: boolean): void };
-      };
-    }
-  ).Bun;
-  if (!bun)
-    throw Error("The setup wizard requires Bun. Run it with `npm start` or `bun run setup`.");
   let complete!: () => void;
   const completed = new Promise<void>((resolve) => {
     complete = resolve;
   });
-  let server: { hostname: string; port: number; stop(force?: boolean): void };
+  let port = 0;
   let claudeAuthInProgress = false;
   let codexAuthInProgress = false;
-  server = bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    async fetch(request: Request) {
-      const host = request.headers.get("host") ?? "";
-      if (!["127.0.0.1", "localhost"].some((name) => host === `${name}:${server.port}`))
-        return new Response("Local access only", { status: 403 });
-      const url = new URL(request.url);
-      if (request.method === "GET" && ["/", "/setup"].includes(url.pathname))
-        return new Response(page, {
-          headers: {
-            "content-type": "text/html; charset=utf-8",
-            "cache-control": "no-store",
-            "x-content-type-options": "nosniff",
-            "content-security-policy":
-              "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
-          },
-        });
-      if (request.method === "GET" && url.pathname === "/api/setup") {
-        const authMethods = await savedAuthMethods();
-        const auth = {
-          codexSubscription: await hasCodexSubscriptionAuth(),
-          codexApiKey: !!process.env.OPENAI_API_KEY,
-          claudeSubscription: !!process.env.CLAUDE_CODE_OAUTH_TOKEN,
-          claudeApiKey: !!process.env.ANTHROPIC_API_KEY,
-        };
-        const saved: SetupDefaults = {
-          registryUrl: "file:" + join(automataConfigDir(), "configuration.db"),
-          stateDir: automataConfigDir(),
-          ...authMethods,
-          ...(await previousSetup(absolute)),
-        };
-        const detected = await detectLocalTools(String(saved.githubHost ?? "github.com"));
+  const handle = async (request: Request): Promise<Response> => {
+    const host = request.headers.get("host") ?? "";
+    if (!["127.0.0.1", "localhost"].some((name) => host === `${name}:${port}`))
+      return new Response("Local access only", { status: 403 });
+    const url = new URL(request.url);
+    if (request.method === "GET" && ["/", "/setup"].includes(url.pathname))
+      return new Response(page, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "content-security-policy":
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        },
+      });
+    if (request.method === "GET" && url.pathname === "/api/setup") {
+      const authMethods = await savedAuthMethods();
+      const auth = {
+        codexSubscription: await hasCodexSubscriptionAuth(),
+        codexApiKey: !!process.env.OPENAI_API_KEY,
+        claudeSubscription: !!process.env.CLAUDE_CODE_OAUTH_TOKEN,
+        claudeApiKey: !!process.env.ANTHROPIC_API_KEY,
+      };
+      const saved: SetupDefaults = {
+        registryUrl: "file:" + join(automataConfigDir(), "configuration.db"),
+        stateDir: automataConfigDir(),
+        ...authMethods,
+        ...(await previousSetup(absolute)),
+      };
+      const detected = await detectLocalTools(String(saved.githubHost ?? "github.com"));
+      return Response.json({ saved, detected, auth }, { headers: { "cache-control": "no-store" } });
+    }
+    if (request.method === "POST" && url.pathname === "/api/setup/claude-auth") {
+      if (
+        request.headers.get("origin") !== `http://${host}` ||
+        request.headers.get("content-type")?.split(";")[0] !== "application/json"
+      )
+        return Response.json({ error: "Same-origin JSON is required." }, { status: 403 });
+      if (claudeAuthInProgress)
         return Response.json(
-          { saved, detected, auth },
-          { headers: { "cache-control": "no-store" } },
+          { error: "Claude subscription setup is already running." },
+          { status: 409 },
+        );
+      claudeAuthInProgress = true;
+      try {
+        await createClaudeSubscriptionToken(absolute);
+        return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
+      } catch {
+        return Response.json(
+          {
+            error:
+              "Claude subscription setup did not finish. Make sure Claude Code is installed, then approve the sign-in in the browser and try again.",
+          },
+          { status: 400, headers: { "cache-control": "no-store" } },
+        );
+      } finally {
+        claudeAuthInProgress = false;
+      }
+    }
+    if (request.method === "POST" && url.pathname === "/api/setup/codex-auth") {
+      if (
+        request.headers.get("origin") !== `http://${host}` ||
+        request.headers.get("content-type")?.split(";")[0] !== "application/json"
+      )
+        return Response.json({ error: "Same-origin JSON is required." }, { status: 403 });
+      if (codexAuthInProgress)
+        return Response.json(
+          { error: "Codex subscription setup is already running." },
+          { status: 409 },
+        );
+      codexAuthInProgress = true;
+      try {
+        await connectCodexSubscription(absolute);
+        return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
+      } catch {
+        return Response.json(
+          {
+            error:
+              "Codex sign-in did not finish. Make sure the Codex CLI is installed, then complete its browser sign-in and try again.",
+          },
+          { status: 400, headers: { "cache-control": "no-store" } },
+        );
+      } finally {
+        codexAuthInProgress = false;
+      }
+    }
+    if (request.method === "POST" && url.pathname === "/api/setup") {
+      if (
+        request.headers.get("origin") !== `http://${host}` ||
+        request.headers.get("content-type")?.split(";")[0] !== "application/json"
+      )
+        return Response.json({ error: "Same-origin JSON is required." }, { status: 403 });
+      let data: unknown;
+      try {
+        data = await request.json();
+      } catch {
+        return Response.json({ error: "The setup form contains invalid data." }, { status: 400 });
+      }
+      try {
+        const updated = await saveSetup(absolute, data);
+        setTimeout(complete, 150);
+        return Response.json({ ok: true, updated });
+      } catch (error) {
+        return Response.json(
+          { error: error instanceof Error ? error.message : "Setup configuration is invalid." },
+          { status: 400 },
         );
       }
-      if (request.method === "POST" && url.pathname === "/api/setup/claude-auth") {
-        if (
-          request.headers.get("origin") !== `http://${host}` ||
-          request.headers.get("content-type")?.split(";")[0] !== "application/json"
-        )
-          return Response.json({ error: "Same-origin JSON is required." }, { status: 403 });
-        if (claudeAuthInProgress)
-          return Response.json(
-            { error: "Claude subscription setup is already running." },
-            { status: 409 },
-          );
-        claudeAuthInProgress = true;
-        try {
-          await createClaudeSubscriptionToken(absolute);
-          return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
-        } catch {
-          return Response.json(
-            {
-              error:
-                "Claude subscription setup did not finish. Make sure Claude Code is installed, then approve the sign-in in the browser and try again.",
-            },
-            { status: 400, headers: { "cache-control": "no-store" } },
-          );
-        } finally {
-          claudeAuthInProgress = false;
-        }
-      }
-      if (request.method === "POST" && url.pathname === "/api/setup/codex-auth") {
-        if (
-          request.headers.get("origin") !== `http://${host}` ||
-          request.headers.get("content-type")?.split(";")[0] !== "application/json"
-        )
-          return Response.json({ error: "Same-origin JSON is required." }, { status: 403 });
-        if (codexAuthInProgress)
-          return Response.json(
-            { error: "Codex subscription setup is already running." },
-            { status: 409 },
-          );
-        codexAuthInProgress = true;
-        try {
-          await connectCodexSubscription(absolute);
-          return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
-        } catch {
-          return Response.json(
-            {
-              error:
-                "Codex sign-in did not finish. Make sure the Codex CLI is installed, then complete its browser sign-in and try again.",
-            },
-            { status: 400, headers: { "cache-control": "no-store" } },
-          );
-        } finally {
-          codexAuthInProgress = false;
-        }
-      }
-      if (request.method === "POST" && url.pathname === "/api/setup") {
-        if (
-          request.headers.get("origin") !== `http://${host}` ||
-          request.headers.get("content-type")?.split(";")[0] !== "application/json"
-        )
-          return Response.json({ error: "Same-origin JSON is required." }, { status: 403 });
-        const body = await request.arrayBuffer();
-        if (body.byteLength > 16000)
-          return Response.json({ error: "Setup form is too large." }, { status: 413 });
-        let data: unknown;
-        try {
-          data = JSON.parse(new TextDecoder().decode(body));
-        } catch {
-          return Response.json({ error: "The setup form contains invalid data." }, { status: 400 });
-        }
-        try {
-          const updated = await saveSetup(absolute, data);
-          setTimeout(complete, 150);
-          return Response.json({ ok: true, updated });
-        } catch (error) {
-          return Response.json(
-            { error: error instanceof Error ? error.message : "Setup configuration is invalid." },
-            { status: 400 },
-          );
-        }
-      }
-      return new Response("Not found", { status: 404 });
-    },
+    }
+    return new Response("Not found", { status: 404 });
+  };
+  const server = createServer((req, res) => {
+    respond(req, res, handle).catch((error: unknown) => {
+      console.error("Setup request failed:", error instanceof Error ? error.message : error);
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    });
   });
-  const url = `http://127.0.0.1:${server.port}/setup`;
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  port = z.object({ port: z.number() }).parse(server.address()).port;
+  const url = `http://127.0.0.1:${port}/setup`;
   console.log("First-run setup: " + url);
   console.log("The page is local to this computer. Complete it in your browser.");
   const opener =
@@ -783,7 +821,8 @@ export async function runSetupWizard(configPath: string) {
   try {
     await completed;
   } finally {
-    server.stop(true);
+    server.closeAllConnections();
+    server.close();
   }
   console.log("Setup saved. Add any required credentials to .env, then run `npm start` again.");
 }

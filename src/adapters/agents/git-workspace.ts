@@ -384,8 +384,8 @@ export class Worker implements Workspace {
               "git status --short",
               "git diff --check",
               "git diff --stat",
-              "bun run build",
-              "bun run typecheck",
+              "npm run build",
+              "npm run typecheck",
               ...(project?.checks ?? [])
                 .map((argv) =>
                   argv.every((part) => /^[A-Za-z0-9_./:@=,+-]+$/.test(part)) ? argv.join(" ") : "",

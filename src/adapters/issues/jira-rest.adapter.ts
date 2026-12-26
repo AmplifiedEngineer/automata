@@ -11,10 +11,9 @@ function required<T>(value: T | null | undefined, name: string): T {
 export class JiraRest {
   private readonly client: ReturnType<typeof createCloudClient>;
 
-  constructor(
-    private readonly config: Config,
-    accessToken: string,
-  ) {
+  private readonly config: Config;
+  constructor(config: Config, accessToken: string) {
+    this.config = config;
     this.client = createCloudClient({
       auth: { type: "oauth2", accessToken, siteUrl: config.jiraUrl },
       fetch: (url, init) =>

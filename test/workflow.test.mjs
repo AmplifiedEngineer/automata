@@ -1,4 +1,4 @@
-import { test } from "./support/bun-test.mjs";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tmpdir } from "node:os";

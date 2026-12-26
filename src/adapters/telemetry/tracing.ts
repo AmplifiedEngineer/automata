@@ -1,9 +1,9 @@
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const {
-  BasicTracerProvider,
+  TracerProvider,
   BatchSpanProcessor,
-}: typeof import("@opentelemetry/sdk-trace-base") = require("@opentelemetry/sdk-trace-base");
+}: typeof import("@opentelemetry/sdk-trace") = require("@opentelemetry/sdk-trace");
 const {
   OTLPTraceExporter,
 }: typeof import("@opentelemetry/exporter-trace-otlp-http") = require("@opentelemetry/exporter-trace-otlp-http");
@@ -18,8 +18,10 @@ export function tracing() {
         : baseEndpoint + "/v1/traces"
       : undefined);
   const provider = endpoint
-    ? new BasicTracerProvider({
-        spanProcessors: [new BatchSpanProcessor(new OTLPTraceExporter({ url: endpoint }))],
+    ? new TracerProvider({
+        spanProcessors: [
+          new BatchSpanProcessor({ exporter: new OTLPTraceExporter({ url: endpoint }) }),
+        ],
       })
     : undefined;
   return {

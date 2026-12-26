@@ -7,7 +7,7 @@ import type { OperatorCommand, ControlState } from "#/src/domain/direction.ts";
 import type { IssueTracker } from "#/src/application/ports/issue-tracker.ts";
 import type { Config } from "#/src/adapters/configuration/schema.ts";
 type JournalEvent = { id: number; at: string; body: string; kind: string };
-import { Database as DatabaseSync } from "bun:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 
 import { randomUUID } from "node:crypto";

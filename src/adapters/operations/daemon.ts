@@ -1,4 +1,4 @@
-import { Database as DatabaseSync } from "bun:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { identity } from "#/src/adapters/issues/issue-tracker.factory.ts";

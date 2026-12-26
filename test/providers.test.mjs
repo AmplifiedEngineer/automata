@@ -1,4 +1,4 @@
-import { test } from "bun:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Jira } from "../src/adapters/issues/jira-cli.adapter.ts";
 import { Github } from "../src/adapters/issues/github.adapter.ts";

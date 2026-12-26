@@ -33,7 +33,9 @@ class TrackerFacade implements IssueTracker {
   }
   readonly transition?: IssueTracker["transition"];
 
-  constructor(private readonly adapter: TrackerImplementation) {
+  private readonly adapter: TrackerImplementation;
+  constructor(adapter: TrackerImplementation) {
+    this.adapter = adapter;
     this.type = adapter.type;
     if (adapter.transition) this.transition = this.transitionJira;
   }

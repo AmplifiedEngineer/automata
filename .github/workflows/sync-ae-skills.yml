@@ -27,19 +27,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1 # the version in mise.toml
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile --ignore-scripts
+        run: npm ci --ignore-scripts
 
       - name: Update the pinned snapshot
-        run: bun run skills:sync
+        run: npm run skills:sync
 
       - name: Verify the snapshot pin
-        run: bun run skills:check
+        run: npm run skills:check
 
       - name: Test tag selection
-        run: bun run skills:test
+        run: npm run skills:test
 
       - id: changes
         name: Check for changes
@@ -67,7 +69,7 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           gh auth setup-git
-          version="$(bun -e 'console.log((await Bun.file("resources/ae/plugin.json").json()).version)')"
+          version="$(jq -r .version resources/ae/plugin.json)"
           branch="automation/sync-ae-skills-v${version}"
           existing="$(gh pr list --state all --head "$branch" --json number --jq 'length')"
           if [ "$existing" -gt 0 ]; then
