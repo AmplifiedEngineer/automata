@@ -44,6 +44,12 @@ jobs:
       - name: Verify the skills snapshot pin
         run: npm run skills:check
 
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium firefox
+
+      - name: Web end-to-end tests
+        run: npm run test:web
+
   zizmor:
     name: zizmor
     permissions:
