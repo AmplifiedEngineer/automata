@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim
+FROM node:26.15.1-bookworm-slim
 
 ARG CODEX_VERSION=0.172.0
 RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates git ripgrep bubblewrap && rm -rf /var/lib/apt/lists/* \
