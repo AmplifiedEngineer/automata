@@ -502,6 +502,10 @@ export class Worker implements Workspace {
       });
     }
   }
+  private async pendingMergeHead(cwd: string): Promise<string | null> {
+    const head = await git(cwd, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], { allow: [0, 1] });
+    return head.code === 0 ? head.out : null;
+  }
   private async invokeContainer(
     name: "codex" | "claude",
     input: Parameters<ReturnType<typeof agentProvider>["invoke"]>[0],
@@ -509,6 +513,14 @@ export class Worker implements Workspace {
     const tmp = input.tmp;
     const isolatedWorktree = join(tmp, "agent-worktree");
     await git(input.cwd, ["clone", "--no-hardlinks", "--quiet", input.cwd, isolatedWorktree]);
+    const pendingMerge = await this.pendingMergeHead(input.cwd);
+    if (pendingMerge) {
+      // A clone carries commits only, so rebuild the conflicted merge inside the agent's copy.
+      await git(isolatedWorktree, ["fetch", "--quiet", input.cwd, pendingMerge]);
+      await git(isolatedWorktree, ["merge", "--no-edit", "--no-commit", "--no-ff", pendingMerge], {
+        allow: [0, 1],
+      });
+    }
     const files = {
       schema: join(tmp, "schema.json"),
       prompt: join(tmp, "prompt.txt"),
@@ -590,14 +602,12 @@ export class Worker implements Workspace {
     }
     const result = JSON.parse(out);
     if (input.stage === "implement") {
-      const untracked = (
-        await git(isolatedWorktree, ["ls-files", "--others", "--exclude-standard", "-z"])
-      ).out
-        .split("\0")
-        .filter(Boolean);
-      if (untracked.length) await git(isolatedWorktree, ["add", "-N", "--", ...untracked]);
-      const patch = await git(isolatedWorktree, ["diff", "--binary", "HEAD"]);
-      if (patch.out) await git(input.cwd, ["apply", "--binary", "-"], { input: patch.out });
+      await git(isolatedWorktree, ["add", "-A"]);
+      const patch = await git(isolatedWorktree, ["diff", "--cached", "--binary", "HEAD"]);
+      // Drop the host's conflicted state but keep MERGE_HEAD so the result still commits as a merge.
+      if (pendingMerge) await git(input.cwd, ["read-tree", "--reset", "-u", "HEAD"]);
+      // Command output is trimmed, and git apply rejects a patch without its final newline.
+      if (patch.out) await git(input.cwd, ["apply", "--binary", "-"], { input: patch.out + "\n" });
     }
     return name === "claude"
       ? z.object({ structured_output: z.record(z.string(), z.unknown()) }).parse(result)

@@ -607,3 +607,70 @@ test("the dashboard serves every file its page loads, and the page has no inline
   assert.ok(files.some((file) => file.endsWith(".svg")));
   for (const file of files) assert.equal((await fetch(origin + file)).status, 200, file);
 });
+
+test("a containerised agent repairs a merge conflict that commits as a merge", async (t) => {
+  const { Worker } = await import("../src/adapters/agents/git-workspace.ts");
+  const { chmod, mkdir } = await import("node:fs/promises");
+  const { execFileSync } = await import("node:child_process");
+  const dir = await temp(t),
+    repo = join(dir, "repo"),
+    task = join(dir, "task"),
+    runtime = join(dir, "fake-runtime");
+  const run = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  await mkdir(repo);
+  await mkdir(task);
+  await writeFile(
+    join(dir, "gitconfig"),
+    "[user]\n\tname = Test\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n",
+  );
+  const globalConfig = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = join(dir, "gitconfig");
+  t.after(() => {
+    if (globalConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = globalConfig;
+  });
+  run("init", "--quiet");
+  await writeFile(join(repo, "a.txt"), "base\n");
+  run("add", "a.txt");
+  run("commit", "--quiet", "-m", "base");
+  run("checkout", "--quiet", "-b", "work");
+  await writeFile(join(repo, "a.txt"), "work\n");
+  run("commit", "--quiet", "-am", "work");
+  run("checkout", "--quiet", "main");
+  await writeFile(join(repo, "a.txt"), "main\n");
+  run("commit", "--quiet", "-am", "main");
+  run("checkout", "--quiet", "work");
+
+  // Stands in for the container runtime: the agent sees only the mounted workspace.
+  await writeFile(
+    runtime,
+    `#!/usr/bin/env node
+const fs=require('node:fs'),args=process.argv.slice(2);
+const mount=args.find((a)=>a.endsWith(':/workspace:rw')).split(':/workspace')[0];
+if(args[0]==='run'){const file=mount+'/a.txt';
+if(!fs.readFileSync(file,'utf8').includes('<<<<<<<'))throw Error('agent copy has no conflict markers');
+fs.writeFileSync(file,'resolved\\n');console.log('{}');}`,
+  );
+  await chmod(runtime, 0o755);
+
+  const worker = new Worker({
+    container: runtime,
+    agentImage: "unused",
+    agentExecution: "container",
+  });
+  const head = run("rev-parse", "HEAD");
+  const work = { cache: repo, dir: repo, head, base: "main", localBranch: "work" };
+  await worker.merge(work);
+  await worker.invokeContainer("codex", {
+    stage: "implement",
+    cwd: repo,
+    tmp: task,
+    schema: {},
+    prompt: "resolve the conflict",
+    images: [],
+  });
+  await worker.commit({ branch: "work", key: "CLIP" }, work, "chore(CLIP): merge main");
+
+  assert.equal(await readFile(join(repo, "a.txt"), "utf8"), "resolved\n");
+  assert.equal(run("rev-list", "--parents", "-n", "1", "HEAD").split(" ").length, 3);
+});
