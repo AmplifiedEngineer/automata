@@ -484,22 +484,6 @@ export class Store {
         };
       });
   }
-  overlapping(repo: string, base: string, except: string) {
-    return this.jobs()
-      .filter(
-        (j) =>
-          j.key !== except &&
-          j.repo.toLowerCase() === repo.toLowerCase() &&
-          j.base === base &&
-          !!j.op &&
-          !j.terminal,
-      )
-      .map((j) => ({
-        key: j.key,
-        phase: j.op!.phase,
-        paths: j.changedPaths ?? [],
-      }));
-  }
   peers(repo: string, base: string, except: string): Peer[] {
     return this.jobs()
       .filter(

@@ -30,6 +30,12 @@ const globalModeCommand = z.strictObject({ mode: z.enum(["running", "paused", "s
 const queueOrderCommand = z.strictObject({
   keys: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/)).max(500),
 });
+const RELEASE_ROUTE = /^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)\/release$/;
+const RELEASE_BODY_LIMIT = 1000;
+const releaseCommand = z.strictObject({
+  token: z.uuid(),
+  blocker: z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/),
+});
 const layoutPreferenceCommand = z
   .strictObject({
     contentWidth: z.enum(["centered", "full"]).optional(),
@@ -76,6 +82,10 @@ function brief(
       () => "paused",
     )
     .when(
+      (v) => !!v.waitingOn?.length,
+      () => "dependency-wait",
+    )
+    .when(
       (v) => v.op?.phase === "approval" || waiting > 0,
       () => "waiting",
     )
@@ -115,6 +125,28 @@ function brief(
       : null,
   };
 }
+/** Blockers that still hold a live claim on this ticket's repository and base. */
+function liveDependencies(store: Store, j: WorkstreamState) {
+  const active = new Set(store.peers(j.repo, j.base, j.key).map((peer) => peer.key));
+  return store.dependencies(j.key).filter((d) => active.has(d.blocker));
+}
+function stalledReason(blocker: WorkstreamState | null) {
+  if (!blocker?.op) return "no-operation";
+  return blocker.assignedToMe === false ? "unassigned" : null;
+}
+function dependencyViews(store: Store, j: WorkstreamState, c: Config, now: number) {
+  return liveDependencies(store, j).map((d) => {
+    const blocker = store.job(d.blocker);
+    return {
+      blocker: d.blocker,
+      stage: blocker ? brief(blocker, c, store.control(d.blocker), health(store)).stage : null,
+      sharedPaths: d.paths,
+      since: d.since,
+      waitingMs: Math.max(0, now - d.since),
+      stalled: stalledReason(blocker),
+    };
+  });
+}
 function health(store: Store) {
   const r = store.runtime();
   if (!r) return { status: "offline", active: [], queued: [] };
@@ -122,7 +154,17 @@ function health(store: Store) {
     ? { ...r, status: "offline", active: [], queued: [] }
     : r;
 }
-function detail(store: Store, j: WorkstreamState, c: Config) {
+const dependencyWaitEvent = z.object({
+  blockers: z.array(z.object({ blocker: z.string(), sharedPaths: z.array(z.string()) })),
+});
+function dependencyWaitText(data: unknown) {
+  const parsed = dependencyWaitEvent.safeParse(data);
+  if (!parsed.success) return "Waiting on another ticket";
+  return parsed.data.blockers
+    .map((b) => `Waiting on ${b.blocker} for ${b.sharedPaths.join(", ")}`)
+    .join("\n");
+}
+function detail(store: Store, j: WorkstreamState, c: Config, now: number) {
   const events = store
     .events(j.key, 80)
     .reverse()
@@ -138,6 +180,8 @@ function detail(store: Store, j: WorkstreamState, c: Config) {
         plan: d.report,
         lesson: d.observation,
         command: d.command,
+        "dependency-wait": dependencyWaitText(d),
+        "dependency-cleared": "No longer waiting on another ticket",
       };
       return {
         id: e.id,
@@ -160,7 +204,7 @@ function detail(store: Store, j: WorkstreamState, c: Config) {
     acceptanceEvidence: j.op?.checks?.evidence ?? [],
     changedPaths: j.changedPaths ?? [],
     latestLesson: store.latestLesson(j.key),
-    overlappingWorkstreams: store.overlapping(j.repo, j.base, j.key),
+    dependencies: dependencyViews(store, j, c, now),
     control,
     checkpoint: j.op?.phase ?? null,
     provider: c.projects[j.project]?.agentProvider ?? c.agentProvider,
@@ -184,12 +228,14 @@ export async function openDashboard(
     tracker,
     askTicket,
     configPath,
+    clock = Date.now,
   }: {
     store: Store;
     c: Config;
     tracker: IssueTracker;
     askTicket: (ticket: string, question: string, messageId?: number) => Promise<string>;
     configPath: string;
+    clock?: () => number;
   },
   port: number = c.dashboardPort,
 ) {
@@ -510,6 +556,44 @@ export async function openDashboard(
         store.save(j, "ticket-comment-approval", { decision: input.decision, id: input.id });
         return send(200, { saved: true });
       }
+      const releaseRoute = url.pathname.match(RELEASE_ROUTE);
+      if (req.method === "POST" && releaseRoute) {
+        const j = store.job(releaseRoute[1]);
+        if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser())
+          return send(404, { error: "Unknown ticket" });
+        if (
+          req.headers.origin !== "http://" + host ||
+          req.headers["content-type"]?.split(";")[0] !== "application/json"
+        )
+          return send(403, { error: "Same-origin JSON required" });
+        let body = "";
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > RELEASE_BODY_LIMIT)
+            return send(413, { error: "Release request is too large" });
+        }
+        let json: unknown;
+        try {
+          json = JSON.parse(body);
+        } catch {
+          return send(400, { error: "Invalid release request" });
+        }
+        const input = releaseCommand.safeParse(json);
+        if (!input.success) return send(400, { error: "Invalid release request" });
+        const { token, blocker } = input.data;
+        if (!liveDependencies(store, j).some((d) => d.blocker === blocker))
+          return send(400, { error: blocker + " is not a live blocker of " + j.key });
+        try {
+          return send(
+            200,
+            controlWorkstream(store, j.key, { kind: "release", token, text: blocker }),
+          );
+        } catch (error) {
+          return send(409, {
+            error: error instanceof Error ? error.message : "Release failed",
+          });
+        }
+      }
       const route = url.pathname.match(
         /^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)(\/(?:ask|control|messages|lessons\/correction))?$/,
       );
@@ -517,7 +601,7 @@ export async function openDashboard(
         const j = store.job(route[1]);
         if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser())
           return send(404, { error: "Unknown ticket" });
-        if (req.method === "GET" && !route[2]) return send(200, detail(store, j, c));
+        if (req.method === "GET" && !route[2]) return send(200, detail(store, j, c, clock()));
         if (req.method === "POST" && route[2]) {
           if (
             req.headers.origin !== "http://" + host ||

@@ -31,11 +31,6 @@ export interface Journal extends CommandJournal {
   startRun(ticket: string, stage: string, provider: string, manifest?: unknown): number;
   endRun(id: number, outcome: string, output?: unknown): void;
   runs(ticket: string): unknown[];
-  overlapping(
-    repo: string,
-    base: string,
-    except: string,
-  ): Array<{ key: string; phase: string; paths: string[] }>;
   peers(repo: string, base: string, except: string): Peer[];
   firstEventId(ticket: string): number | undefined;
   replaceDependencies(waiter: string, gate: DependencyGate, edges: DependencyEdge[]): void;

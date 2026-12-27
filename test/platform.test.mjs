@@ -763,3 +763,159 @@ test("a failed patch leaves the host's conflicted merge in place", async (t) => 
   assert.match(restored, /^<<<<<<< HEAD\nwork\n=======\nmain\n>>>>>>> /);
   assert.equal(run("rev-parse", "-q", "--verify", "MERGE_HEAD").length > 0, true);
 });
+const WAIT_STARTED = 1_000,
+  WAIT_AGE = 60_000;
+async function dependencyDashboard(t) {
+  const dir = await temp(t),
+    store = new Store(dir, () => WAIT_STARTED);
+  const c = {
+    tenant: "work",
+    tracker: { type: "jira" },
+    jiraUrl: "https://example.atlassian.net",
+    maxParallelWorkstreams: 2,
+    agentProvider: "codex",
+    projects: { CLIP: { repo: "o/r" } },
+    stateDir: dir,
+    dashboardPort: 0,
+  };
+  const job = (key, extra = {}) => ({
+    key,
+    repo: "o/r",
+    project: "CLIP",
+    base: "main",
+    assignedToMe: true,
+    trackedBy: "me",
+    branch: "ae/" + key,
+    summary: key,
+    op: { phase: "build", target: key, version: "1", attempt: 0 },
+    ...extra,
+  });
+  store.bindTracker({ type: "jira", namespace: "test" }, c, "me");
+  store.save(job("CLIP-1"), "plan");
+  store.save(job("CLIP-2", { waitingOn: ["CLIP-1"] }), "dependency-wait", {
+    stage: "build",
+    blockers: [{ blocker: "CLIP-1", sharedPaths: ["src/a.ts"] }],
+  });
+  store.replaceDependencies("CLIP-2", "build", [{ blocker: "CLIP-1", paths: ["src/a.ts"] }]);
+  store.save(job("CLIP-3"), "plan");
+  const server = await openDashboard(
+    {
+      store,
+      c,
+      tracker: { type: "jira", namespace: "test" },
+      configPath: join(dir, "config.json"),
+      askTicket: async () => "",
+      clock: () => WAIT_STARTED + WAIT_AGE,
+    },
+    0,
+  );
+  t.after(async () => {
+    await new Promise((r) => server.close(r));
+    store.close();
+  });
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const release = (key, body) =>
+    fetch(origin + "/api/tickets/" + key + "/release", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+  const ticket = async (key) => (await fetch(origin + "/api/tickets/" + key)).json();
+  return { store, job, ticket, release };
+}
+test("a ticket waiting on a dependency shows the dependency-wait stage", async (t) => {
+  // Arrange
+  const { ticket } = await dependencyDashboard(t);
+  // Act
+  const detail = await ticket("CLIP-2");
+  // Assert
+  assert.equal(detail.stage, "dependency-wait");
+});
+test("the detail lists each blocker with its stage, shared files, since and wait age", async (t) => {
+  // Arrange
+  const { ticket } = await dependencyDashboard(t);
+  // Act
+  const detail = await ticket("CLIP-2");
+  // Assert
+  assert.deepEqual(detail.dependencies, [
+    {
+      blocker: "CLIP-1",
+      stage: "build",
+      sharedPaths: ["src/a.ts"],
+      since: WAIT_STARTED,
+      waitingMs: WAIT_AGE,
+      stalled: null,
+    },
+  ]);
+  assert.ok(detail.events.some((e) => e.kind === "dependency-wait" && /CLIP-1/.test(e.detail)));
+});
+test("a blocker with no operation is shown as stalled so the operator can release it", async (t) => {
+  // Arrange
+  const { ticket, store, job } = await dependencyDashboard(t);
+  store.save(job("CLIP-1", { op: null, claimedPaths: ["src/a.ts"] }), "claims");
+  // Act
+  const [dependency] = (await ticket("CLIP-2")).dependencies;
+  // Assert
+  assert.equal(dependency.stalled, "no-operation");
+});
+test("a blocker that is no longer an active peer is hidden from the detail but kept in the table", async (t) => {
+  // Arrange
+  const { ticket, store, job } = await dependencyDashboard(t);
+  store.save(job("CLIP-1", { terminal: "merged" }), "closed");
+  // Act
+  const detail = await ticket("CLIP-2");
+  // Assert
+  assert.deepEqual(detail.dependencies, []);
+  assert.equal(store.dependencies("CLIP-2").length, 1);
+});
+test("releasing a live blocker answers 200 and records the release", async (t) => {
+  // Arrange
+  const { release, store } = await dependencyDashboard(t);
+  // Act
+  const res = await release("CLIP-2", { token: crypto.randomUUID(), blocker: "CLIP-1" });
+  // Assert
+  assert.equal(res.status, 200);
+  assert.deepEqual(store.control("CLIP-2").released, ["CLIP-1"]);
+});
+test("releasing a key that is not a live blocker answers 400", async (t) => {
+  // Arrange
+  const { release } = await dependencyDashboard(t);
+  // Act
+  const res = await release("CLIP-2", { token: crypto.randomUUID(), blocker: "CLIP-3" });
+  // Assert
+  assert.equal(res.status, 400);
+});
+test("releasing a blocker that left the active peers answers 400", async (t) => {
+  // Arrange
+  const { release, store, job } = await dependencyDashboard(t);
+  store.save(job("CLIP-1", { terminal: "merged" }), "closed");
+  // Act
+  const res = await release("CLIP-2", { token: crypto.randomUUID(), blocker: "CLIP-1" });
+  // Assert
+  assert.equal(res.status, 400);
+});
+test("a release with a bad body answers 400", async (t) => {
+  // Arrange
+  const { release } = await dependencyDashboard(t);
+  const token = crypto.randomUUID();
+  // Act
+  const responses = await Promise.all([
+    release("CLIP-2", "not json"),
+    release("CLIP-2", { token: "nope", blocker: "CLIP-1" }),
+    release("CLIP-2", { token, blocker: "CLIP-1", extra: true }),
+    release("CLIP-2", { token }),
+  ]);
+  // Assert
+  assert.deepEqual(
+    responses.map((r) => r.status),
+    [400, 400, 400, 400],
+  );
+});
+test("releasing on an unknown ticket answers 404", async (t) => {
+  // Arrange
+  const { release } = await dependencyDashboard(t);
+  // Act
+  const res = await release("CLIP-99", { token: crypto.randomUUID(), blocker: "CLIP-1" });
+  // Assert
+  assert.equal(res.status, 404);
+});
