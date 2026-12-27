@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { buildCucumberArgs } from "./bdd-args.mjs";
 
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), "../..");
 const FEATURE_PATH = join(REPO_ROOT, "test/features/workstream.feature");
@@ -74,7 +73,7 @@ const main = () => {
         "summary",
         "--format",
         `message:${messagePath}`,
-        ...buildCucumberArgs(process.argv.slice(CALLER_ARGS_START)),
+        ...process.argv.slice(CALLER_ARGS_START),
       ],
       { stdio: "inherit", cwd: REPO_ROOT },
     );
