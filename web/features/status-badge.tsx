@@ -13,16 +13,17 @@ export function Badge({ state }: { state: string }) {
   const variant =
     state === "offline" || state === "stopped"
       ? "destructive"
-      : needsAttention
+      : needsAttention || state === "dependency-wait"
         ? "secondary"
         : state === "done" || state === "closed"
           ? "outline"
           : "default";
-  const tone = needsAttention
-    ? "bg-warning/10 text-warning"
-    : ["done", "closed"].includes(state)
-      ? "bg-success/10 text-success"
-      : "";
+  const tone =
+    needsAttention || state === "dependency-wait"
+      ? "bg-warning/10 text-warning"
+      : ["done", "closed"].includes(state)
+        ? "bg-success/10 text-success"
+        : "";
   return (
     <ShadcnBadge variant={variant} className={tone}>
       <span

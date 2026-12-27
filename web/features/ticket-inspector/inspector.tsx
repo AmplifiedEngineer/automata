@@ -3,6 +3,7 @@ import { Card } from "#/web/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/web/components/ui/tabs";
 import { Badge } from "#/web/features/status-badge";
 import { usePoll } from "#/web/features/queries";
+import { DependencyPanel } from "./dependency-panel";
 import { Composer } from "./messages";
 import { PlanReview, TicketCommentApproval } from "./reviews";
 import { TrackerUpdateApproval } from "./tracker-update-approval";
@@ -22,6 +23,7 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
     );
   return (
     <aside
+      tabIndex={-1}
       className={`flex min-w-0 flex-col gap-4 bg-card text-card-foreground ${expanded ? "min-h-full p-5 sm:p-8" : "rounded-xl border p-4 shadow-sm"}`}
     >
       <div className="flex items-center justify-between gap-3">
@@ -87,6 +89,9 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
       ))}
       {d.checkpoint === "approval" && d.planMarkdown && (
         <PlanReview ticket={ticket} markdown={d.planMarkdown} reviewQueued={!!d.dashboardReview} />
+      )}
+      {d.dependencies.length > 0 && (
+        <DependencyPanel ticket={ticket} dependencies={d.dependencies} />
       )}
       {d.blockedReason && (
         <section className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-foreground">

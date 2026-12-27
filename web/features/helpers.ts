@@ -9,7 +9,15 @@ export const elapsed = (ms: number) => {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 };
 export const attention = (j: WorkItem): boolean =>
-  ["waiting", "retrying", "blocked", "paused", "operator-paused", "stopped"].includes(j.stage);
+  [
+    "waiting",
+    "dependency-wait",
+    "retrying",
+    "blocked",
+    "paused",
+    "operator-paused",
+    "stopped",
+  ].includes(j.stage);
 export const done = (j: WorkItem): boolean => ["done", "closed"].includes(j.stage);
 function hasPullRequest(job: WorkItem): boolean {
   return Boolean(job.pr);

@@ -1,5 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { backlogTicket, detailFor, overviewWith, queuedTicket } from "./fixtures";
+import type { Page } from "@playwright/test";
+import {
+  backlogTicket,
+  dependencies,
+  detailFor,
+  overviewWith,
+  queuedTicket,
+  waitingTicket,
+} from "./fixtures";
 
 test("search keeps summary counts and offers a clear filter", async ({ page }) => {
   const overview = overviewWith([backlogTicket(), queuedTicket()]);
@@ -158,4 +166,82 @@ test("menus and ticket dialog support keyboard focus and reduced motion", async 
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(opener).toBeFocused();
+});
+
+async function openWaitingTicket(page: Page) {
+  const ticket = waitingTicket();
+  let remaining = dependencies();
+  const releases: unknown[] = [];
+  await page.route("**/api/overview", (route) => route.fulfill({ json: overviewWith([ticket]) }));
+  await page.route("**/api/tickets/DEMO-3", (route) =>
+    route.fulfill({ json: { ...detailFor(ticket), dependencies: remaining } }),
+  );
+  await page.route("**/api/tickets/DEMO-3/release", (route) => {
+    const body = route.request().postDataJSON();
+    releases.push(body);
+    remaining = remaining.filter((d) => d.blocker !== body.blocker);
+    return route.fulfill({ status: 200, json: {} });
+  });
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "DEMO-3: Wait for the shared files to land, Dependency wait" })
+    .click();
+  const panel = page.getByRole("region", { name: "Waiting on other tickets" });
+  await expect(panel).toBeVisible();
+  return { panel, releases };
+}
+
+test("the dependency panel lists blockers, shared files, stage, and stalled notes", async ({
+  page,
+}) => {
+  // Arrange
+  // Act
+  const { panel } = await openWaitingTicket(page);
+
+  // Assert
+  await expect(panel.getByRole("button", { name: /^Release / })).toHaveCount(2);
+  const first = panel
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Release DEMO-1" }) });
+  await expect(first).toContainText("src/shared.ts");
+  await expect(first).toContainText("src/other.ts");
+  await expect(first).toContainText("Implement");
+  await expect(first).toContainText("2m 5s");
+  const second = panel
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Release DEMO-2" }) });
+  await expect(second).toContainText("No operation is running for this blocker");
+});
+
+test("Release posts once and the panel drops the released blocker", async ({ page }) => {
+  // Arrange
+  const { panel, releases } = await openWaitingTicket(page);
+
+  // Act
+  const response = page.waitForResponse((r) => r.url().endsWith("/release"));
+  await panel.getByRole("button", { name: "Release DEMO-1" }).click();
+  await response;
+
+  // Assert
+  await expect(panel.getByRole("button", { name: /^Release / })).toHaveCount(1);
+  await expect(panel.getByRole("button", { name: "Release DEMO-1" })).toHaveCount(0);
+  expect(releases).toEqual([{ token: expect.any(String), blocker: "DEMO-1" }]);
+});
+
+test("Release is reachable and operable by keyboard", async ({ page }) => {
+  // Arrange
+  const { panel, releases } = await openWaitingTicket(page);
+  const release = panel.getByRole("button", { name: "Release DEMO-1" });
+
+  // Act
+  await release.focus();
+  await expect(release).toBeFocused();
+  const response = page.waitForResponse((r) => r.url().endsWith("/release"));
+  await page.keyboard.press("Enter");
+  await response;
+
+  // Assert
+  await expect(panel.getByRole("button", { name: /^Release / })).toHaveCount(1);
+  await expect(panel.getByRole("button", { name: "Release DEMO-2" })).toBeFocused();
+  expect(releases).toHaveLength(1);
 });

@@ -24,6 +24,8 @@ const notificationKindLabels: Record<string, string> = {
   published: "PR updated",
   "completed-change": "PR ready for review",
   blocked: "Operator action required",
+  "dependency-wait": "Waiting on another ticket",
+  "dependency-cleared": "Dependency cleared",
 };
 
 export function WorkbenchHeader({
