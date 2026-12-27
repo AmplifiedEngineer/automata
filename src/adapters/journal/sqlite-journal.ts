@@ -5,6 +5,12 @@ import { key as ticketKey, repo as repository } from "#/src/adapters/configurati
 import type { WorkstreamState } from "#/src/domain/model.ts";
 import type { OperatorCommand, ControlState } from "#/src/domain/direction.ts";
 import type { IssueTracker } from "#/src/application/ports/issue-tracker.ts";
+import type {
+  DependencyEdge,
+  DependencyGate,
+  Peer,
+  StoredDependency,
+} from "#/src/application/ports/workflow.ts";
 import type { Config } from "#/src/adapters/configuration/schema.ts";
 type JournalEvent = { id: number; at: string; body: string; kind: string };
 import { DatabaseSync } from "node:sqlite";
@@ -55,7 +61,11 @@ function safeNotificationDetails(value: unknown): Record<string, unknown> {
 }
 
 const direction = z.array(
-  z.object({ id: z.coerce.number().int(), kind: z.enum(["context", "request"]), body: z.string() }),
+  z.object({
+    id: z.coerce.number().int(),
+    kind: z.enum(["context", "request"]),
+    body: z.string(),
+  }),
 );
 const snapshot = z.looseObject({
   key: ticketKey,
@@ -85,13 +95,43 @@ const snapshot = z.looseObject({
     .nullable()
     .default(null),
 });
+const DEPENDENCY_WAIT_EVENT = "dependency-wait";
+const NOTIFICATION_LIMIT = 40;
+const QUEUE_NOTIFICATION_KINDS = [
+  "question",
+  "approval-requested",
+  "completed-change",
+  "error",
+  "blocked",
+];
+const dependencyGates = ["build", "review"] as const satisfies readonly DependencyGate[];
+
+const storedPaths = z.string().transform((text, ctx) => {
+  try {
+    return z.array(z.string()).parse(JSON.parse(text));
+  } catch {
+    ctx.addIssue({
+      code: "custom",
+      message: "paths is not a JSON array of strings",
+    });
+    return z.NEVER;
+  }
+});
+const dependencyRow = z.object({
+  blocker: ticketKey,
+  gate: z.enum(dependencyGates),
+  paths: storedPaths,
+  since: z.number().int(),
+});
 function restore(body: unknown): WorkstreamState {
   return snapshot.parse(JSON.parse(z.string().parse(body))) as WorkstreamState;
 }
 export class Store {
   db: DatabaseSync;
   memoryOrigin: string;
-  constructor(dir: string) {
+  private readonly clock: () => number;
+  constructor(dir: string, clock: () => number = Date.now) {
+    this.clock = clock;
     this.db = new DatabaseSync(join(dir, "harness.sqlite"));
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS tracker_binding (id INTEGER PRIMARY KEY CHECK(id=1), identity TEXT NOT NULL);
@@ -115,6 +155,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS liam_export (singleton INTEGER PRIMARY KEY CHECK(singleton=1), origin TEXT NOT NULL, last_id INTEGER NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS distinct_lesson ON events(key,kind,body) WHERE kind='lesson';
       CREATE INDEX IF NOT EXISTS events_by_ticket ON events(key,id);
+      CREATE TABLE IF NOT EXISTS ticket_dependencies (waiter TEXT NOT NULL, blocker TEXT NOT NULL, gate TEXT NOT NULL, paths TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (waiter, blocker));
       CREATE INDEX IF NOT EXISTS events_by_kind ON events(key,kind,id);
       DROP TRIGGER IF EXISTS index_event;`);
     this.db.prepare("DELETE FROM preferences WHERE key='dashboard.drawerSide'").run();
@@ -322,7 +363,10 @@ export class Store {
           const input: OperatorCommand = ["start", "pause", "resume", "stop", "retry"].includes(
             m.kind,
           )
-            ? { kind: m.kind as "start" | "pause" | "resume" | "stop" | "retry", token: m.token }
+            ? {
+                kind: m.kind as "start" | "pause" | "resume" | "stop" | "retry",
+                token: m.token,
+              }
             : { kind: m.kind as "context" | "request", token: m.token, text };
           this.recordOperatorCommand(ticket, input, true);
         }
@@ -351,9 +395,11 @@ export class Store {
   }
   attachments(ticket: string, questionId: number | undefined, revision: number) {
     return this.db
-      .prepare(`SELECT u.id,u.name,u.type,u.bytes FROM uploads u JOIN inbox i ON i.id=u.message
+      .prepare(
+        `SELECT u.id,u.name,u.type,u.bytes FROM uploads u JOIN inbox i ON i.id=u.message
       LEFT JOIN commands c ON c.ticket=i.ticket AND c.token=i.token
-      WHERE i.ticket=? AND (i.id=? OR (c.kind IN ('context','request') AND c.id<=?)) ORDER BY u.id`)
+      WHERE i.ticket=? AND (i.id=? OR (c.kind IN ('context','request') AND c.id<=?)) ORDER BY u.id`,
+      )
       .all(ticket, questionId ?? 0, revision);
   }
   nextQuestion() {
@@ -363,7 +409,13 @@ export class Store {
       )
       .get();
     return row
-      ? z.strictObject({ id: z.number().int(), ticket: z.string(), text: z.string() }).parse(row)
+      ? z
+          .strictObject({
+            id: z.number().int(),
+            ticket: z.string(),
+            text: z.string(),
+          })
+          .parse(row)
       : undefined;
   }
   finishQuestion(id: number, answer: string, ok: boolean) {
@@ -417,7 +469,10 @@ export class Store {
           output: row.output == null ? null : JSON.parse(String(row.output)),
           stream: row.stream == null ? "" : String(row.stream),
           streamUpdated: row.stream_updated == null ? null : Number(row.stream_updated),
-          skillTrace: { skills: manifest?.skills ?? [], guides: manifest?.guides ?? [] },
+          skillTrace: {
+            skills: manifest?.skills ?? [],
+            guides: manifest?.guides ?? [],
+          },
         };
       });
   }
@@ -431,7 +486,71 @@ export class Store {
           !!j.op &&
           !j.terminal,
       )
-      .map((j) => ({ key: j.key, phase: j.op!.phase, paths: j.changedPaths ?? [] }));
+      .map((j) => ({
+        key: j.key,
+        phase: j.op!.phase,
+        paths: j.changedPaths ?? [],
+      }));
+  }
+  peers(repo: string, base: string, except: string): Peer[] {
+    return this.jobs()
+      .filter(
+        (j) =>
+          j.key !== except &&
+          j.repo.toLowerCase() === repo.toLowerCase() &&
+          j.base === base &&
+          !j.terminal &&
+          (!!j.op || !!j.pr),
+      )
+      .map((j) => ({
+        key: j.key,
+        pr: j.pr,
+        queuePriority: j.queuePriority,
+        firstEventId: this.firstEventId(j.key),
+        changedPaths: j.changedPaths ?? [],
+      }));
+  }
+  private firstEventId(ticket: string): number | undefined {
+    const row = this.db.prepare("SELECT MIN(id) AS id FROM events WHERE key=?").get(ticket);
+    return typeof row?.id === "number" ? row.id : undefined;
+  }
+  replaceDependencies(waiter: string, gate: DependencyGate, edges: DependencyEdge[]) {
+    const upsert = this.db.prepare(
+      `INSERT INTO ticket_dependencies(waiter,blocker,gate,paths,since) VALUES(?,?,?,?,?)
+       ON CONFLICT(waiter,blocker) DO UPDATE SET gate=excluded.gate, paths=excluded.paths`,
+    );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = this.clock();
+      for (const edge of edges)
+        upsert.run(waiter, edge.blocker, gate, JSON.stringify(edge.paths), now);
+      const kept = edges.map((edge) => edge.blocker);
+      const marks = kept.map(() => "?").join(",");
+      this.db
+        .prepare(`DELETE FROM ticket_dependencies WHERE waiter=? AND blocker NOT IN (${marks})`)
+        .run(waiter, ...kept);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  dependencies(ticket: string): StoredDependency[] {
+    const rows: unknown[] = this.db
+      .prepare(
+        "SELECT blocker,gate,paths,since FROM ticket_dependencies WHERE waiter=? ORDER BY since, blocker",
+      )
+      .all(ticket);
+    return rows.map((row) => {
+      const parsed = dependencyRow.safeParse(row);
+      if (!parsed.success) {
+        const blocker = z.object({ blocker: z.string() }).safeParse(row);
+        throw Error(
+          `Stored dependency of ${ticket} on ${blocker.success ? blocker.data.blocker : "an unknown ticket"} is corrupt: ${parsed.error.message}`,
+        );
+      }
+      return parsed.data;
+    });
   }
   latestLesson(ticket: string) {
     const row = this.db
@@ -454,11 +573,18 @@ export class Store {
       .run(ticket, job?.repo ?? "", kind, JSON.stringify(data));
   }
   notifications() {
+    const kinds = QUEUE_NOTIFICATION_KINDS.map((k) => `'${k}'`).join(",");
+    // One wait entry per ticket, and only while the ticket still waits, so a
+    // chatty waiter cannot push other tickets' notifications out of the limit.
+    const sql = `SELECT id,key,kind,at,body FROM (
+        SELECT id,key,kind,at,body FROM events WHERE kind IN (${kinds}) ORDER BY id DESC LIMIT ?
+      ) UNION ALL SELECT id,key,kind,at,body FROM events
+        WHERE kind=? AND id IN (SELECT MAX(id) FROM events WHERE kind=? GROUP BY key)
+          AND key IN (SELECT waiter FROM ticket_dependencies)
+      ORDER BY id DESC LIMIT ?`;
     return this.db
-      .prepare(
-        "SELECT id,key,kind,at,body FROM events WHERE kind IN ('question','approval-requested','completed-change','error','blocked') ORDER BY id DESC LIMIT 40",
-      )
-      .all()
+      .prepare(sql)
+      .all(NOTIFICATION_LIMIT, DEPENDENCY_WAIT_EVENT, DEPENDENCY_WAIT_EVENT, NOTIFICATION_LIMIT)
       .map((row) => {
         const body = JSON.parse(String(row.body));
         const rawMessage = body.message ?? body.failure ?? body.text ?? null;
@@ -520,10 +646,12 @@ export class Store {
   }
   unexported(ceiling: number) {
     return this.db
-      .prepare(`SELECT id,key,repo,kind,body,at FROM events
+      .prepare(
+        `SELECT id,key,repo,kind,body,at FROM events
       WHERE id > (SELECT last_id FROM liam_export) AND id <= ?
       AND kind IN ('plan','repair','question','answer','lesson','completed-change','self-review')
-      ORDER BY id LIMIT 32`)
+      ORDER BY id LIMIT 32`,
+      )
       .all(ceiling);
   }
   markExported(id: number) {
@@ -564,7 +692,14 @@ export class Store {
       .prepare("SELECT id,at,kind,body FROM events WHERE key=? ORDER BY id DESC LIMIT ?")
       .all(key, n);
     return z
-      .array(z.object({ id: z.number(), at: z.string(), body: z.string(), kind: z.string() }))
+      .array(
+        z.object({
+          id: z.number(),
+          at: z.string(),
+          body: z.string(),
+          kind: z.string(),
+        }),
+      )
       .parse(rows)
       .reverse();
   }

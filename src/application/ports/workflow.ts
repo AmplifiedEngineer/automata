@@ -10,6 +10,20 @@ import type {
   Recollection,
   PullDiscussion,
 } from "#/src/domain/model.ts";
+export type DependencyGate = "build" | "review";
+export type DependencyEdge = { blocker: string; paths: string[] };
+export type StoredDependency = DependencyEdge & {
+  gate: DependencyGate;
+  since: number;
+};
+/** A ticket that holds, or may hold, paths on the same repository and base. */
+export type Peer = {
+  key: string;
+  pr: number | null;
+  queuePriority: number | undefined;
+  firstEventId: number | undefined;
+  changedPaths: string[];
+};
 export interface Journal extends CommandJournal {
   startRun(ticket: string, stage: string, provider: string, manifest?: unknown): number;
   endRun(id: number, outcome: string, output?: unknown): void;
@@ -19,10 +33,16 @@ export interface Journal extends CommandJournal {
     base: string,
     except: string,
   ): Array<{ key: string; phase: string; paths: string[] }>;
+  peers(repo: string, base: string, except: string): Peer[];
+  replaceDependencies(waiter: string, gate: DependencyGate, edges: DependencyEdge[]): void;
+  dependencies(ticket: string): StoredDependency[];
   recordOutcome(ticket: string, kind: "lesson" | "correction", data: unknown): void;
-  latestLesson(
-    ticket: string,
-  ): { id: number; observation?: string; correction?: string; status?: string } | null;
+  latestLesson(ticket: string): {
+    id: number;
+    observation?: string;
+    correction?: string;
+    status?: string;
+  } | null;
   recordChangedPaths(ticket: string, paths: string[]): void;
   conversation(ticket: string, limit?: number): unknown[];
   rememberTurn(ticket: string, question: string, answer: string): void;
