@@ -40,6 +40,7 @@ const isIssue = (target: string) => target === "issue" || target === "jira"; // 
 const receiptChannel = (target: string) => (["ci", "conflict"].includes(target) ? "pr" : target);
 const DEPENDENCY_EVENTS = ["dependency-wait", "dependency-cleared"];
 const NO_EDGES: DependencyEdge[] = [];
+type GateOutcome = "proceed" | "refreshed" | "blocked";
 const NOT_RELEASED: string[] = [];
 const uniquePaths = (...lists: Array<readonly string[]>) => [...new Set(lists.flat())];
 const asDependencyTicket = (peer: Peer): DependencyTicket => ({
@@ -405,9 +406,12 @@ export class Engine {
     }
     return live;
   }
-  /** Returns true when the ticket may proceed; false when an older ticket still holds its files. */
-  async gate(j: WorkstreamState, o: Operation, stage: DependencyGate): Promise<boolean> {
-    if (j.pr) return true;
+  /**
+   * Decides whether the ticket may proceed. A ticket that waited and finds the base moved
+   * gets a fresh worktree on the new base, reported as "refreshed" so the caller rebuilds from it.
+   */
+  async gate(j: WorkstreamState, o: Operation, stage: DependencyGate): Promise<GateOutcome> {
+    if (j.pr) return "proceed";
     const expectedPaths = o.plan?.expectedPaths ?? [];
     const changedPaths = j.changedPaths ?? [];
     const self: DependencyTicket = {
@@ -422,8 +426,18 @@ export class Engine {
     const blockers = await this.liveBlockers(blockersFor(self, peers, NOT_RELEASED));
     if (!blockers.length) {
       j.claimedPaths = uniquePaths(expectedPaths, changedPaths);
+      const stale = j.waitingOn ? o.w : undefined;
+      if (!stale || (await this.workspace.remote(j, j.base)) === stale.base) {
+        this.clearWait(j, stage);
+        return "proceed";
+      }
+      // The checkout comes first so a failure leaves the wait in place and the refresh is retried.
+      const fresh = await this.workspace.checkout(j);
+      j.cleanup = stale;
+      o.w = fresh;
       this.clearWait(j, stage);
-      return true;
+      await this.cleanup(j);
+      return "refreshed";
     }
     const waitingOn = blockers.map((b) => b.blocker).sort();
     if (waitingOn.join() !== (j.waitingOn ?? []).join()) {
@@ -435,7 +449,21 @@ export class Engine {
       j.waitingOn = waitingOn;
       this.save(j, "dependency-wait", { stage, blockers });
     }
-    return false;
+    return "blocked";
+  }
+  priorWork(j: WorkstreamState) {
+    return this.journal
+      .events(j.key, 16)
+      .filter((entry) => !DEPENDENCY_EVENTS.includes(entry.kind));
+  }
+  /** The agent context fields that depend on the worktree and the dependency state. */
+  worktreeContext(j: WorkstreamState, o: Operation) {
+    return {
+      base: o.w?.base,
+      head: o.w?.head,
+      priorWork: this.priorWork(j),
+      dependencies: this.journal.dependencies(j.key),
+    };
   }
   releaseStopped(j: WorkstreamState) {
     if (!j.waitingOn && !j.claimedPaths) return;
@@ -616,9 +644,7 @@ export class Engine {
       operatorDirection: control.notes,
       reviewFeedback: o.feedback,
       directionAlreadyHandledThrough: j.directionThrough ?? 0,
-      priorWork: this.journal
-        .events(j.key, 16)
-        .filter((entry) => !DEPENDENCY_EVENTS.includes(entry.kind)),
+      priorWork: this.priorWork(j),
       memory: o.memory,
       base: o.w?.base,
       head: o.w?.head,
@@ -774,7 +800,11 @@ export class Engine {
     while (["build", "checks", "review"].includes(o.phase)) {
       if (this.interrupted(j)) return;
       if (o.phase === "build") {
-        if (!o.started && !o.sha && !(await this.gate(j, o, "build"))) return;
+        if (!o.started && !o.sha) {
+          const gate = await this.gate(j, o, "build");
+          if (gate === "blocked") return;
+          if (gate === "refreshed") Object.assign(context, this.worktreeContext(j, o));
+        }
         const plan = required(o.plan, "implementation plan");
         let work = required(o.w, "implementation checkout");
         if (o.started) {
@@ -839,7 +869,18 @@ export class Engine {
           this.repair(j, o, error);
         }
       } else {
-        if (!(await this.gate(j, o, "review"))) return;
+        const gate = await this.gate(j, o, "review");
+        if (gate === "blocked") return;
+        if (gate === "refreshed") {
+          // The candidate was built on the old base, so it is rebuilt on the new one.
+          Object.assign(context, this.worktreeContext(j, o));
+          o.sha = undefined;
+          o.checks = undefined;
+          o.review = undefined;
+          transition(o, "build");
+          this.save(j, "rebuild-on-new-base", { base: o.w?.base });
+          continue;
+        }
         const work = required(o.w, "review checkout");
         const plan = required(o.plan, "review plan");
         const checks = required(o.checks, "completed checks");

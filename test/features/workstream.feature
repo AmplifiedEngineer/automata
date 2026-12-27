@@ -83,7 +83,6 @@ Feature: Deliver an assigned issue through human review
     Then DEMO-2 never waited for another ticket
     And DEMO-2 has opened a pull request
 
-  @queue-pending
   Scenario: A file found only at review waits for the older ticket
     Given the queue allows two parallel workstreams
     And DEMO-1 is assigned, expecting "src/a.ts" and changing "src/a.ts"
@@ -153,7 +152,6 @@ Feature: Deliver an assigned issue through human review
     And DEMO-2 has no pull request
     And DEMO-2 waits on "DEMO-1"
 
-  @queue-pending
   Scenario: The base moves while a ticket waits before building
     Given the queue allows two parallel workstreams
     And DEMO-1 is assigned, expecting "src/a.ts" and changing "src/a.ts"
