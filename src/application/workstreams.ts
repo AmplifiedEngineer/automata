@@ -485,7 +485,6 @@ export class Engine {
   priorWork(j: WorkstreamState) {
     return this.journal.events(j.key, 16).filter((entry) => !NON_AGENT_EVENTS.includes(entry.kind));
   }
-  /** The agent context fields that depend on the worktree and the dependency state. */
   worktreeContext(j: WorkstreamState, o: Operation) {
     return {
       base: o.w?.base,

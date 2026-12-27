@@ -131,7 +131,7 @@ function brief(
       : null,
   };
 }
-/** Blockers that still hold a live claim on this ticket's repository and base. */
+// Blockers that still hold a live claim on this ticket's repository and base.
 function liveDependencies(store: Store, j: WorkstreamState) {
   const active = new Set(store.peers(j.repo, j.base, j.key).map((peer) => peer.key));
   return store.dependencies(j.key).filter((d) => active.has(d.blocker));
