@@ -307,6 +307,13 @@ export class Store {
     job.queueState = "backlog";
     this.db.prepare("UPDATE jobs SET body=? WHERE key=?").run(JSON.stringify(job), key);
   }
+  /** True when this exact command was already recorded, so a retry can replay its stored result. */
+  hasRecordedCommand(key: string, kind: string, token: string, text: string): boolean {
+    const row = this.db
+      .prepare("SELECT kind,body FROM commands WHERE ticket=? AND token=?")
+      .get(key, token);
+    return row?.kind === kind && row.body === text;
+  }
   recordOperatorCommand(key: string, input: OperatorCommand, nested = false) {
     const { kind, token } = input;
     const text = "text" in input ? input.text : "";

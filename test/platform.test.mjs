@@ -894,6 +894,19 @@ test("releasing a blocker that left the active peers answers 400", async (t) => 
   // Assert
   assert.equal(res.status, 400);
 });
+test("a release retried with the same token after the edge cleared replays with 200", async (t) => {
+  // Arrange
+  const { release, store, job } = await dependencyDashboard(t);
+  const body = { token: crypto.randomUUID(), blocker: "CLIP-1" };
+  await release("CLIP-2", body);
+  store.save(job("CLIP-1", { terminal: "merged" }), "closed");
+  store.replaceDependencies("CLIP-2", "build", []);
+  // Act
+  const res = await release("CLIP-2", body);
+  // Assert
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).released, ["CLIP-1"]);
+});
 test("a release with a bad body answers 400", async (t) => {
   // Arrange
   const { release } = await dependencyDashboard(t);

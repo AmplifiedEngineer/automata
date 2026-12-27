@@ -581,7 +581,8 @@ export async function openDashboard(
         const input = releaseCommand.safeParse(json);
         if (!input.success) return send(400, { error: "Invalid release request" });
         const { token, blocker } = input.data;
-        if (!liveDependencies(store, j).some((d) => d.blocker === blocker))
+        const replay = store.hasRecordedCommand(j.key, "release", token, blocker);
+        if (!replay && !liveDependencies(store, j).some((d) => d.blocker === blocker))
           return send(400, { error: blocker + " is not a live blocker of " + j.key });
         try {
           return send(
