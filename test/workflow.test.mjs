@@ -630,3 +630,26 @@ test("the stored dependency rows follow the shared paths while the blockers stay
     [["src/a.ts", "src/b.ts"]],
   );
 });
+
+test("prior work leaves out the bookkeeping events the agent has no use for", async (t) => {
+  // Arrange
+  const f = await fixture(t);
+  await f.tick();
+  const job = f.job(f.key);
+  const hidden = [
+    "dependency-wait",
+    "dependency-cleared",
+    "claims-released",
+    "rebuild-on-new-base",
+  ];
+  for (const kind of hidden) f.engine.journal.save(job, kind);
+  f.engine.journal.save(job, "test-visible");
+  // Act
+  const kinds = f.engine.priorWork(job).map((entry) => entry.kind);
+  // Assert
+  assert.ok(kinds.includes("test-visible"));
+  assert.deepEqual(
+    kinds.filter((kind) => hidden.includes(kind)),
+    [],
+  );
+});

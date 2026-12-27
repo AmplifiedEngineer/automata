@@ -12,6 +12,10 @@ import { z } from "zod";
 import { STALE_MS } from "./daemon.ts";
 import { planMarkdown } from "#/src/domain/plan-markdown.ts";
 import { readSetupConfiguration, updateSetupConfiguration } from "./setup-wizard.ts";
+import {
+  DEPENDENCY_CLEARED_EVENT,
+  DEPENDENCY_WAIT_EVENT,
+} from "#/src/application/ports/workflow.ts";
 import type { Store } from "#/src/adapters/journal/sqlite-journal.ts";
 import type { Config } from "#/src/adapters/configuration/schema.ts";
 import type { WorkstreamState } from "#/src/domain/model.ts";
@@ -180,8 +184,8 @@ function detail(store: Store, j: WorkstreamState, c: Config, now: number) {
         plan: d.report,
         lesson: d.observation,
         command: d.command,
-        "dependency-wait": dependencyWaitText(d),
-        "dependency-cleared": "No longer waiting on another ticket",
+        [DEPENDENCY_WAIT_EVENT]: dependencyWaitText(d),
+        [DEPENDENCY_CLEARED_EVENT]: "No longer waiting on another ticket",
       };
       return {
         id: e.id,

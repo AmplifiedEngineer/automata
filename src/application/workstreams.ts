@@ -8,6 +8,12 @@ import type {
   DependencyGate,
   Peer,
 } from "./ports/workflow.ts";
+import {
+  CLAIMS_RELEASED_EVENT,
+  DEPENDENCY_CLEARED_EVENT,
+  DEPENDENCY_WAIT_EVENT,
+  REBUILD_ON_NEW_BASE_EVENT,
+} from "./ports/workflow.ts";
 import type { IssueTracker, TrackerIssue } from "./ports/issue-tracker.ts";
 import type {
   Policy,
@@ -38,7 +44,13 @@ const commentReceipt = z.looseObject({
 });
 const isIssue = (target: string) => target === "issue" || target === "jira"; // Existing Jira journals use the earlier channel.
 const receiptChannel = (target: string) => (["ci", "conflict"].includes(target) ? "pr" : target);
-const DEPENDENCY_EVENTS = ["dependency-wait", "dependency-cleared"];
+// Bookkeeping events the agent has no use for.
+const NON_AGENT_EVENTS = [
+  DEPENDENCY_WAIT_EVENT,
+  DEPENDENCY_CLEARED_EVENT,
+  CLAIMS_RELEASED_EVENT,
+  REBUILD_ON_NEW_BASE_EVENT,
+];
 const NO_EDGES: DependencyEdge[] = [];
 type GateOutcome = "proceed" | "refreshed" | "blocked";
 const uniquePaths = (...lists: Array<readonly string[]>) => [...new Set(lists.flat())];
@@ -392,7 +404,7 @@ export class Engine {
     if (!j.waitingOn) return;
     this.journal.replaceDependencies(j.key, "build", NO_EDGES);
     delete j.waitingOn;
-    this.save(j, "dependency-cleared");
+    this.save(j, DEPENDENCY_CLEARED_EVENT);
   }
   async liveBlockers(candidates: Blocker[]): Promise<Blocker[]> {
     const live: Blocker[] = [];
@@ -451,7 +463,7 @@ export class Engine {
       this.journal.replaceDependencies(j.key, stage, edges);
     if (waitingOn.join() !== (j.waitingOn ?? []).join()) {
       j.waitingOn = waitingOn;
-      this.save(j, "dependency-wait", { stage, blockers });
+      this.save(j, DEPENDENCY_WAIT_EVENT, { stage, blockers });
     }
     return "blocked";
   }
@@ -470,9 +482,7 @@ export class Engine {
     );
   }
   priorWork(j: WorkstreamState) {
-    return this.journal
-      .events(j.key, 16)
-      .filter((entry) => !DEPENDENCY_EVENTS.includes(entry.kind));
+    return this.journal.events(j.key, 16).filter((entry) => !NON_AGENT_EVENTS.includes(entry.kind));
   }
   /** The agent context fields that depend on the worktree and the dependency state. */
   worktreeContext(j: WorkstreamState, o: Operation) {
@@ -487,7 +497,7 @@ export class Engine {
     if (!j.waitingOn && !j.claimedPaths) return;
     delete j.claimedPaths;
     if (j.waitingOn) this.clearWait(j);
-    else this.save(j, "claims-released");
+    else this.save(j, CLAIMS_RELEASED_EVENT);
   }
   async cleanup(j: WorkstreamState) {
     if (!j.cleanup) return;
@@ -892,7 +902,7 @@ export class Engine {
         if (gate === "blocked") return;
         if (gate === "refreshed") {
           Object.assign(context, this.worktreeContext(j, o));
-          this.save(j, "rebuild-on-new-base", { base: o.w?.base });
+          this.save(j, REBUILD_ON_NEW_BASE_EVENT, { base: o.w?.base });
           continue;
         }
         const work = required(o.w, "review checkout");

@@ -10,6 +10,10 @@ import type {
   Recollection,
   PullDiscussion,
 } from "#/src/domain/model.ts";
+export const DEPENDENCY_WAIT_EVENT = "dependency-wait";
+export const DEPENDENCY_CLEARED_EVENT = "dependency-cleared";
+export const CLAIMS_RELEASED_EVENT = "claims-released";
+export const REBUILD_ON_NEW_BASE_EVENT = "rebuild-on-new-base";
 export type DependencyGate = "build" | "review";
 export type DependencyEdge = { blocker: string; paths: string[] };
 export type StoredDependency = DependencyEdge & {

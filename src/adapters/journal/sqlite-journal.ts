@@ -11,6 +11,7 @@ import type {
   Peer,
   StoredDependency,
 } from "#/src/application/ports/workflow.ts";
+import { DEPENDENCY_WAIT_EVENT } from "#/src/application/ports/workflow.ts";
 import type { Config } from "#/src/adapters/configuration/schema.ts";
 type JournalEvent = { id: number; at: string; body: string; kind: string };
 import { DatabaseSync } from "node:sqlite";
@@ -96,7 +97,6 @@ const snapshot = z.looseObject({
     .nullable()
     .default(null),
 });
-const DEPENDENCY_WAIT_EVENT = "dependency-wait";
 const NOTIFICATION_LIMIT = 40;
 const QUEUE_NOTIFICATION_KINDS = [
   "question",
