@@ -129,7 +129,6 @@ Feature: Deliver an assigned issue through human review
     Then DEMO-2 waits on "DEMO-1"
     And DEMO-2 recorded one dependency wait naming "src/a.ts"
 
-  @queue-pending
   Scenario: The operator releases a waiting ticket
     Given the queue allows two parallel workstreams
     And DEMO-1 is assigned, expecting "src/a.ts" and changing "src/a.ts"

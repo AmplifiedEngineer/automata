@@ -305,3 +305,60 @@ test("a cleared wait is not listed in notifications", async (t) => {
   // Assert
   assert.deepEqual(store.notifications(), []);
 });
+
+const waitingStore = async (t) => {
+  const { store } = await openStore(t);
+  store.save(ticket("DEMO-1"), "opened");
+  store.save(ticket("DEMO-2"), "waiting");
+  store.replaceDependencies("DEMO-2", "build", [{ blocker: "DEMO-1", paths: ["src/a.ts"] }]);
+  return store;
+};
+
+test("a release of a live blocker shows in the control state", async (t) => {
+  // Arrange
+  const store = await waitingStore(t);
+  // Act
+  const state = store.recordOperatorCommand("DEMO-2", {
+    kind: "release",
+    token: "release-1",
+    text: "DEMO-1",
+  });
+  // Assert
+  assert.deepEqual(state.released, ["DEMO-1"]);
+  assert.deepEqual(store.control("DEMO-2").notes, []);
+});
+
+test("a repeated release token with the same blocker is a no-op", async (t) => {
+  // Arrange
+  const store = await waitingStore(t);
+  const command = { kind: "release", token: "release-1", text: "DEMO-1" };
+  store.recordOperatorCommand("DEMO-2", command);
+  const events = store.events("DEMO-2").length;
+  // Act
+  const state = store.recordOperatorCommand("DEMO-2", command);
+  // Assert
+  assert.deepEqual(state.released, ["DEMO-1"]);
+  assert.equal(store.events("DEMO-2").length, events);
+});
+
+test("a release token reused with another blocker is rejected", async (t) => {
+  // Arrange
+  const store = await waitingStore(t);
+  store.recordOperatorCommand("DEMO-2", { kind: "release", token: "release-1", text: "DEMO-1" });
+  // Act
+  const reuse = () =>
+    store.recordOperatorCommand("DEMO-2", { kind: "release", token: "release-1", text: "DEMO-3" });
+  // Assert
+  assert.throws(reuse, /Command id already used/);
+});
+
+test("releasing a ticket that is not a live blocker is rejected", async (t) => {
+  // Arrange
+  const store = await waitingStore(t);
+  // Act
+  const release = () =>
+    store.recordOperatorCommand("DEMO-2", { kind: "release", token: "release-2", text: "DEMO-9" });
+  // Assert
+  assert.throws(release, /not a live blocker/);
+  assert.deepEqual(store.control("DEMO-2").released, []);
+});

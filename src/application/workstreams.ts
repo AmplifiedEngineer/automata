@@ -41,7 +41,6 @@ const receiptChannel = (target: string) => (["ci", "conflict"].includes(target) 
 const DEPENDENCY_EVENTS = ["dependency-wait", "dependency-cleared"];
 const NO_EDGES: DependencyEdge[] = [];
 type GateOutcome = "proceed" | "refreshed" | "blocked";
-const NOT_RELEASED: string[] = [];
 const uniquePaths = (...lists: Array<readonly string[]>) => [...new Set(lists.flat())];
 const asDependencyTicket = (peer: Peer): DependencyTicket => ({
   key: peer.key,
@@ -423,7 +422,9 @@ export class Engine {
       changedPaths,
     };
     const peers = this.journal.peers(j.repo, j.base, j.key).map(asDependencyTicket);
-    const blockers = await this.liveBlockers(blockersFor(self, peers, NOT_RELEASED));
+    const blockers = await this.liveBlockers(
+      blockersFor(self, peers, this.journal.control(j.key).released),
+    );
     if (!blockers.length) {
       j.claimedPaths = uniquePaths(expectedPaths, changedPaths);
       const stale = j.waitingOn ? o.w : undefined;
