@@ -17,6 +17,7 @@ import {
   DEPENDENCY_WAIT_EVENT,
 } from "#/src/application/ports/workflow.ts";
 import type { Store } from "#/src/adapters/journal/sqlite-journal.ts";
+import { key as ticketKey, TICKET_KEY_SOURCE } from "#/src/adapters/configuration/schema.ts";
 import type { Config } from "#/src/adapters/configuration/schema.ts";
 import type { WorkstreamState } from "#/src/domain/model.ts";
 import type { ControlState } from "#/src/domain/direction.ts";
@@ -34,11 +35,11 @@ const globalModeCommand = z.strictObject({ mode: z.enum(["running", "paused", "s
 const queueOrderCommand = z.strictObject({
   keys: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/)).max(500),
 });
-const RELEASE_ROUTE = /^\/api\/tickets\/([A-Z][A-Z0-9_]*-\d+)\/release$/;
+const RELEASE_ROUTE = new RegExp(`^/api/tickets/(${TICKET_KEY_SOURCE})/release$`);
 const RELEASE_BODY_LIMIT = 1000;
 const releaseCommand = z.strictObject({
   token: z.uuid(),
-  blocker: z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/),
+  blocker: ticketKey,
 });
 const layoutPreferenceCommand = z
   .strictObject({
