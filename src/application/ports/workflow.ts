@@ -40,12 +40,9 @@ export interface Journal extends CommandJournal {
   replaceDependencies(waiter: string, gate: DependencyGate, edges: DependencyEdge[]): void;
   dependencies(ticket: string): StoredDependency[];
   recordOutcome(ticket: string, kind: "lesson" | "correction", data: unknown): void;
-  latestLesson(ticket: string): {
-    id: number;
-    observation?: string;
-    correction?: string;
-    status?: string;
-  } | null;
+  latestLesson(
+    ticket: string,
+  ): { id: number; observation?: string; correction?: string; status?: string } | null;
   recordChangedPaths(ticket: string, paths: string[]): void;
   conversation(ticket: string, limit?: number): unknown[];
   rememberTurn(ticket: string, question: string, answer: string): void;

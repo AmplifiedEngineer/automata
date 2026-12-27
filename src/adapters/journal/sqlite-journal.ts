@@ -62,11 +62,7 @@ function safeNotificationDetails(value: unknown): Record<string, unknown> {
 }
 
 const direction = z.array(
-  z.object({
-    id: z.coerce.number().int(),
-    kind: z.enum(["context", "request"]),
-    body: z.string(),
-  }),
+  z.object({ id: z.coerce.number().int(), kind: z.enum(["context", "request"]), body: z.string() }),
 );
 const releasedKeys = z.array(ticketKey);
 const snapshot = z.looseObject({
@@ -383,10 +379,7 @@ export class Store {
           const input: OperatorCommand = ["start", "pause", "resume", "stop", "retry"].includes(
             m.kind,
           )
-            ? {
-                kind: m.kind as "start" | "pause" | "resume" | "stop" | "retry",
-                token: m.token,
-              }
+            ? { kind: m.kind as "start" | "pause" | "resume" | "stop" | "retry", token: m.token }
             : { kind: m.kind as "context" | "request", token: m.token, text };
           this.recordOperatorCommand(ticket, input, true);
         }
@@ -415,11 +408,9 @@ export class Store {
   }
   attachments(ticket: string, questionId: number | undefined, revision: number) {
     return this.db
-      .prepare(
-        `SELECT u.id,u.name,u.type,u.bytes FROM uploads u JOIN inbox i ON i.id=u.message
+      .prepare(`SELECT u.id,u.name,u.type,u.bytes FROM uploads u JOIN inbox i ON i.id=u.message
       LEFT JOIN commands c ON c.ticket=i.ticket AND c.token=i.token
-      WHERE i.ticket=? AND (i.id=? OR (c.kind IN ('context','request') AND c.id<=?)) ORDER BY u.id`,
-      )
+      WHERE i.ticket=? AND (i.id=? OR (c.kind IN ('context','request') AND c.id<=?)) ORDER BY u.id`)
       .all(ticket, questionId ?? 0, revision);
   }
   nextQuestion() {
@@ -429,13 +420,7 @@ export class Store {
       )
       .get();
     return row
-      ? z
-          .strictObject({
-            id: z.number().int(),
-            ticket: z.string(),
-            text: z.string(),
-          })
-          .parse(row)
+      ? z.strictObject({ id: z.number().int(), ticket: z.string(), text: z.string() }).parse(row)
       : undefined;
   }
   finishQuestion(id: number, answer: string, ok: boolean) {
@@ -489,10 +474,7 @@ export class Store {
           output: row.output == null ? null : JSON.parse(String(row.output)),
           stream: row.stream == null ? "" : String(row.stream),
           streamUpdated: row.stream_updated == null ? null : Number(row.stream_updated),
-          skillTrace: {
-            skills: manifest?.skills ?? [],
-            guides: manifest?.guides ?? [],
-          },
+          skillTrace: { skills: manifest?.skills ?? [], guides: manifest?.guides ?? [] },
         };
       });
   }
@@ -670,12 +652,10 @@ export class Store {
   }
   unexported(ceiling: number) {
     return this.db
-      .prepare(
-        `SELECT id,key,repo,kind,body,at FROM events
+      .prepare(`SELECT id,key,repo,kind,body,at FROM events
       WHERE id > (SELECT last_id FROM liam_export) AND id <= ?
       AND kind IN ('plan','repair','question','answer','lesson','completed-change','self-review')
-      ORDER BY id LIMIT 32`,
-      )
+      ORDER BY id LIMIT 32`)
       .all(ceiling);
   }
   markExported(id: number) {
@@ -716,14 +696,7 @@ export class Store {
       .prepare("SELECT id,at,kind,body FROM events WHERE key=? ORDER BY id DESC LIMIT ?")
       .all(key, n);
     return z
-      .array(
-        z.object({
-          id: z.number(),
-          at: z.string(),
-          body: z.string(),
-          kind: z.string(),
-        }),
-      )
+      .array(z.object({ id: z.number(), at: z.string(), body: z.string(), kind: z.string() }))
       .parse(rows)
       .reverse();
   }
