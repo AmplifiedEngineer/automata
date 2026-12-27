@@ -262,6 +262,23 @@ test("peers keeps a no-op ticket with an open PR and drops a stopped one", async
   assert.deepEqual(peers.find((p) => p.key === "DEMO-2").changedPaths, ["src/a.ts"]);
 });
 
+test("peers keeps a ticket that only holds claimed paths and drops one the operator stopped", async (t) => {
+  // Arrange
+  const { store } = await openStore(t);
+  store.save(ticket("DEMO-1", { claimedPaths: ["src/a.ts"] }), "claimed");
+  store.save(ticket("DEMO-2", { pr: 8, claimedPaths: ["src/b.ts"] }), "opened");
+  store.save(ticket("DEMO-6", { pr: 10 }), "opened");
+  store.recordOperatorCommand("DEMO-2", { kind: "stop", token: "stop-token" });
+  // Act
+  const peers = store.peers("org/repo", BASE, "DEMO-6");
+  // Assert
+  assert.deepEqual(
+    peers.map((p) => p.key),
+    ["DEMO-1"],
+  );
+  assert.deepEqual(peers[0].claimedPaths, ["src/a.ts"]);
+});
+
 test("50 wait events from one ticket do not push another ticket's question out of notifications", async (t) => {
   // Arrange
   const { store } = await openStore(t);

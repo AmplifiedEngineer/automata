@@ -1,4 +1,13 @@
-import type { Journal, PullRequests, Workspace, Memory, WorkflowPorts } from "./ports/workflow.ts";
+import type {
+  Journal,
+  PullRequests,
+  Workspace,
+  Memory,
+  WorkflowPorts,
+  DependencyEdge,
+  DependencyGate,
+  Peer,
+} from "./ports/workflow.ts";
 import type { IssueTracker, TrackerIssue } from "./ports/issue-tracker.ts";
 import type {
   Policy,
@@ -9,6 +18,7 @@ import type {
 } from "#/src/domain/model.ts";
 import type { Phase } from "#/src/domain/workflow-state.ts";
 import type { DiscoveredIssue } from "./ports/issue-tracker.ts";
+import { blockersFor, type Blocker, type DependencyTicket } from "#/src/domain/dependency.ts";
 import { transition } from "#/src/domain/workflow-state.ts";
 import { Workstream } from "#/src/domain/workstream.ts";
 import { checkProse } from "#/src/domain/public-text.ts";
@@ -28,6 +38,18 @@ const commentReceipt = z.looseObject({
 });
 const isIssue = (target: string) => target === "issue" || target === "jira"; // Existing Jira journals use the earlier channel.
 const receiptChannel = (target: string) => (["ci", "conflict"].includes(target) ? "pr" : target);
+const DEPENDENCY_EVENTS = ["dependency-wait", "dependency-cleared"];
+const NO_EDGES: DependencyEdge[] = [];
+const NOT_RELEASED: string[] = [];
+const uniquePaths = (...lists: Array<readonly string[]>) => [...new Set(lists.flat())];
+const asDependencyTicket = (peer: Peer): DependencyTicket => ({
+  key: peer.key,
+  active: true,
+  queuePriority: peer.queuePriority,
+  firstEventId: peer.firstEventId,
+  expectedPaths: uniquePaths(peer.expectedPaths, peer.claimedPaths),
+  changedPaths: peer.changedPaths,
+});
 const heldTargets = (j: WorkstreamState): string[] => Object.keys(j.waiting ?? {});
 const waitingForInput = (j: WorkstreamState) => heldTargets(j).length > 0;
 type WorkflowEvent = ReturnType<typeof event>;
@@ -362,9 +384,64 @@ export class Engine {
   async finish(j: WorkstreamState, kind: string, detail: Record<string, unknown> = {}) {
     // Retain the worktree descriptor across an interrupted cleanup.
     j.cleanup = j.op?.w ?? j.cleanup;
+    this.clearWait(j);
     j.op = null;
     this.save(j, kind, detail);
     await this.cleanup(j);
+  }
+  clearWait(j: WorkstreamState, gate: DependencyGate = "build") {
+    if (!j.waitingOn) return;
+    this.journal.replaceDependencies(j.key, gate, NO_EDGES);
+    delete j.waitingOn;
+    this.save(j, "dependency-cleared");
+  }
+  async liveBlockers(candidates: Blocker[]): Promise<Blocker[]> {
+    const live: Blocker[] = [];
+    for (const candidate of candidates) {
+      // Only an overlapping blocker's pull request is read, so an unrelated broken one cannot fail the gate.
+      const blocker = this.journal.job(candidate.blocker);
+      if (blocker?.pr && (await this.pullRequests.pr(blocker)).state !== "OPEN") continue;
+      live.push(candidate);
+    }
+    return live;
+  }
+  /** Returns true when the ticket may proceed; false when an older ticket still holds its files. */
+  async gate(j: WorkstreamState, o: Operation, stage: DependencyGate): Promise<boolean> {
+    if (j.pr) return true;
+    const expectedPaths = o.plan?.expectedPaths ?? [];
+    const changedPaths = j.changedPaths ?? [];
+    const self: DependencyTicket = {
+      key: j.key,
+      active: true,
+      queuePriority: j.queuePriority,
+      firstEventId: this.journal.firstEventId(j.key),
+      expectedPaths,
+      changedPaths,
+    };
+    const peers = this.journal.peers(j.repo, j.base, j.key).map(asDependencyTicket);
+    const blockers = await this.liveBlockers(blockersFor(self, peers, NOT_RELEASED));
+    if (!blockers.length) {
+      j.claimedPaths = uniquePaths(expectedPaths, changedPaths);
+      this.clearWait(j, stage);
+      return true;
+    }
+    const waitingOn = blockers.map((b) => b.blocker).sort();
+    if (waitingOn.join() !== (j.waitingOn ?? []).join()) {
+      this.journal.replaceDependencies(
+        j.key,
+        stage,
+        blockers.map(({ blocker, sharedPaths }) => ({ blocker, paths: sharedPaths })),
+      );
+      j.waitingOn = waitingOn;
+      this.save(j, "dependency-wait", { stage, blockers });
+    }
+    return false;
+  }
+  releaseStopped(j: WorkstreamState) {
+    if (!j.waitingOn && !j.claimedPaths) return;
+    delete j.claimedPaths;
+    if (j.waitingOn) this.clearWait(j);
+    else this.save(j, "claims-released");
   }
   async cleanup(j: WorkstreamState) {
     if (!j.cleanup) return;
@@ -421,6 +498,7 @@ export class Engine {
     }
     if (ss.closed) {
       j.terminal = ss.closed;
+      delete j.claimedPaths;
       await this.finish(j, "closed", {
         state: ss.closed,
       });
@@ -538,26 +616,15 @@ export class Engine {
       operatorDirection: control.notes,
       reviewFeedback: o.feedback,
       directionAlreadyHandledThrough: j.directionThrough ?? 0,
-      priorWork: this.journal.events(j.key, 16),
+      priorWork: this.journal
+        .events(j.key, 16)
+        .filter((entry) => !DEPENDENCY_EVENTS.includes(entry.kind)),
       memory: o.memory,
       base: o.w?.base,
       head: o.w?.head,
-      overlappingWorkstreams: this.journal.overlapping(j.repo, j.base, j.key),
+      dependencies: this.journal.dependencies(j.key),
       previousLesson: this.journal.latestLesson(j.key),
     };
-    const overlaps = this.journal.overlapping(j.repo, j.base, j.key);
-    const ownPaths = j.changedPaths ?? [];
-    if (
-      overlaps.some(
-        (other) =>
-          other.phase === "publish" ||
-          other.phase === "receipt" ||
-          other.paths.some((path) => ownPaths.includes(path)),
-      )
-    ) {
-      this.save(j, "dependency-wait", { workstreams: overlaps.map((other) => other.key) });
-      return;
-    }
     if ((o.phase === "plan" || o.phase === "build") && !o.memory) {
       await this.memory.sync(this.journal);
       o.memory = await this.memory.recall(
@@ -707,6 +774,7 @@ export class Engine {
     while (["build", "checks", "review"].includes(o.phase)) {
       if (this.interrupted(j)) return;
       if (o.phase === "build") {
+        if (!o.started && !o.sha && !(await this.gate(j, o, "build"))) return;
         const plan = required(o.plan, "implementation plan");
         let work = required(o.w, "implementation checkout");
         if (o.started) {
@@ -738,9 +806,6 @@ export class Engine {
           planFile,
           observedFailure: o.failure ?? null,
         });
-        const paths = await this.workspace.changedPaths(work);
-        j.changedPaths = paths;
-        this.journal.recordChangedPaths(j.key, paths);
         if (result.decision === "question") {
           this.setMessage(j, o, result.report, "question", result.lesson);
           break;
@@ -751,6 +816,9 @@ export class Engine {
             { ...work, head: o.sha ?? work.head },
             result.title,
           );
+          const paths = await this.workspace.changedPaths(work, o.sha);
+          j.changedPaths = paths;
+          this.journal.recordChangedPaths(j.key, paths);
           o.result = result;
           o.started = false;
           transition(o, "checks");
@@ -771,6 +839,7 @@ export class Engine {
           this.repair(j, o, error);
         }
       } else {
+        if (!(await this.gate(j, o, "review"))) return;
         const work = required(o.w, "review checkout");
         const plan = required(o.plan, "review plan");
         const checks = required(o.checks, "completed checks");
@@ -1005,6 +1074,7 @@ export class Engine {
       });
       if (kind === "answer" && o.target !== "pr" && !j.pr) {
         j.completed = true;
+        delete j.claimedPaths;
         this.save(j, "work-satisfied", {
           reason: "Issue already satisfied; no code change required",
         });
@@ -1044,6 +1114,7 @@ export class Engine {
                 )
               ) {
                 j.completed = true;
+                delete j.claimedPaths;
                 this.save(j, "work-satisfied-migrated", {
                   reason: "Existing agent answer confirms no code change is needed",
                 });
@@ -1093,6 +1164,7 @@ export class Engine {
         this.save(j, "queue-state-initialized", { queueState: j.queueState });
       }
       const control = this.journal.control(j.key);
+      if (control.stopped) this.releaseStopped(j);
       if (j.blocked && control.retryRevision > (j.retryThrough ?? 0)) {
         j.blocked = false;
         j.blockedReason = undefined;

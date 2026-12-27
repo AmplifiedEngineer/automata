@@ -397,6 +397,14 @@ test(
     }
     assert.equal(peak, 2);
     assert.equal(dirs.size, 2);
+    // Neither plan listed paths, so the clash is found at review and the newer ticket waits.
+    assert.deepEqual(f.job("DEMO-2").waitingOn, ["DEMO-1"]);
+    assert.ok(f.job("DEMO-1").pr);
+    assert.equal(f.job("DEMO-2").pr, null);
+    f.setPullRequestState("DEMO-1", "MERGED");
+    await f.tick();
+    await f.tick();
+    assert.equal(f.job("DEMO-2").waitingOn, undefined);
     const db = new Store(f.state);
     try {
       for (const job of db.jobs()) {

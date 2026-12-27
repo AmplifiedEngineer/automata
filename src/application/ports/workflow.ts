@@ -22,6 +22,9 @@ export type Peer = {
   pr: number | null;
   queuePriority: number | undefined;
   firstEventId: number | undefined;
+  /** Paths the peer's current plan expects to touch. */
+  expectedPaths: string[];
+  claimedPaths: string[];
   changedPaths: string[];
 };
 export interface Journal extends CommandJournal {
@@ -34,6 +37,7 @@ export interface Journal extends CommandJournal {
     except: string,
   ): Array<{ key: string; phase: string; paths: string[] }>;
   peers(repo: string, base: string, except: string): Peer[];
+  firstEventId(ticket: string): number | undefined;
   replaceDependencies(waiter: string, gate: DependencyGate, edges: DependencyEdge[]): void;
   dependencies(ticket: string): StoredDependency[];
   recordOutcome(ticket: string, kind: "lesson" | "correction", data: unknown): void;
@@ -108,7 +112,7 @@ export interface Workspace {
   merge(work: Checkout): Promise<void>;
   commit(job: WorkstreamState, work: Checkout, title: string): Promise<string>;
   checks(job: WorkstreamState, work: Checkout, head: string): Promise<Checks>;
-  changedPaths(work: Checkout): Promise<string[]>;
+  changedPaths(work: Checkout, sha: string): Promise<string[]>;
   push(job: WorkstreamState, work: Checkout, head: string): Promise<void>;
 }
 export interface Memory {

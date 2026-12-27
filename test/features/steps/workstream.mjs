@@ -169,6 +169,15 @@ When("the daemon restarts", function () {
 When("the pull request of {word} is merged", function (key) {
   this.f.setPullRequestState(key, "MERGED");
 });
+When("the pull request of {word} is closed without merging", function (key) {
+  this.f.setPullRequestState(key, "CLOSED");
+});
+When("the pull request of {word} can no longer be read", function (key) {
+  this.f.makePullRequestUnreadable(key);
+});
+When("the operator stops {word}", function (key) {
+  this.f.controlFor(key, "stop");
+});
 When("the base branch moves", async function () {
   await this.f.moveBase();
 });

@@ -138,6 +138,8 @@ export interface WorkstreamState {
   branch: string;
   workingPaths?: string[];
   changedPaths?: string[];
+  claimedPaths?: string[];
+  waitingOn?: string[];
   summary?: string;
   assignedToMe?: boolean;
   trackedBy?: string;

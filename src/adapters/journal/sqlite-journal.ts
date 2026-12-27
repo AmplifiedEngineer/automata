@@ -500,17 +500,20 @@ export class Store {
           j.repo.toLowerCase() === repo.toLowerCase() &&
           j.base === base &&
           !j.terminal &&
-          (!!j.op || !!j.pr),
+          !this.control(j.key).stopped &&
+          (!!j.op || !!j.pr || !!j.claimedPaths?.length),
       )
       .map((j) => ({
         key: j.key,
         pr: j.pr,
         queuePriority: j.queuePriority,
         firstEventId: this.firstEventId(j.key),
+        expectedPaths: j.op?.plan?.expectedPaths ?? [],
+        claimedPaths: j.claimedPaths ?? [],
         changedPaths: j.changedPaths ?? [],
       }));
   }
-  private firstEventId(ticket: string): number | undefined {
+  firstEventId(ticket: string): number | undefined {
     const row = this.db.prepare("SELECT MIN(id) AS id FROM events WHERE key=?").get(ticket);
     return typeof row?.id === "number" ? row.id : undefined;
   }

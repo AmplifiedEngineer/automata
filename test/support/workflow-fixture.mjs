@@ -185,6 +185,8 @@ export async function fixture(
     // Per-ticket pull request state; a ticket without an entry reads `state`.
     states: new Map(),
     failing: new Set(),
+    // Tickets whose pull request lookup throws, as for a retargeted or renamed pull request.
+    unreadable: new Set(),
     opened: [],
     failOpen: false,
     async open(job, title, body) {
@@ -209,6 +211,7 @@ export async function fixture(
       this.readyCount++;
     },
     async pr(j) {
+      if (this.unreadable.has(j.key)) throw Error(`cannot read the pull request of ${j.key}`);
       return {
         state: this.states.get(j.key) ?? this.state,
         url: `https://example.invalid/pr/${j.pr}`,
@@ -383,6 +386,9 @@ export async function fixture(
     },
     setPullRequestState(ticketKey, prState) {
       gh.states.set(ticketKey, prState);
+    },
+    makePullRequestUnreadable(ticketKey) {
+      gh.unreadable.add(ticketKey);
     },
     reorderQueue(keys) {
       keys.forEach((ticketKey, index) => {
