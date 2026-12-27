@@ -1,7 +1,6 @@
 /** A ticket as the dependency rule sees it: queue position plus the paths it touches. */
 export type DependencyTicket = {
   key: string;
-  active: boolean;
   queuePriority: number | undefined;
   firstEventId: number | undefined;
   expectedPaths: readonly string[];
@@ -59,7 +58,7 @@ export function blockersFor(
 ): Blocker[] {
   const own = pathsOf(self);
   return peers.flatMap((peer) => {
-    if (!peer.active || peer.key === self.key || released.includes(peer.key)) return [];
+    if (peer.key === self.key || released.includes(peer.key)) return [];
     if (compareQueueOrder(peer, self) >= 0) return [];
     const shared = sharedPaths(own, pathsOf(peer));
     return shared.length ? [{ blocker: peer.key, sharedPaths: shared }] : [];

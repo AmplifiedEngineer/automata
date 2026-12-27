@@ -44,7 +44,6 @@ type GateOutcome = "proceed" | "refreshed" | "blocked";
 const uniquePaths = (...lists: Array<readonly string[]>) => [...new Set(lists.flat())];
 const asDependencyTicket = (peer: Peer): DependencyTicket => ({
   key: peer.key,
-  active: true,
   queuePriority: peer.queuePriority,
   firstEventId: peer.firstEventId,
   expectedPaths: uniquePaths(peer.expectedPaths, peer.claimedPaths),
@@ -389,9 +388,9 @@ export class Engine {
     this.save(j, kind, detail);
     await this.cleanup(j);
   }
-  clearWait(j: WorkstreamState, gate: DependencyGate = "build") {
+  clearWait(j: WorkstreamState) {
     if (!j.waitingOn) return;
-    this.journal.replaceDependencies(j.key, gate, NO_EDGES);
+    this.journal.replaceDependencies(j.key, "build", NO_EDGES);
     delete j.waitingOn;
     this.save(j, "dependency-cleared");
   }
@@ -415,7 +414,6 @@ export class Engine {
     const changedPaths = j.changedPaths ?? [];
     const self: DependencyTicket = {
       key: j.key,
-      active: true,
       queuePriority: j.queuePriority,
       firstEventId: this.journal.firstEventId(j.key),
       expectedPaths,
@@ -429,7 +427,7 @@ export class Engine {
       j.claimedPaths = uniquePaths(expectedPaths, changedPaths);
       const stale = j.waitingOn ? o.w : undefined;
       if (!stale || (await this.workspace.remote(j, j.base)) === stale.base) {
-        this.clearWait(j, stage);
+        this.clearWait(j);
         return "proceed";
       }
       // The checkout comes first so a failure leaves the wait in place and the refresh is retried.
@@ -443,7 +441,7 @@ export class Engine {
         o.review = undefined;
         transition(o, "build");
       }
-      this.clearWait(j, stage);
+      this.clearWait(j);
       await this.cleanup(j);
       return "refreshed";
     }

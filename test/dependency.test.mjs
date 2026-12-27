@@ -4,7 +4,6 @@ import { blockersFor, pathsOverlap } from "../src/domain/dependency.ts";
 
 const ticket = (key, over = {}) => ({
   key,
-  active: true,
   queuePriority: 1,
   firstEventId: 1,
   expectedPaths: [],
@@ -116,16 +115,6 @@ test("two tickets never block each other", () => {
   const bOnA = blockersFor(b, [a], []);
   // Assert
   assert.equal(aOnB.length + bOnA.length, 1);
-});
-
-test("inactive peers are ignored", () => {
-  // Arrange
-  const older = ticket("A-1", { active: false, expectedPaths: ["a.ts"] });
-  const self = ticket("A-2", { firstEventId: 2, expectedPaths: ["a.ts"] });
-  // Act
-  const result = blockersFor(self, [older], []);
-  // Assert
-  assert.deepEqual(result, []);
 });
 
 test("released peers are ignored", () => {
