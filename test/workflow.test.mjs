@@ -515,3 +515,36 @@ test("steering an idle PR without reviewer comments creates one follow-up on tha
   assert.equal(f.general.at(-1).body, "Updated value.");
   assert.ok(f.job().directionThrough > 0);
 });
+
+test("a crash right after a review wait is refreshed never leaves a stale candidate", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  f.addTicket({ key: "DEMO-2", files: ["src/a.ts"], expectedPaths: [] });
+  await f.tick();
+  assert.equal(f.job("DEMO-2").op.phase, "review");
+  assert.ok(f.job("DEMO-2").waitingOn?.length);
+  await f.moveBase();
+  f.setPullRequestState("DEMO-1", "MERGED");
+  const journal = f.engine.journal,
+    save = journal.save.bind(journal);
+  journal.save = (job, kind, detail) => {
+    const result = save(job, kind, detail);
+    if (kind === "dependency-cleared") throw Error("simulated crash after the refresh was saved");
+    return result;
+  };
+  // Act
+  await f.tick().catch(() => {});
+  journal.save = save;
+  const stored = f.job("DEMO-2");
+  // Assert
+  assert.equal(stored.op.sha, undefined);
+  assert.equal(stored.op.phase, "build");
+  stored.retryAfter = 0;
+  f.engine.journal.save(stored, "test-clock");
+  await f.tick();
+  await f.tick();
+  assert.ok(f.job("DEMO-2").pr);
+  assert.ok(!f.events("DEMO-2").some((e) => /Verified candidate changed/.test(e.body ?? "")));
+});

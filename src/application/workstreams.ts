@@ -436,6 +436,13 @@ export class Engine {
       const fresh = await this.workspace.checkout(j);
       j.cleanup = stale;
       o.w = fresh;
+      // The candidate was built on the old base, so it is dropped in the same save that stores the new checkout.
+      if (stage === "review") {
+        o.sha = undefined;
+        o.checks = undefined;
+        o.review = undefined;
+        transition(o, "build");
+      }
       this.clearWait(j, stage);
       await this.cleanup(j);
       return "refreshed";
@@ -873,12 +880,7 @@ export class Engine {
         const gate = await this.gate(j, o, "review");
         if (gate === "blocked") return;
         if (gate === "refreshed") {
-          // The candidate was built on the old base, so it is rebuilt on the new one.
           Object.assign(context, this.worktreeContext(j, o));
-          o.sha = undefined;
-          o.checks = undefined;
-          o.review = undefined;
-          transition(o, "build");
           this.save(j, "rebuild-on-new-base", { base: o.w?.base });
           continue;
         }
