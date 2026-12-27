@@ -97,6 +97,8 @@ const snapshot = z.looseObject({
     .nullable()
     .default(null),
 });
+export const notLiveBlocker = (blocker: string, ticket: string) =>
+  `${blocker} is not a live blocker of ${ticket}`;
 const NOTIFICATION_LIMIT = 40;
 const QUEUE_NOTIFICATION_KINDS = [
   "question",
@@ -332,7 +334,7 @@ export class Store {
       if (!previous) {
         if (job.terminal) throw Error("Workstream is closed");
         if (kind === "release" && !this.dependencies(key).some((d) => d.blocker === text))
-          throw Error(`${text} is not a live blocker of ${key}`);
+          throw Error(notLiveBlocker(text, key));
         this.db
           .prepare("INSERT INTO commands(ticket,token,kind,body) VALUES(?,?,?,?)")
           .run(key, token, kind, text);

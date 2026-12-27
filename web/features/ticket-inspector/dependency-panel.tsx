@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "#/web/components/ui/button";
 import { Card } from "#/web/components/ui/card";
@@ -73,6 +73,7 @@ export function DependencyPanel({
   dependencies: Dependency[];
 }) {
   const queryClient = useQueryClient();
+  const headingId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const inspector = useRef<HTMLElement | null>(null);
   const [released, setReleased] = useState<string | null>(null);
@@ -96,10 +97,10 @@ export function DependencyPanel({
     <Card
       ref={panel}
       role="region"
-      aria-labelledby="dependency-panel-heading"
+      aria-labelledby={headingId}
       className="gap-3 border-amber-500/50 p-4"
     >
-      <h3 id="dependency-panel-heading" className="font-semibold">
+      <h3 id={headingId} className="font-semibold">
         Waiting on other tickets
       </h3>
       <ul className="list-none space-y-3 p-0">

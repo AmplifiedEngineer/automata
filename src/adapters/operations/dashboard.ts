@@ -16,7 +16,7 @@ import {
   DEPENDENCY_CLEARED_EVENT,
   DEPENDENCY_WAIT_EVENT,
 } from "#/src/application/ports/workflow.ts";
-import type { Store } from "#/src/adapters/journal/sqlite-journal.ts";
+import { notLiveBlocker, type Store } from "#/src/adapters/journal/sqlite-journal.ts";
 import { key as ticketKey, TICKET_KEY_SOURCE } from "#/src/adapters/configuration/schema.ts";
 import type { Config } from "#/src/adapters/configuration/schema.ts";
 import type { WorkstreamState } from "#/src/domain/model.ts";
@@ -35,6 +35,7 @@ const globalModeCommand = z.strictObject({ mode: z.enum(["running", "paused", "s
 const queueOrderCommand = z.strictObject({
   keys: z.array(z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/)).max(500),
 });
+const INVALID_RELEASE_REQUEST = "Invalid release request";
 const RELEASE_ROUTE = new RegExp(`^/api/tickets/(${TICKET_KEY_SOURCE})/release$`);
 const RELEASE_BODY_LIMIT = 1000;
 const releaseCommand = z.strictObject({
@@ -581,14 +582,14 @@ export async function openDashboard(
         try {
           json = JSON.parse(body);
         } catch {
-          return send(400, { error: "Invalid release request" });
+          return send(400, { error: INVALID_RELEASE_REQUEST });
         }
         const input = releaseCommand.safeParse(json);
-        if (!input.success) return send(400, { error: "Invalid release request" });
+        if (!input.success) return send(400, { error: INVALID_RELEASE_REQUEST });
         const { token, blocker } = input.data;
         const replay = store.hasRecordedCommand(j.key, "release", token, blocker);
         if (!replay && !liveDependencies(store, j).some((d) => d.blocker === blocker))
-          return send(400, { error: blocker + " is not a live blocker of " + j.key });
+          return send(400, { error: notLiveBlocker(blocker, j.key) });
         try {
           return send(
             200,
