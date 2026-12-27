@@ -821,7 +821,7 @@ async function dependencyDashboard(t) {
       body: typeof body === "string" ? body : JSON.stringify(body),
     });
   const ticket = async (key) => (await fetch(origin + "/api/tickets/" + key)).json();
-  return { store, job, ticket, release };
+  return { store, job, ticket, release, origin };
 }
 test("a ticket waiting on a dependency shows the dependency-wait stage", async (t) => {
   // Arrange
@@ -931,4 +931,47 @@ test("releasing on an unknown ticket answers 404", async (t) => {
   const res = await release("CLIP-99", { token: crypto.randomUUID(), blocker: "CLIP-1" });
   // Assert
   assert.equal(res.status, 404);
+});
+test("a release token reused for a different blocker answers 409 and keeps the first release", async (t) => {
+  // Arrange
+  const { release, store } = await dependencyDashboard(t);
+  store.replaceDependencies("CLIP-2", "build", [
+    { blocker: "CLIP-1", paths: ["src/a.ts"] },
+    { blocker: "CLIP-3", paths: ["src/a.ts"] },
+  ]);
+  const token = crypto.randomUUID();
+  await release("CLIP-2", { token, blocker: "CLIP-1" });
+  // Act
+  const res = await release("CLIP-2", { token, blocker: "CLIP-3" });
+  // Assert
+  assert.equal(res.status, 409);
+  assert.deepEqual(store.control("CLIP-2").released, ["CLIP-1"]);
+});
+test("a release body over the size limit answers 413", async (t) => {
+  // Arrange
+  const { release } = await dependencyDashboard(t);
+  const body = { token: crypto.randomUUID(), blocker: "CLIP-1", padding: "x".repeat(2000) };
+  // Act
+  const res = await release("CLIP-2", body);
+  // Assert
+  assert.equal(res.status, 413);
+});
+test("a release without the same-origin header or with a non-JSON content type answers 403", async (t) => {
+  // Arrange
+  const { origin, store } = await dependencyDashboard(t);
+  const body = JSON.stringify({ token: crypto.randomUUID(), blocker: "CLIP-1" });
+  const post = (headers) =>
+    fetch(origin + "/api/tickets/CLIP-2/release", { method: "POST", headers, body });
+  // Act
+  const responses = await Promise.all([
+    post({ "content-type": "application/json" }),
+    post({ origin: "http://evil.example", "content-type": "application/json" }),
+    post({ origin, "content-type": "text/plain" }),
+  ]);
+  // Assert
+  assert.deepEqual(
+    responses.map((r) => r.status),
+    [403, 403, 403],
+  );
+  assert.deepEqual(store.control("CLIP-2").released, []);
 });
