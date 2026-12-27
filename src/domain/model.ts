@@ -48,6 +48,7 @@ export interface Plan {
   requirements?: string[];
   decisions?: Array<{ decision: string; rationale: string; evidence: string }>;
   components?: Array<{ component: string; change: string; contractImpact: string }>;
+  expectedPaths?: string[];
   interfaceChanges?: string[];
   acceptanceCriteria?: Array<{
     id: string;

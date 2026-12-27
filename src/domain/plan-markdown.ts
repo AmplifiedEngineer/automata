@@ -32,6 +32,7 @@ export function planMarkdown(
     `## Requirements\n${bullets(plan.requirements)}`,
     `## Design decisions\n${decisions.length ? decisions.join("\n") : "- None identified."}`,
     `## Affected components and interfaces\n| Component | Change | Contract or data impact |\n| --- | --- | --- |\n${components.length ? components.join("\n") : "| To investigate | See implementation steps | None identified |"}`,
+    `## Expected paths\n${bullets(plan.expectedPaths)}`,
     `## Interface and data changes\n${bullets(plan.interfaceChanges)}`,
     `## Implementation steps\n${bullets(plan.implementationSteps)}`,
     `## Acceptance criteria\n${criteria.length ? criteria.join("\n") : "- None provided."}`,
