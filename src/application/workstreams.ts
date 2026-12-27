@@ -602,6 +602,7 @@ export class Engine {
       const begun = new Workstream(j).begin(input, control.revision);
       if (begun.isErr()) return;
       o = begun.value;
+      o.commandFloor = control.commandRevision;
       this.save(j, "received", {
         target: input.target,
         version: input.version,

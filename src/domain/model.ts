@@ -91,6 +91,8 @@ export interface Operation {
   repeatedFailures?: Record<string, number>;
   priorQuestion?: string;
   directionRevision?: number;
+  /** Operator commands recorded up to this id belong to earlier operations. */
+  commandFloor?: number;
   w?: Checkout;
   memory?: Recollection;
   plan?: Plan;

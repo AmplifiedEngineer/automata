@@ -226,15 +226,18 @@ export class Store {
     const retry = this.db
       .prepare("SELECT id FROM commands WHERE ticket=? AND kind='retry' ORDER BY id DESC LIMIT 1")
       .get(key);
+    const commandFloor = this.job(key)?.op?.commandFloor ?? 0;
     const released = this.db
-      .prepare("SELECT body FROM commands WHERE ticket=? AND kind='release' ORDER BY id")
-      .all(key)
+      .prepare("SELECT body FROM commands WHERE ticket=? AND kind='release' AND id>? ORDER BY id")
+      .all(key, commandFloor)
       .map((row) => row.body);
+    const latest = this.db.prepare("SELECT MAX(id) AS id FROM commands WHERE ticket=?").get(key);
     return {
       paused: state?.kind === "pause" || state?.kind === "stop",
       stopped: state?.kind === "stop",
       revision: Number(notes.at(-1)?.id ?? 0),
       retryRevision: Number(retry?.id ?? 0),
+      commandRevision: Number(latest?.id ?? 0),
       notes: direction.parse(notes),
       released: [...new Set(releasedKeys.parse(released))],
     };

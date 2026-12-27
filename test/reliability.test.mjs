@@ -405,3 +405,17 @@ test("peers leaves out a stopped ticket and keeps the first event id of the othe
   );
   assert.equal(peers[0].firstEventId, store.firstEventId("DEMO-3"));
 });
+
+test("a release from an earlier operation no longer counts once a new operation starts", async (t) => {
+  // Arrange
+  const store = await waitingStore(t);
+  store.recordOperatorCommand("DEMO-2", { kind: "release", token: "release-1", text: "DEMO-1" });
+  assert.deepEqual(store.control("DEMO-2").released, ["DEMO-1"]);
+  const next = { ...operation, commandFloor: store.control("DEMO-2").commandRevision };
+  // Act
+  store.save(ticket("DEMO-2", { op: next }), "received");
+  // Assert
+  assert.deepEqual(store.control("DEMO-2").released, []);
+  store.recordOperatorCommand("DEMO-2", { kind: "release", token: "release-2", text: "DEMO-1" });
+  assert.deepEqual(store.control("DEMO-2").released, ["DEMO-1"]);
+});

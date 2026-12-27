@@ -11,7 +11,9 @@ export interface ControlState {
   stopped: boolean;
   revision: number;
   retryRevision: number;
-  /** Blocker keys the operator released this ticket from. */
+  /** Id of the newest command for the ticket, or 0 when there is none. */
+  commandRevision: number;
+  /** Blocker keys released since the current operation started. */
   released: string[];
   notes: Direction[];
 }

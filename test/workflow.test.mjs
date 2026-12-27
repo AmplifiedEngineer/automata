@@ -548,3 +548,24 @@ test("a crash right after a review wait is refreshed never leaves a stale candid
   assert.ok(f.job("DEMO-2").pr);
   assert.ok(!f.events("DEMO-2").some((e) => /Verified candidate changed/.test(e.body ?? "")));
 });
+
+test("an operation records the command history it starts after", async (t) => {
+  // Arrange
+  const f = await fixture(t);
+  await f.tick();
+  f.control("start");
+  const expected = f.engine.journal.control(f.key).commandRevision;
+  f.reply("thread", "Fix the parser.");
+  const journal = f.engine.journal,
+    save = journal.save.bind(journal),
+    floors = [];
+  journal.save = (job, kind, detail) => {
+    if (kind === "received") floors.push(job.op.commandFloor);
+    return save(job, kind, detail);
+  };
+  // Act
+  await f.tick();
+  // Assert
+  assert.ok(expected > 0);
+  assert.deepEqual(floors, [expected]);
+});
