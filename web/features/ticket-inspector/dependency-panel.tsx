@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
 import { Button } from "#/web/components/ui/button";
 import { Card } from "#/web/components/ui/card";
 import { errorMessage } from "#/web/features/error-message";
 import { elapsed, title } from "#/web/features/helpers";
 import type { Dependency } from "#/web/features/schemas";
 
+const errorBody = z.object({ error: z.string() });
 const releaseFailure = "Could not release the ticket";
 const stalledNotes: Record<NonNullable<Dependency["stalled"]>, string> = {
   "no-operation": "No operation is running for this blocker, so it may never finish.",
@@ -20,11 +22,8 @@ async function postRelease(ticket: string, blocker: string): Promise<void> {
   });
   if (response.ok) return;
   const body: unknown = await response.json().catch(() => null);
-  const message =
-    typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
-      ? body.error
-      : releaseFailure;
-  throw Error(message);
+  const parsed = errorBody.safeParse(body);
+  throw Error(parsed.success ? parsed.data.error : releaseFailure);
 }
 
 function DependencyRow({
