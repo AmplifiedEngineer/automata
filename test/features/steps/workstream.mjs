@@ -154,13 +154,16 @@ Given("the implementation of {word} asks {string}", function (key, question) {
 });
 Given("the implementation of {word} waits until {word} has committed", function (key, blocker) {
   const f = this.f,
-    release = f.holdImplement(key),
+    release = f.holdImplement(key, `the checks of ${blocker} to finish`),
     checks = f.w.checks;
   // Checks run after the candidate commit, so the blocker's paths are known by then.
+  // The latch opens even when the checks fail, so the held ticket is never left waiting.
   f.w.checks = async (j, ...rest) => {
-    const result = await checks(j, ...rest);
-    if (j.key === blocker) release();
-    return result;
+    try {
+      return await checks(j, ...rest);
+    } finally {
+      if (j.key === blocker) release();
+    }
   };
 });
 When("the daemon restarts", function () {

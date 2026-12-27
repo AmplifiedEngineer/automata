@@ -19,6 +19,7 @@ const FIRST_KEY = "DEMO-1";
 const VALUE_FILE = "value.txt";
 const LEGACY_PR_NUMBER = 7;
 const QUEUE_PARALLELISM = 2;
+const HOLD_TIMEOUT_MS = 10000;
 const MOVED_BASE_FILE = "moved.txt";
 const CI_FIX_TARGET = "ci";
 const JIRA_WORKFLOW = {
@@ -379,9 +380,19 @@ export async function fixture(
     leaveReceiptCommentsPending() {
       approveComments = false;
     },
-    holdImplement(ticketKey) {
+    // Holds the ticket's implement run until the returned function is called; the hold fails
+    // with a message naming `waitingFor` when it is never released.
+    holdImplement(ticketKey, waitingFor) {
       const latch = Promise.withResolvers();
-      w.holds.set(ticketKey, latch.promise);
+      const timer = setTimeout(
+        () => latch.reject(Error(`${ticketKey} was held for ${waitingFor} but it never happened`)),
+        HOLD_TIMEOUT_MS,
+      );
+      timer.unref();
+      w.holds.set(
+        ticketKey,
+        latch.promise.finally(() => clearTimeout(timer)),
+      );
       return latch.resolve;
     },
     setPullRequestState(ticketKey, prState) {
