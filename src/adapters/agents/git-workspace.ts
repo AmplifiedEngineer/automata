@@ -897,7 +897,14 @@ export class Worker implements Workspace {
   }
   async changedPaths(work: Checkout, sha: string): Promise<string[]> {
     // Read from the commit, so files the agent created and git had not yet tracked are included.
-    const result = await git(work.dir, ["diff", "--name-only", "-z", work.base + ".." + sha]);
+    // Renames are listed as a delete and an add so the old path is claimed too.
+    const result = await git(work.dir, [
+      "diff",
+      "--name-only",
+      "--no-renames",
+      "-z",
+      work.base + ".." + sha,
+    ]);
     return result.out.split("\0").filter(Boolean);
   }
   async push(job: WorkstreamState, w: Checkout, sha: string): Promise<void> {

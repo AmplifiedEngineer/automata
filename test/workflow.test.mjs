@@ -569,3 +569,22 @@ test("an operation records the command history it starts after", async (t) => {
   assert.ok(expected > 0);
   assert.deepEqual(floors, [expected]);
 });
+
+test("a renamed file claims both its old and its new path", async (t) => {
+  // Arrange
+  const f = await fixture(t);
+  const dir = await mkdtemp(join(tmpdir(), "ae-rename-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await git(dir, "init", "-b", "main");
+  await writeFile(join(dir, "old.txt"), "one\ntwo\nthree\nfour\nfive\n");
+  await git(dir, "add", "old.txt");
+  await git(dir, "commit", "-m", "add");
+  const base = await git(dir, "rev-parse", "HEAD");
+  await git(dir, "mv", "old.txt", "new.txt");
+  await git(dir, "commit", "-m", "rename");
+  const sha = await git(dir, "rev-parse", "HEAD");
+  // Act
+  const paths = await f.w.changedPaths({ dir, base }, sha);
+  // Assert
+  assert.deepEqual(paths.sort(), ["new.txt", "old.txt"]);
+});
