@@ -485,6 +485,8 @@ export class Store {
       });
   }
   peers(repo: string, base: string, except: string): Peer[] {
+    const stopped = this.stoppedTickets();
+    const firstEvents = this.firstEventIds();
     return this.jobs()
       .filter(
         (j) =>
@@ -492,18 +494,33 @@ export class Store {
           j.repo.toLowerCase() === repo.toLowerCase() &&
           j.base === base &&
           !j.terminal &&
-          !this.control(j.key).stopped &&
+          !stopped.has(j.key) &&
           (!!j.op || !!j.pr || !!j.claimedPaths?.length),
       )
       .map((j) => ({
         key: j.key,
         pr: j.pr,
         queuePriority: j.queuePriority,
-        firstEventId: this.firstEventId(j.key),
+        firstEventId: firstEvents.get(j.key),
         expectedPaths: j.op?.plan?.expectedPaths ?? [],
         claimedPaths: j.claimedPaths ?? [],
         changedPaths: j.changedPaths ?? [],
       }));
+  }
+  private stoppedTickets(): Set<string> {
+    const rows = this.db
+      .prepare(
+        `SELECT ticket, kind FROM commands WHERE id IN (
+           SELECT MAX(id) FROM commands WHERE kind IN ('start','pause','resume','stop') GROUP BY ticket)`,
+      )
+      .all();
+    return new Set(rows.filter((row) => row.kind === "stop").map((row) => String(row.ticket)));
+  }
+  private firstEventIds(): Map<string, number> {
+    const rows = this.db
+      .prepare("SELECT key, MIN(id) AS id FROM events WHERE key IS NOT NULL GROUP BY key")
+      .all();
+    return new Map(rows.map((row) => [String(row.key), Number(row.id)]));
   }
   firstEventId(ticket: string): number | undefined {
     const row = this.db.prepare("SELECT MIN(id) AS id FROM events WHERE key=?").get(ticket);

@@ -362,3 +362,46 @@ test("releasing a ticket that is not a live blocker is rejected", async (t) => {
   assert.throws(release, /not a live blocker/);
   assert.deepEqual(store.control("DEMO-2").released, []);
 });
+
+const statementsForPeers = async (t, count) => {
+  const { store } = await openStore(t);
+  for (let i = 1; i <= count; i++)
+    store.save(ticket(`DEMO-${i}`, { op: operation, changedPaths: [`src/${i}.ts`] }), "started");
+  const prepare = store.db.prepare.bind(store.db);
+  let statements = 0;
+  store.db.prepare = (sql) => {
+    statements++;
+    return prepare(sql);
+  };
+  const peers = store.peers(REPO, BASE, "DEMO-1");
+  store.db.prepare = prepare;
+  return { statements, peers };
+};
+
+test("peers reads the journal with a statement count that does not grow with the ticket count", async (t) => {
+  // Arrange
+  const few = await statementsForPeers(t, 5);
+  // Act
+  const many = await statementsForPeers(t, 50);
+  // Assert
+  assert.equal(few.peers.length, 4);
+  assert.equal(many.peers.length, 49);
+  assert.equal(many.statements, few.statements);
+});
+
+test("peers leaves out a stopped ticket and keeps the first event id of the others", async (t) => {
+  // Arrange
+  const { store } = await openStore(t);
+  store.save(ticket("DEMO-1", { op: operation }), "started");
+  store.save(ticket("DEMO-2", { op: operation }), "started");
+  store.save(ticket("DEMO-3", { op: operation }), "started");
+  store.recordOperatorCommand("DEMO-2", { kind: "stop", token: "stop-1" });
+  // Act
+  const peers = store.peers(REPO, BASE, "DEMO-1");
+  // Assert
+  assert.deepEqual(
+    peers.map((p) => p.key),
+    ["DEMO-3"],
+  );
+  assert.equal(peers[0].firstEventId, store.firstEventId("DEMO-3"));
+});
