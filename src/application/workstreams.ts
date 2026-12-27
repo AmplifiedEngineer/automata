@@ -31,6 +31,7 @@ import { checkProse } from "#/src/domain/public-text.ts";
 import { digest, limited } from "#/src/domain/identity.ts";
 import { inputs, event } from "#/src/domain/discussion.ts";
 import { needsOperatorAction, retryAfterMs, retryDelayMs } from "#/src/domain/retry-policy.ts";
+import { match } from "ts-pattern";
 import { z } from "zod";
 
 const approvalLine = /^approve plan (?:[a-f0-9]{16}|[1-9]\d*)$/i;
@@ -830,9 +831,15 @@ export class Engine {
       if (this.interrupted(j)) return;
       if (o.phase === "build") {
         if (!o.started && !o.sha) {
-          const gate = await this.gate(j, o, "build");
-          if (gate === "blocked") return;
-          if (gate === "refreshed") Object.assign(context, this.worktreeContext(j, o));
+          const waiting = match(await this.gate(j, o, "build"))
+            .with("blocked", () => true)
+            .with("refreshed", () => {
+              Object.assign(context, this.worktreeContext(j, o));
+              return false;
+            })
+            .with("proceed", () => false)
+            .exhaustive();
+          if (waiting) return;
         }
         const plan = required(o.plan, "implementation plan");
         let work = required(o.w, "implementation checkout");
@@ -898,13 +905,17 @@ export class Engine {
           this.repair(j, o, error);
         }
       } else {
-        const gate = await this.gate(j, o, "review");
-        if (gate === "blocked") return;
-        if (gate === "refreshed") {
-          Object.assign(context, this.worktreeContext(j, o));
-          this.save(j, REBUILD_ON_NEW_BASE_EVENT, { base: o.w?.base });
-          continue;
-        }
+        const next = match(await this.gate(j, o, "review"))
+          .with("blocked", () => "stop" as const)
+          .with("refreshed", () => {
+            Object.assign(context, this.worktreeContext(j, o));
+            this.save(j, REBUILD_ON_NEW_BASE_EVENT, { base: o.w?.base });
+            return "rebuild" as const;
+          })
+          .with("proceed", () => "review" as const)
+          .exhaustive();
+        if (next === "stop") return;
+        if (next === "rebuild") continue;
         const work = required(o.w, "review checkout");
         const plan = required(o.plan, "review plan");
         const checks = required(o.checks, "completed checks");
