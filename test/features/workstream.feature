@@ -149,6 +149,8 @@ Feature: Deliver an assigned issue through human review
     When the daemon processes the issue
     Then DEMO-1 has opened a pull request
     And DEMO-2 has no pull request
+    And DEMO-2 has run the implementation 1 times
+    And DEMO-2 is held at review
     And DEMO-2 waits on "DEMO-1"
 
   Scenario: The base moves while a ticket waits before building
