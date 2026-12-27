@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { buildCucumberArgs } from "./bdd-args.mjs";
 
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), "../..");
 const FEATURE_PATH = join(REPO_ROOT, "test/features/workstream.feature");
@@ -14,6 +15,7 @@ const STEPS_PATH = join(REPO_ROOT, "test/features/steps/workstream.mjs");
 const MESSAGE_FILE = "messages.ndjson";
 const CUCUMBER_PACKAGE_JSON = "@cucumber/cucumber/package.json";
 const CUCUMBER_BIN_NAME = "cucumber-js";
+const CALLER_ARGS_START = 2;
 
 // Every Cucumber message is an envelope with one key naming its kind.
 const envelopeSchema = z.looseObject({ testCaseFinished: z.unknown().optional() });
@@ -72,6 +74,7 @@ const main = () => {
         "summary",
         "--format",
         `message:${messagePath}`,
+        ...buildCucumberArgs(process.argv.slice(CALLER_ARGS_START)),
       ],
       { stdio: "inherit", cwd: REPO_ROOT },
     );
