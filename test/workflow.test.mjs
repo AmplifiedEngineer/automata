@@ -588,3 +588,45 @@ test("a renamed file claims both its old and its new path", async (t) => {
   // Assert
   assert.deepEqual(paths.sort(), ["new.txt", "old.txt"]);
 });
+
+test("the stored dependency rows follow the shared paths while the blockers stay the same", async (t) => {
+  // Arrange
+  const f = await fixture(t);
+  const journal = f.engine.journal;
+  const op = (expectedPaths) => ({
+    phase: "build",
+    target: "x",
+    version: "1",
+    prior: null,
+    attempt: 0,
+    plan: { expectedPaths },
+  });
+  const job = (key, extra) => ({
+    key,
+    project: "DEMO",
+    repo: "example/repo",
+    base: "main",
+    branch: `agent/${key.toLowerCase()}`,
+    seen: {},
+    pr: null,
+    ...extra,
+  });
+  journal.save(job("DEMO-1", { op: op([]), changedPaths: ["src/a.ts"] }), "started");
+  const waiter = job("DEMO-2", { op: op(["src/a.ts"]) });
+  journal.save(waiter, "started");
+  assert.equal(await f.engine.gate(waiter, waiter.op, "build"), "blocked");
+  assert.deepEqual(
+    journal.dependencies("DEMO-2").map((d) => d.paths),
+    [["src/a.ts"]],
+  );
+  journal.save(job("DEMO-1", { op: op([]), changedPaths: ["src/a.ts", "src/b.ts"] }), "changed");
+  waiter.op = op(["src/a.ts", "src/b.ts"]);
+  // Act
+  const outcome = await f.engine.gate(waiter, waiter.op, "build");
+  // Assert
+  assert.equal(outcome, "blocked");
+  assert.deepEqual(
+    journal.dependencies("DEMO-2").map((d) => d.paths),
+    [["src/a.ts", "src/b.ts"]],
+  );
+});

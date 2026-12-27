@@ -448,16 +448,28 @@ export class Engine {
       return "refreshed";
     }
     const waitingOn = blockers.map((b) => b.blocker).sort();
+    const edges = blockers.map(({ blocker, sharedPaths }) => ({ blocker, paths: sharedPaths }));
+    if (!this.storedEdgesMatch(j.key, stage, edges))
+      this.journal.replaceDependencies(j.key, stage, edges);
     if (waitingOn.join() !== (j.waitingOn ?? []).join()) {
-      this.journal.replaceDependencies(
-        j.key,
-        stage,
-        blockers.map(({ blocker, sharedPaths }) => ({ blocker, paths: sharedPaths })),
-      );
       j.waitingOn = waitingOn;
       this.save(j, "dependency-wait", { stage, blockers });
     }
     return "blocked";
+  }
+  storedEdgesMatch(waiter: string, gate: DependencyGate, edges: DependencyEdge[]) {
+    const stored = this.journal.dependencies(waiter);
+    return (
+      stored.length === edges.length &&
+      edges.every((edge) =>
+        stored.some(
+          (row) =>
+            row.blocker === edge.blocker &&
+            row.gate === gate &&
+            row.paths.join("\0") === edge.paths.join("\0"),
+        ),
+      )
+    );
   }
   priorWork(j: WorkstreamState) {
     return this.journal
