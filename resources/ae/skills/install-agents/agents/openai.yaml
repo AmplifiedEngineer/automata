@@ -1,0 +1,7 @@
+interface:
+  display_name: "Install agents"
+  short_description: "Install the ae agents into Codex"
+  default_prompt: "Use $install-agents to install or update the ae agents in Codex."
+
+policy:
+  allow_implicit_invocation: true

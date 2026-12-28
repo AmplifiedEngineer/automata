@@ -1,0 +1,7 @@
+interface:
+  display_name: "Pull request"
+  short_description: "Open a draft pull request, and finish it on request"
+  default_prompt: "Use $pr to open a pull request for this branch."
+
+policy:
+  allow_implicit_invocation: true

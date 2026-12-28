@@ -18,8 +18,14 @@ Status: draft
 |---|---|---|
 | | | |
 
+## Segments
+Each Segment becomes one pull request. A Segment depends only on an earlier one.
+| Segment | Title | Increments | Requires | Concern |
+|---|---|---|---|---|
+| S1 | | | none | |
+
 ## Implementation increments
-1. **<Increment>**
+1. **<Increment>** (Segment: S1)
    - Work (files, interfaces, data shapes, steps, edge cases):
    - Dependencies:
    - Acceptance checks:
@@ -33,6 +39,13 @@ Status: draft
 - Tests:
 - Operational checks:
 - Documentation:
+
+## Quality gate
+| Phase | Verdict | Round | WARN items |
+|---|---|---|---|
+| Fact check | | | |
+| Challenge | | | |
+| Test review | | | |
 
 ## Risks and dependencies
 | Item | Impact | Mitigation or owner |
