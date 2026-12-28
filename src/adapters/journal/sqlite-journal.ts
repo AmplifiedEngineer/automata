@@ -125,6 +125,8 @@ const dependencyRow = z.object({
 function restore(body: unknown): WorkstreamState {
   return snapshot.parse(JSON.parse(z.string().parse(body))) as WorkstreamState;
 }
+/** A stored dependency row failed validation; the message names the waiter and the blocker. */
+export class CorruptDependencyError extends Error {}
 export class Store {
   db: DatabaseSync;
   memoryOrigin: string;
@@ -551,7 +553,7 @@ export class Store {
       const parsed = dependencyRow.safeParse(row);
       if (!parsed.success) {
         const blocker = z.object({ blocker: z.string() }).safeParse(row);
-        throw Error(
+        throw new CorruptDependencyError(
           `Stored dependency of ${ticket} on ${blocker.success ? blocker.data.blocker : "an unknown ticket"} is corrupt: ${parsed.error.message}`,
         );
       }

@@ -975,3 +975,18 @@ test("a release without the same-origin header or with a non-JSON content type a
   );
   assert.deepEqual(store.control("CLIP-2").released, []);
 });
+test("a corrupt stored dependency fails the detail request with a message naming the waiter and the blocker", async (t) => {
+  // Arrange
+  const { origin, store } = await dependencyDashboard(t);
+  store.db
+    .prepare("UPDATE ticket_dependencies SET paths=? WHERE waiter=? AND blocker=?")
+    .run("not json", "CLIP-2", "CLIP-1");
+  // Act
+  const res = await fetch(origin + "/api/tickets/CLIP-2");
+  const text = await res.text();
+  // Assert
+  assert.ok(res.status >= 400);
+  assert.match(text, /CLIP-2/);
+  assert.match(text, /CLIP-1/);
+  assert.match(text, /corrupt/);
+});

@@ -16,7 +16,11 @@ import {
   DEPENDENCY_CLEARED_EVENT,
   DEPENDENCY_WAIT_EVENT,
 } from "#/src/application/ports/workflow.ts";
-import { notLiveBlocker, type Store } from "#/src/adapters/journal/sqlite-journal.ts";
+import {
+  CorruptDependencyError,
+  notLiveBlocker,
+  type Store,
+} from "#/src/adapters/journal/sqlite-journal.ts";
 import { key as ticketKey, TICKET_KEY_SOURCE } from "#/src/adapters/configuration/schema.ts";
 import type { Config } from "#/src/adapters/configuration/schema.ts";
 import type { WorkstreamState } from "#/src/domain/model.ts";
@@ -608,7 +612,15 @@ export async function openDashboard(
         const j = store.job(route[1]);
         if (!j || j.assignedToMe !== true || j.trackedBy !== store.trackerUser())
           return send(404, { error: "Unknown ticket" });
-        if (req.method === "GET" && !route[2]) return send(200, detail(store, j, c, clock()));
+        if (req.method === "GET" && !route[2]) {
+          try {
+            return send(200, detail(store, j, c, clock()));
+          } catch (error) {
+            if (!(error instanceof CorruptDependencyError)) throw error;
+            console.error(error.message);
+            return send(500, { error: error.message });
+          }
+        }
         if (req.method === "POST" && route[2]) {
           if (
             req.headers.origin !== "http://" + host ||
