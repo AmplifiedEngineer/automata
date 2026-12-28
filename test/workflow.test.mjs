@@ -746,3 +746,26 @@ test("a blocker whose pull request head is missing surfaces the adapter parse er
   assert.deepEqual(f.job("DEMO-2").waitingOn, ["DEMO-1"]);
   assert.ok(!f.job("DEMO-2").pr);
 });
+
+test("a corrupt stored dependency fails the gate instead of letting the ticket proceed", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  f.addTicket({ key: "DEMO-2", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  assert.deepEqual(f.job("DEMO-2").waitingOn, ["DEMO-1"]);
+  f.engine.journal.db
+    .prepare("UPDATE ticket_dependencies SET paths=? WHERE waiter=?")
+    .run("not json", "DEMO-2");
+  const waiter = f.job("DEMO-2");
+  waiter.retryAfter = 0;
+  f.engine.journal.save(waiter, "test-clock");
+  // Act
+  await f.tick();
+  // Assert
+  const failure = f.events("DEMO-2").find((e) => e.kind === "error");
+  assert.match(failure?.body ?? "", /DEMO-2 on DEMO-1 is corrupt/);
+  assert.equal(f.w.runs.filter((r) => r.stage === "implement" && r.key === "DEMO-2").length, 0);
+  assert.ok(!f.job("DEMO-2").pr);
+});
