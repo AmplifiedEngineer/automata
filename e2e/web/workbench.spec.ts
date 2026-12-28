@@ -168,6 +168,8 @@ test("menus and ticket dialog support keyboard focus and reduced motion", async 
   await expect(opener).toBeFocused();
 });
 
+const MAX_TAB_PRESSES = 12;
+
 async function openWaitingTicket(page: Page) {
   const ticket = waitingTicket();
   let remaining = dependencies();
@@ -234,7 +236,10 @@ test("Release is reachable and operable by keyboard", async ({ page }) => {
   const release = panel.getByRole("button", { name: "Release DEMO-1" });
 
   // Act
-  await release.focus();
+  for (let presses = 0; presses < MAX_TAB_PRESSES; presses += 1) {
+    if (await release.evaluate((element) => element === document.activeElement)) break;
+    await page.keyboard.press("Tab");
+  }
   await expect(release).toBeFocused();
   const response = page.waitForResponse((r) => r.url().endsWith("/release"));
   await page.keyboard.press("Enter");
