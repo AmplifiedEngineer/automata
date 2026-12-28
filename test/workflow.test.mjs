@@ -653,3 +653,40 @@ test("prior work leaves out the bookkeeping events the agent has no use for", as
     [],
   );
 });
+
+test("stopping a waiting ticket clears its wait and its dependency rows", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  f.addTicket({ key: "DEMO-2", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  const waiting = f.job("DEMO-2");
+  assert.deepEqual(waiting.waitingOn, ["DEMO-1"]);
+  assert.equal(f.engine.journal.dependencies("DEMO-2").length, 1);
+  // Act
+  f.controlFor("DEMO-2", "stop");
+  await f.tick();
+  // Assert
+  const stopped = f.job("DEMO-2");
+  assert.equal(stopped.waitingOn, undefined);
+  assert.equal(stopped.claimedPaths, undefined);
+  assert.deepEqual(f.engine.journal.dependencies("DEMO-2"), []);
+  assert.equal(f.events("DEMO-2").filter((e) => e.kind === "dependency-cleared").length, 1);
+});
+
+test("stopping a ticket that holds claims but waits on nobody releases the claims", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  const holding = f.job("DEMO-1");
+  assert.ok(holding.claimedPaths?.length);
+  assert.equal(holding.waitingOn, undefined);
+  // Act
+  f.controlFor("DEMO-1", "stop");
+  await f.tick();
+  // Assert
+  assert.equal(f.job("DEMO-1").claimedPaths, undefined);
+  assert.equal(f.events("DEMO-1").filter((e) => e.kind === "claims-released").length, 1);
+});
