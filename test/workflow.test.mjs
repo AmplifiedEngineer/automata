@@ -690,3 +690,38 @@ test("stopping a ticket that holds claims but waits on nobody releases the claim
   assert.equal(f.job("DEMO-1").claimedPaths, undefined);
   assert.equal(f.events("DEMO-1").filter((e) => e.kind === "claims-released").length, 1);
 });
+
+test("a checkout that fails during a refresh keeps the wait and the next tick refreshes", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  f.addTicket({ key: "DEMO-2", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  assert.deepEqual(f.job("DEMO-2").waitingOn, ["DEMO-1"]);
+  await f.moveBase();
+  f.setPullRequestState("DEMO-1", "MERGED");
+  const checkout = f.w.checkout.bind(f.w);
+  let failures = 1;
+  f.w.checkout = async (...args) => {
+    if (failures-- > 0) throw Error("simulated checkout failure");
+    return checkout(...args);
+  };
+  // Act
+  await f.tick();
+  // Assert
+  const kept = f.job("DEMO-2");
+  assert.deepEqual(kept.waitingOn, ["DEMO-1"]);
+  assert.ok(kept.op);
+  assert.ok(!kept.terminal);
+  assert.equal(f.w.runs.filter((r) => r.stage === "implement" && r.key === "DEMO-2").length, 0);
+  // Act again
+  kept.retryAfter = 0;
+  f.engine.journal.save(kept, "test-clock");
+  await f.tick();
+  await f.tick();
+  // Assert the refresh happened
+  const [run] = f.w.runs.filter((r) => r.stage === "implement" && r.key === "DEMO-2");
+  assert.equal(run.base, f.movedBase);
+  assert.ok(f.job("DEMO-2").pr);
+});
