@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { z } from "zod";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtemp, rm, writeFile, readFile, mkdir } from "node:fs/promises";
@@ -216,7 +217,8 @@ export async function fixture(
       return {
         state: this.states.get(j.key) ?? this.state,
         url: `https://example.invalid/pr/${j.pr}`,
-        headRefOid: await w.remote(j, j.branch),
+        // The real adapter rejects a missing head with this same parse error.
+        headRefOid: z.string().parse(await w.remote(j, j.branch)),
         mergeable: conflicting ? "CONFLICTING" : "MERGEABLE",
         threads: structuredClone([thread]),
         general: structuredClone(generalFor(j.key)),

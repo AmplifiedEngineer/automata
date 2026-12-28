@@ -725,3 +725,24 @@ test("a checkout that fails during a refresh keeps the wait and the next tick re
   assert.equal(run.base, f.movedBase);
   assert.ok(f.job("DEMO-2").pr);
 });
+
+test("a blocker whose pull request head is missing surfaces the adapter parse error and the waiter stays held", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  f.addTicket({ key: "DEMO-2", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  assert.deepEqual(f.job("DEMO-2").waitingOn, ["DEMO-1"]);
+  await git(f.upstream, "branch", "-D", f.job("DEMO-1").branch);
+  const waiter = f.job("DEMO-2");
+  waiter.retryAfter = 0;
+  f.engine.journal.save(waiter, "test-clock");
+  // Act
+  await f.tick();
+  // Assert
+  const failure = f.events("DEMO-2").find((e) => e.kind === "error");
+  assert.match(failure?.body ?? "", /expected string/i);
+  assert.deepEqual(f.job("DEMO-2").waitingOn, ["DEMO-1"]);
+  assert.ok(!f.job("DEMO-2").pr);
+});
