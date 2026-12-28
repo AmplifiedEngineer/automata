@@ -166,6 +166,35 @@ Given("the implementation of {word} waits until {word} has committed", function 
     }
   };
 });
+Given("the direction of {word} changes during its checks", function (key) {
+  const f = this.f,
+    checks = f.w.checks;
+  f.w.checks = async (j, ...rest) => {
+    const result = await checks(j, ...rest);
+    if (j.key === key) {
+      f.controlFor(key, "context", "Use the other module");
+      f.w.checks = checks;
+    }
+    return result;
+  };
+});
+Given("the base moves and the implementation of {word} fails once", function (key) {
+  const f = this.f,
+    agent = f.w.agent;
+  f.w.agent = async (stage, dir, data) => {
+    if (stage === "implement" && data.ticket.key === key) {
+      f.w.agent = agent;
+      await f.moveBase();
+      throw Error("simulated agent crash");
+    }
+    return agent(stage, dir, data);
+  };
+});
+When("{word} is answered", function (key) {
+  const ticket = this.f.tickets.get(key);
+  ticket.question = undefined;
+  ticket.issue.comments.push({ id: "answer", actor: "me", body: "The api module owns it." });
+});
 When("the daemon restarts", function () {
   this.f.restart();
 });
@@ -177,6 +206,9 @@ When("the pull request of {word} is closed without merging", function (key) {
 });
 When("the pull request of {word} can no longer be read", function (key) {
   this.f.makePullRequestUnreadable(key);
+});
+When("the operator pauses {word}", function (key) {
+  this.f.controlFor(key, "pause");
 });
 When("the operator stops {word}", function (key) {
   this.f.controlFor(key, "stop");
@@ -198,6 +230,10 @@ When("hosted checks fail for {word}", function (key) {
 Then("{word} has opened a pull request", function (key) {
   assert.ok(this.f.gh.opened.includes(key), `${key} never opened a pull request`);
   assert.ok(this.f.job(key).pr, `${key} has no pull request recorded`);
+});
+Then("{word} was finished as {string}", function (key, kind) {
+  const kinds = this.f.events(key).map((e) => e.kind);
+  assert.ok(kinds.includes(kind), `${key} was not finished as ${kind}: ${kinds.join(", ")}`);
 });
 Then("{word} has no pull request", function (key) {
   assert.equal(this.f.gh.opened.includes(key), false, `${key} opened a pull request`);

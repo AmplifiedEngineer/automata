@@ -243,3 +243,46 @@ Feature: Deliver an assigned issue through human review
     And the daemon processes the issue
     Then DEMO-2 never waited for another ticket
     And DEMO-2 has opened a pull request
+
+  Scenario: A blocker whose direction changes before it opens a pull request keeps its claim
+    Given the queue allows two parallel workstreams
+    And DEMO-1 is assigned, expecting "src/a.ts" and changing "src/a.ts"
+    And the direction of DEMO-1 changes during its checks
+    When the daemon processes the issue
+    And the daemon processes the issue
+    Then DEMO-1 was finished as "direction-changed"
+    And DEMO-1 has no pull request
+    When the operator pauses DEMO-1
+    And DEMO-2 is assigned, expecting "src/a.ts" and changing "src/a.ts"
+    And the daemon processes the issue
+    Then DEMO-2 has not run the implementation
+    And DEMO-2 waits on "DEMO-1"
+
+  Scenario: A blocker whose base moves under it before it opens a pull request keeps its claim
+    Given the queue allows two parallel workstreams
+    And DEMO-1 is assigned, expecting "src/a.ts" and changing "src/a.ts"
+    And the base moves and the implementation of DEMO-1 fails once
+    When the daemon processes the issue
+    And the daemon restarts and retries
+    Then DEMO-1 was finished as "base-changed"
+    And DEMO-1 has no pull request
+    When the operator pauses DEMO-1
+    And DEMO-2 is assigned, expecting "src/a.ts" and changing "src/a.ts"
+    And the daemon processes the issue
+    Then DEMO-2 has not run the implementation
+    And DEMO-2 waits on "DEMO-1"
+
+  Scenario: A reorder hands the claim to the ticket that now goes first
+    Given the queue allows two parallel workstreams
+    And DEMO-1 is assigned, expecting "src/a.ts" and changing "src/a.ts"
+    And the implementation of DEMO-1 asks "Which module owns this?"
+    When the daemon processes the issue
+    And DEMO-2 is assigned, expecting "src/a.ts" and changing "src/a.ts"
+    And the daemon processes the issue
+    Then DEMO-1 never waited for another ticket
+    And DEMO-2 waits on "DEMO-1"
+    When the queue puts DEMO-2 before DEMO-1
+    And DEMO-1 is answered
+    And the daemon processes the issue
+    Then DEMO-2 has opened a pull request
+    And DEMO-1 waits on "DEMO-2"
