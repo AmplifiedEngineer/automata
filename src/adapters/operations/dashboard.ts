@@ -18,6 +18,7 @@ import {
 } from "#/src/application/ports/workflow.ts";
 import {
   CorruptDependencyError,
+  OperatorConflictError,
   notLiveBlocker,
   type Store,
 } from "#/src/adapters/journal/sqlite-journal.ts";
@@ -595,9 +596,8 @@ export async function openDashboard(
             controlWorkstream(store, j.key, { kind: "release", token, text: blocker }),
           );
         } catch (error) {
-          return send(409, {
-            error: error instanceof Error ? error.message : "Release failed",
-          });
+          if (!(error instanceof OperatorConflictError)) throw error;
+          return send(409, { error: error.message });
         }
       }
       const route = url.pathname.match(

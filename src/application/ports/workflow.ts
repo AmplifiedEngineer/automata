@@ -39,6 +39,7 @@ export interface Journal extends CommandJournal {
   firstEventId(ticket: string): number | undefined;
   replaceDependencies(waiter: string, gate: DependencyGate, edges: DependencyEdge[]): void;
   dependencies(ticket: string): StoredDependency[];
+  hasDependencies(waiter: string): boolean;
   recordOutcome(ticket: string, kind: "lesson" | "correction", data: unknown): void;
   latestLesson(
     ticket: string,

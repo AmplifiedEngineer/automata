@@ -271,6 +271,35 @@ test("a release the server refuses shows its message and keeps the blocker", asy
   await expect(panel.getByRole("button", { name: "Release DEMO-1" })).toHaveCount(1);
 });
 
+test("a refused release drops the row and its alert once the reloaded list omits it", async ({
+  page,
+}) => {
+  // Arrange
+  const { panel } = await openWaitingTicket(page);
+  await page.route("**/api/tickets/DEMO-3/release", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: "DEMO-1 is not a live blocker of DEMO-3" },
+    }),
+  );
+  await page.route("**/api/tickets/DEMO-3", (route) =>
+    route.fulfill({
+      json: {
+        ...detailFor(waitingTicket()),
+        dependencies: dependencies().filter((d) => d.blocker !== "DEMO-1"),
+      },
+    }),
+  );
+
+  // Act
+  await panel.getByRole("button", { name: "Release DEMO-1" }).click();
+
+  // Assert
+  await expect(panel.getByRole("button", { name: "Release DEMO-1" })).toHaveCount(0);
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Release DEMO-2" })).toHaveCount(1);
+});
+
 test("Release is reachable and operable by keyboard", async ({ page }) => {
   // Arrange
   const { panel, releases } = await openWaitingTicket(page);

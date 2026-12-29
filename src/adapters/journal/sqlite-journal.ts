@@ -12,6 +12,7 @@ import type {
   StoredDependency,
 } from "#/src/application/ports/workflow.ts";
 import { DEPENDENCY_WAIT_EVENT } from "#/src/application/ports/workflow.ts";
+import { isReleased } from "#/src/domain/dependency.ts";
 import type { Config } from "#/src/adapters/configuration/schema.ts";
 type JournalEvent = { id: number; at: string; body: string; kind: string };
 import { DatabaseSync } from "node:sqlite";
@@ -74,11 +75,12 @@ const snapshot = z.looseObject({
   pr: z.number().int().positive().nullish(),
   seen: z.record(z.string(), z.string()).default({}),
   claimedPaths: z.array(z.string()).optional(),
+  changedPaths: z.array(z.string()).optional(),
   waitingOn: z.array(z.string()).optional(),
   op: z
     .looseObject({
       commandFloor: z.number().int().nonnegative().optional(),
-      plan: z.looseObject({ expectedPaths: z.array(z.string()).optional() }).nullish(),
+      plan: z.looseObject({ expectedPaths: z.array(z.string()).optional() }).optional(),
       phase: z.enum([
         "plan",
         "approval",
@@ -131,6 +133,8 @@ function restore(body: unknown): WorkstreamState {
 }
 /** A stored dependency row failed validation; the message names the waiter and the blocker. */
 export class CorruptDependencyError extends Error {}
+/** An operator command clashes with the ticket's current state. The dashboard answers 409. */
+export class OperatorConflictError extends Error {}
 export class Store {
   db: DatabaseSync;
   memoryOrigin: string;
@@ -333,11 +337,11 @@ export class Store {
         .prepare("SELECT kind,body FROM commands WHERE ticket=? AND token=?")
         .get(key, token);
       if (previous && (previous.kind !== kind || previous.body !== text))
-        throw Error("Command id already used");
+        throw new OperatorConflictError("Command id already used");
       if (!previous) {
-        if (job.terminal) throw Error("Workstream is closed");
+        if (job.terminal) throw new OperatorConflictError("Workstream is closed");
         if (kind === "release" && !this.liveDependencies(key).some((d) => d.blocker === text))
-          throw Error(notLiveBlocker(text, key));
+          throw new OperatorConflictError(notLiveBlocker(text, key));
         this.db
           .prepare("INSERT INTO commands(ticket,token,kind,body) VALUES(?,?,?,?)")
           .run(key, token, kind, text);
@@ -538,10 +542,16 @@ export class Store {
     const job = this.job(ticket);
     if (!job) return [];
     const peers = new Set(this.peers(job.repo, job.base, ticket).map((peer) => peer.key));
-    const released = new Set(this.control(ticket).released);
+    const released = this.control(ticket).released;
     return this.dependencies(ticket).filter(
-      (dependency) => peers.has(dependency.blocker) && !released.has(dependency.blocker),
+      (dependency) => peers.has(dependency.blocker) && !isReleased(dependency.blocker, released),
     );
+  }
+  hasDependencies(waiter: string): boolean {
+    const row = this.db
+      .prepare("SELECT 1 FROM ticket_dependencies WHERE waiter=? LIMIT 1")
+      .get(waiter);
+    return row !== undefined;
   }
   replaceDependencies(waiter: string, gate: DependencyGate, edges: DependencyEdge[]) {
     const upsert = this.db.prepare(

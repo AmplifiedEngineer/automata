@@ -906,6 +906,18 @@ test("a second release of a blocker that is already released answers 409", async
   // Assert
   assert.equal(res.status, 409);
 });
+test("an unexpected store failure during a release answers 500 without its message", async (t) => {
+  // Arrange
+  const { release, store } = await dependencyDashboard(t);
+  store.recordOperatorCommand = () => {
+    throw Error("database is locked");
+  };
+  // Act
+  const res = await release("CLIP-2", { token: crypto.randomUUID(), blocker: "CLIP-1" });
+  // Assert
+  assert.equal(res.status, 500);
+  assert.doesNotMatch(await res.text(), /database is locked/);
+});
 test("a release retried with the same token after the edge cleared replays with 200", async (t) => {
   // Arrange
   const { release, store, job } = await dependencyDashboard(t);

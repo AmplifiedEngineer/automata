@@ -244,21 +244,27 @@ test("a released blocker is not a live blocker and a second release is rejected"
   );
 });
 
-test("a stored job with a malformed dependency field is rejected", async (t) => {
+test("a stored job with a malformed dependency field is rejected and the error names the field", async (t) => {
   // Arrange
   const { store } = await openStore(t);
-  store.db.prepare("INSERT INTO jobs(key,body) VALUES(?,?)").run(
-    "DEMO-1",
-    JSON.stringify({
-      key: "DEMO-1",
-      repo: REPO,
-      base: BASE,
-      branch: "b",
-      claimedPaths: "src/a.ts",
-    }),
-  );
-  // Act and Assert
-  assert.throws(() => store.job("DEMO-1"));
+  const operation = { phase: "build", target: "codex", version: "1" };
+  const malformed = [
+    ["claimedPaths", { claimedPaths: "src/a.ts" }],
+    ["waitingOn", { waitingOn: "DEMO-1" }],
+    ["changedPaths", { changedPaths: "src/a.ts" }],
+    ["commandFloor", { op: { ...operation, commandFloor: -1 } }],
+    ["expectedPaths", { op: { ...operation, plan: { expectedPaths: "src/a.ts" } } }],
+  ];
+  for (const [field, extra] of malformed) {
+    store.db
+      .prepare("INSERT OR REPLACE INTO jobs(key,body) VALUES(?,?)")
+      .run(
+        "DEMO-1",
+        JSON.stringify({ key: "DEMO-1", repo: REPO, base: BASE, branch: "b", ...extra }),
+      );
+    // Act and Assert
+    assert.throws(() => store.job("DEMO-1"), new RegExp(field));
+  }
 });
 
 test("a journal file from before the dependency table still opens", async (t) => {

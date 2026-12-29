@@ -83,6 +83,10 @@ export function DependencyPanel({
     onSettled: () => {
       releasing.current = false;
     },
+    // A refusal can mean the blocker already left the list, so the detail reloads.
+    onError: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/tickets/" + ticket] });
+    },
     onSuccess: async (_result, blocker) => {
       inspector.current = panel.current?.closest("aside") ?? null;
       await queryClient.invalidateQueries({ queryKey: ["/api/tickets/" + ticket] });
@@ -97,6 +101,9 @@ export function DependencyPanel({
     setReleased(null);
   }, [released, dependencies]);
   if (dependencies.length === 0) return null;
+  // The alert describes the refused row, so it goes once that row is gone from the list.
+  const refusedRowListed =
+    !!release.error && dependencies.some((d) => d.blocker === release.variables);
   return (
     <Card
       ref={panel}
@@ -121,7 +128,7 @@ export function DependencyPanel({
           />
         ))}
       </ul>
-      {release.error && (
+      {refusedRowListed && (
         <p role="alert" className="text-sm text-destructive">
           {errorMessage(release.error, releaseFailure)}
         </p>

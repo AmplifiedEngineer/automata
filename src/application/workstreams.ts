@@ -411,9 +411,13 @@ export class Engine {
   }
   async liveBlockers(candidates: Blocker[]): Promise<Blocker[]> {
     // Only an overlapping blocker's pull request is read, so an unrelated broken
-    // one cannot fail the gate.
-    const open = await Promise.all(candidates.map((candidate) => this.isOpenBlocker(candidate)));
-    return candidates.filter((_, index) => open[index]);
+    // one cannot fail the gate. Lookups run one at a time, so a large overlap cannot
+    // flood the GitHub API.
+    const live: Blocker[] = [];
+    for (const candidate of candidates) {
+      if (await this.isOpenBlocker(candidate)) live.push(candidate);
+    }
+    return live;
   }
   private async isOpenBlocker(candidate: Blocker): Promise<boolean> {
     const blocker = this.journal.job(candidate.blocker);
@@ -497,10 +501,17 @@ export class Engine {
     };
   }
   releaseStopped(j: WorkstreamState) {
-    if (!j.waitingOn && !j.claimedPaths) return;
+    if (j.waitingOn) {
+      delete j.claimedPaths;
+      this.clearWait(j);
+      return;
+    }
+    // A crash in gate() can leave stored edges without waitingOn, so the rows are checked too.
+    if (this.journal.hasDependencies(j.key))
+      this.journal.replaceDependencies(j.key, "build", NO_EDGES);
+    if (!j.claimedPaths) return;
     delete j.claimedPaths;
-    if (j.waitingOn) this.clearWait(j);
-    else this.save(j, CLAIMS_RELEASED_EVENT);
+    this.save(j, CLAIMS_RELEASED_EVENT);
   }
   async cleanup(j: WorkstreamState) {
     if (!j.cleanup) return;

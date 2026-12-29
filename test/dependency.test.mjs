@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blockersFor, pathsOverlap } from "../src/domain/dependency.ts";
+import { blockersFor, normalisePath, pathsOverlap } from "../src/domain/dependency.ts";
 
 const ticket = (key, over = {}) => ({
   key,
@@ -234,4 +234,13 @@ test("blockersFor does not treat two empty plan entries as a shared path", () =>
   const result = blockersFor(self, peers, []);
   // Assert
   assert.deepEqual(result, []);
+});
+
+test("normalisePath trims surrounding whitespace and strips leading ./ and / in any mix", () => {
+  // Arrange
+  const paths = [" src/a.ts ", " ./src/a.ts ", "/src/a.ts", "././src/a.ts"];
+  // Act
+  const result = paths.map(normalisePath);
+  // Assert
+  assert.deepEqual(result, ["src/a.ts", "src/a.ts", "src/a.ts", "src/a.ts"]);
 });

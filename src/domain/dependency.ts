@@ -54,6 +54,9 @@ function compareQueueOrder(a: DependencyTicket, b: DependencyTicket): number {
   );
 }
 
+/** Whether the operator released `key` for one waiter. Each waiter has its own list. */
+export const isReleased = (key: string, released: readonly string[]) => released.includes(key);
+
 /**
  * Older active peers that share paths with `self` and are not released.
  * Ordering is total, so two tickets never block each other.
@@ -65,7 +68,7 @@ export function blockersFor(
 ): Blocker[] {
   const own = pathsOf(self);
   return peers.flatMap((peer) => {
-    if (peer.key === self.key || released.includes(peer.key)) return [];
+    if (peer.key === self.key || isReleased(peer.key, released)) return [];
     if (compareQueueOrder(peer, self) >= 0) return [];
     const shared = sharedPaths(own, pathsOf(peer));
     return shared.length ? [{ blocker: peer.key, sharedPaths: shared }] : [];
