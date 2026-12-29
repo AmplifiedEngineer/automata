@@ -769,3 +769,21 @@ test("a corrupt stored dependency fails the gate instead of letting the ticket p
   assert.equal(f.w.runs.filter((r) => r.stage === "implement" && r.key === "DEMO-2").length, 0);
   assert.ok(!f.job("DEMO-2").pr);
 });
+
+test("edges left behind by an interrupted wait are cleared when the ticket proceeds", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  f.addTicket({ key: "DEMO-2", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  assert.equal(f.engine.journal.dependencies("DEMO-2").length, 1);
+  const interrupted = f.job("DEMO-2");
+  delete interrupted.waitingOn;
+  f.engine.journal.save(interrupted, "test-clock");
+  f.controlFor("DEMO-1", "stop");
+  // Act
+  await f.tick();
+  // Assert
+  assert.deepEqual(f.engine.journal.dependencies("DEMO-2"), []);
+});

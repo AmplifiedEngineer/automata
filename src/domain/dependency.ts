@@ -24,7 +24,14 @@ export function pathsOverlap(a: string, b: string): boolean {
   return (isFolder(a) && b.startsWith(a)) || (isFolder(b) && a.startsWith(b));
 }
 
-const pathsOf = (t: DependencyTicket) => [...new Set([...t.expectedPaths, ...t.changedPaths])];
+// Plan paths come from hand or agent output, so `./src/a.ts` and `/src/a.ts`
+// name the same file.
+export const normalisePath = (path: string) => path.trim().replace(/^(\.\/|\/)+/, "");
+
+const pathsOf = (t: DependencyTicket) =>
+  [...new Set([...t.expectedPaths, ...t.changedPaths].map(normalisePath))].filter(
+    (path) => path.length > 0,
+  );
 
 // The longer entry is the more specific one when a folder meets a path inside it.
 const moreSpecific = (a: string, b: string) => (a.length >= b.length ? a : b);

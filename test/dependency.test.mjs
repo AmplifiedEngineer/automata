@@ -214,3 +214,24 @@ test("in a chain of three each ticket waits only on older overlapping ones", () 
   assert.deepEqual(keys(forB), ["A-1"]);
   assert.deepEqual(forC, [{ blocker: "A-2", sharedPaths: ["b.ts"] }]);
 });
+
+test("blockersFor treats ./ and leading slashes as the same path and ignores empty entries", () => {
+  // Arrange
+  const self = ticket("DEMO-2", { expectedPaths: ["./src/a.ts", ""] });
+  const peers = [ticket("DEMO-1", { expectedPaths: ["/src/a.ts", " "] })];
+  // Act
+  const result = blockersFor(self, peers, []);
+  // Assert
+  assert.deepEqual(keys(result), ["DEMO-1"]);
+  assert.deepEqual(result[0].sharedPaths, ["src/a.ts"]);
+});
+
+test("blockersFor does not treat two empty plan entries as a shared path", () => {
+  // Arrange
+  const self = ticket("DEMO-2", { expectedPaths: [""] });
+  const peers = [ticket("DEMO-1", { expectedPaths: [""] })];
+  // Act
+  const result = blockersFor(self, peers, []);
+  // Assert
+  assert.deepEqual(result, []);
+});

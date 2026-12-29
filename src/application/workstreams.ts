@@ -402,20 +402,23 @@ export class Engine {
     await this.cleanup(j);
   }
   clearWait(j: WorkstreamState) {
-    if (!j.waitingOn) return;
+    // Edges are cleared even when waitingOn is unset: a crash between the two
+    // writes in gate() leaves stored edges without a waitingOn to clear them.
     this.journal.replaceDependencies(j.key, "build", NO_EDGES);
+    if (!j.waitingOn) return;
     delete j.waitingOn;
     this.save(j, DEPENDENCY_CLEARED_EVENT);
   }
   async liveBlockers(candidates: Blocker[]): Promise<Blocker[]> {
-    const live: Blocker[] = [];
-    for (const candidate of candidates) {
-      // Only an overlapping blocker's pull request is read, so an unrelated broken one cannot fail the gate.
-      const blocker = this.journal.job(candidate.blocker);
-      if (blocker?.pr && (await this.pullRequests.pr(blocker)).state !== "OPEN") continue;
-      live.push(candidate);
-    }
-    return live;
+    // Only an overlapping blocker's pull request is read, so an unrelated broken
+    // one cannot fail the gate.
+    const open = await Promise.all(candidates.map((candidate) => this.isOpenBlocker(candidate)));
+    return candidates.filter((_, index) => open[index]);
+  }
+  private async isOpenBlocker(candidate: Blocker): Promise<boolean> {
+    const blocker = this.journal.job(candidate.blocker);
+    if (!blocker?.pr) return true;
+    return (await this.pullRequests.pr(blocker)).state === "OPEN";
   }
   /**
    * Decides whether the ticket may proceed. A ticket that waited and finds the base moved

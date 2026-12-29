@@ -135,17 +135,12 @@ function brief(
       : null,
   };
 }
-// Blockers that still hold a live claim on this ticket's repository and base.
-function liveDependencies(store: Store, j: WorkstreamState) {
-  const active = new Set(store.peers(j.repo, j.base, j.key).map((peer) => peer.key));
-  return store.dependencies(j.key).filter((d) => active.has(d.blocker));
-}
 function stalledReason(blocker: WorkstreamState | null) {
   if (!blocker?.op) return "no-operation";
   return blocker.assignedToMe === false ? "unassigned" : null;
 }
 function dependencyViews(store: Store, j: WorkstreamState, c: Config, now: number) {
-  return liveDependencies(store, j).map((d) => {
+  return store.liveDependencies(j.key).map((d) => {
     const blocker = store.job(d.blocker);
     return {
       blocker: d.blocker,
@@ -592,8 +587,8 @@ export async function openDashboard(
         if (!input.success) return send(400, { error: INVALID_RELEASE_REQUEST });
         const { token, blocker } = input.data;
         const replay = store.hasRecordedCommand(j.key, "release", token, blocker);
-        if (!replay && !liveDependencies(store, j).some((d) => d.blocker === blocker))
-          return send(400, { error: notLiveBlocker(blocker, j.key) });
+        if (!replay && !store.liveDependencies(j.key).some((d) => d.blocker === blocker))
+          return send(409, { error: notLiveBlocker(blocker, j.key) });
         try {
           return send(
             200,

@@ -73,8 +73,12 @@ const snapshot = z.looseObject({
   branch: z.string().optional(),
   pr: z.number().int().positive().nullish(),
   seen: z.record(z.string(), z.string()).default({}),
+  claimedPaths: z.array(z.string()).optional(),
+  waitingOn: z.array(z.string()).optional(),
   op: z
     .looseObject({
+      commandFloor: z.number().int().nonnegative().optional(),
+      plan: z.looseObject({ expectedPaths: z.array(z.string()).optional() }).nullish(),
       phase: z.enum([
         "plan",
         "approval",
@@ -158,6 +162,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS events_by_ticket ON events(key,id);
       CREATE TABLE IF NOT EXISTS ticket_dependencies (waiter TEXT NOT NULL, blocker TEXT NOT NULL, gate TEXT NOT NULL, paths TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (waiter, blocker));
       CREATE INDEX IF NOT EXISTS events_by_kind ON events(key,kind,id);
+      CREATE INDEX IF NOT EXISTS events_by_kind_key ON events(kind,key,id);
       DROP TRIGGER IF EXISTS index_event;`);
     this.db.prepare("DELETE FROM preferences WHERE key='dashboard.drawerSide'").run();
     const runColumns = this.db
@@ -331,7 +336,7 @@ export class Store {
         throw Error("Command id already used");
       if (!previous) {
         if (job.terminal) throw Error("Workstream is closed");
-        if (kind === "release" && !this.dependencies(key).some((d) => d.blocker === text))
+        if (kind === "release" && !this.liveDependencies(key).some((d) => d.blocker === text))
           throw Error(notLiveBlocker(text, key));
         this.db
           .prepare("INSERT INTO commands(ticket,token,kind,body) VALUES(?,?,?,?)")
@@ -482,26 +487,25 @@ export class Store {
   }
   peers(repo: string, base: string, except: string): Peer[] {
     const stopped = this.stoppedTickets();
-    const firstEvents = this.firstEventIds();
-    return this.jobs()
-      .filter(
-        (j) =>
-          j.key !== except &&
-          j.repo.toLowerCase() === repo.toLowerCase() &&
-          j.base === base &&
-          !j.terminal &&
-          !stopped.has(j.key) &&
-          (!!j.op || !!j.pr || !!j.claimedPaths?.length),
-      )
-      .map((j) => ({
-        key: j.key,
-        pr: j.pr,
-        queuePriority: j.queuePriority,
-        firstEventId: firstEvents.get(j.key),
-        expectedPaths: j.op?.plan?.expectedPaths ?? [],
-        claimedPaths: j.claimedPaths ?? [],
-        changedPaths: j.changedPaths ?? [],
-      }));
+    const candidates = this.jobs().filter(
+      (j) =>
+        j.key !== except &&
+        j.repo.toLowerCase() === repo.toLowerCase() &&
+        j.base === base &&
+        !j.terminal &&
+        !stopped.has(j.key) &&
+        (!!j.op || !!j.pr || !!j.claimedPaths?.length),
+    );
+    const firstEvents = this.firstEventIds(candidates.map((j) => j.key));
+    return candidates.map((j) => ({
+      key: j.key,
+      pr: j.pr,
+      queuePriority: j.queuePriority,
+      firstEventId: firstEvents.get(j.key),
+      expectedPaths: j.op?.plan?.expectedPaths ?? [],
+      claimedPaths: j.claimedPaths ?? [],
+      changedPaths: j.changedPaths ?? [],
+    }));
   }
   private stoppedTickets(): Set<string> {
     const rows = this.db
@@ -512,15 +516,32 @@ export class Store {
       .all();
     return new Set(rows.filter((row) => row.kind === "stop").map((row) => String(row.ticket)));
   }
-  private firstEventIds(): Map<string, number> {
+  private firstEventIds(keys: string[]): Map<string, number> {
     const rows = this.db
-      .prepare("SELECT key, MIN(id) AS id FROM events WHERE key IS NOT NULL GROUP BY key")
-      .all();
+      .prepare(
+        "SELECT key, MIN(id) AS id FROM events " +
+          "WHERE key IN (SELECT value FROM json_each(?)) GROUP BY key",
+      )
+      .all(JSON.stringify(keys));
     return new Map(rows.map((row) => [String(row.key), Number(row.id)]));
   }
   firstEventId(ticket: string): number | undefined {
     const row = this.db.prepare("SELECT MIN(id) AS id FROM events WHERE key=?").get(ticket);
     return typeof row?.id === "number" ? row.id : undefined;
+  }
+  /**
+   * Stored dependencies whose blocker is still a peer and has not been released. This is the
+   * operator's definition of a live blocker, shared by the ticket detail, the release route
+   * and the release guard.
+   */
+  liveDependencies(ticket: string): StoredDependency[] {
+    const job = this.job(ticket);
+    if (!job) return [];
+    const peers = new Set(this.peers(job.repo, job.base, ticket).map((peer) => peer.key));
+    const released = new Set(this.control(ticket).released);
+    return this.dependencies(ticket).filter(
+      (dependency) => peers.has(dependency.blocker) && !released.has(dependency.blocker),
+    );
   }
   replaceDependencies(waiter: string, gate: DependencyGate, edges: DependencyEdge[]) {
     const upsert = this.db.prepare(

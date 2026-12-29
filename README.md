@@ -89,7 +89,7 @@ Context records a fact or constraint. A side request asks for a change to the ti
 
 ## Architecture and durable workflow
 
-The **Workstream** aggregate owns the lifecycle of one ticket. Its state machine covers planning, optional approval, implementation, checks, self-review, publication, and acknowledgement or clarification. A failed check or blocking self-review feeds the implementation repair loop. Operator pause is independent of the checkpoint, so pausing at review preserves the candidate and the passing checks.
+The **Workstream** aggregate owns the lifecycle of one ticket. Its state machine covers planning, optional approval, implementation, checks, self-review, publication, and acknowledgement or clarification. A ticket waits at the build and review gates while an older ticket in the same repository and base changes a path it also changes. The wait ends when that ticket finishes, or when an operator releases it. A failed check or blocking self-review feeds the implementation repair loop. Operator pause is independent of the checkpoint, so pausing at review preserves the candidate and the passing checks.
 
 The harness runs on Node.js and uses the built-in `node:sqlite` driver for its local journals and locks.
 
@@ -183,6 +183,8 @@ Each coding CLI invocation loads the pinned writing-style and engineering-standa
 ## Retry and operator recovery
 
 Transient workstream errors retry with jittered exponential backoff, capped at 15 minutes, and honour a supplied `Retry-After` value. Errors that usually need a human change (missing executables, credentials, permissions, images or invalid project routing) put that workstream in **blocked** state instead of retrying on a loop. Fix the cause, then send `/retry` in Conversation or run `node src/cli.ts retry CLIP-123`; the saved checkpoint is retried. Unknown errors continue with backoff. Startup preflight failures show `needs-attention` and are retried periodically so a corrected local setup can recover without restarting the service.
+
+A ticket that waits for shared files shows a Waiting on other tickets panel in the ticket inspector. An operator can release a blocker there, or send `POST /api/tickets/<KEY>/release` with the JSON body `{"token": "<UUID>", "blocker": "<KEY>"}` from the dashboard origin. The route answers 409 when the blocker is no longer a live blocker of that ticket, and 403 when the request is not same-origin JSON. Reusing a token with the same blocker replays the recorded answer.
 
 The dashboard shows blocked jobs, their recorded reason, daemon health, queued work and verification container use. `maxConcurrentChecks` limits simultaneous test containers independently of `maxParallelWorkstreams`; it defaults to one because each test container is capped at 4 GiB.
 

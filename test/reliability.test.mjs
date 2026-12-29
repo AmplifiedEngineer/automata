@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Store } from "../src/adapters/journal/sqlite-journal.ts";
+import { CorruptDependencyError, Store } from "../src/adapters/journal/sqlite-journal.ts";
 import { LocalJournalMemory, ResilientMemory } from "../src/adapters/memory/resilient.ts";
 import { Semaphore } from "../src/adapters/runtime/semaphore.ts";
 import { needsOperatorAction, retryAfterMs, retryDelayMs } from "../src/domain/retry-policy.ts";
@@ -223,7 +223,42 @@ test("a corrupt dependency row is rejected", async (t) => {
     .prepare("INSERT INTO ticket_dependencies(waiter,blocker,gate,paths,since) VALUES(?,?,?,?,?)")
     .run("DEMO-2", "DEMO-1", "build", "not json", 1);
   // Act and Assert
-  assert.throws(() => store.dependencies("DEMO-2"), /DEMO-2/);
+  assert.throws(() => store.dependencies("DEMO-2"), CorruptDependencyError);
+  assert.throws(() => store.dependencies("DEMO-2"), /DEMO-2 on DEMO-1 is corrupt/);
+});
+
+test("a released blocker is not a live blocker and a second release is rejected", async (t) => {
+  // Arrange
+  const store = await waitingStore(t);
+  store.recordOperatorCommand("DEMO-2", { kind: "release", token: "release-1", text: "DEMO-1" });
+  // Act and Assert
+  assert.deepEqual(store.liveDependencies("DEMO-2"), []);
+  assert.throws(
+    () =>
+      store.recordOperatorCommand("DEMO-2", {
+        kind: "release",
+        token: "release-2",
+        text: "DEMO-1",
+      }),
+    /DEMO-1 is not a live blocker of DEMO-2/,
+  );
+});
+
+test("a stored job with a malformed dependency field is rejected", async (t) => {
+  // Arrange
+  const { store } = await openStore(t);
+  store.db.prepare("INSERT INTO jobs(key,body) VALUES(?,?)").run(
+    "DEMO-1",
+    JSON.stringify({
+      key: "DEMO-1",
+      repo: REPO,
+      base: BASE,
+      branch: "b",
+      claimedPaths: "src/a.ts",
+    }),
+  );
+  // Act and Assert
+  assert.throws(() => store.job("DEMO-1"));
 });
 
 test("a journal file from before the dependency table still opens", async (t) => {
@@ -308,7 +343,7 @@ test("a cleared wait is not listed in notifications", async (t) => {
 
 const waitingStore = async (t) => {
   const { store } = await openStore(t);
-  store.save(ticket("DEMO-1"), "opened");
+  store.save(ticket("DEMO-1", { claimedPaths: ["src/a.ts"] }), "opened");
   store.save(ticket("DEMO-2"), "waiting");
   store.replaceDependencies("DEMO-2", "build", [{ blocker: "DEMO-1", paths: ["src/a.ts"] }]);
   return store;

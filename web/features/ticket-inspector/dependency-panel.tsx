@@ -76,8 +76,13 @@ export function DependencyPanel({
   const panel = useRef<HTMLDivElement>(null);
   const inspector = useRef<HTMLElement | null>(null);
   const [released, setReleased] = useState<string | null>(null);
+  // A ref, not release.isPending: two clicks in one tick both see the pre-click render.
+  const releasing = useRef(false);
   const release = useMutation({
     mutationFn: (blocker: string) => postRelease(ticket, blocker),
+    onSettled: () => {
+      releasing.current = false;
+    },
     onSuccess: async (_result, blocker) => {
       inspector.current = panel.current?.closest("aside") ?? null;
       await queryClient.invalidateQueries({ queryKey: ["/api/tickets/" + ticket] });
@@ -109,7 +114,9 @@ export function DependencyPanel({
             dependency={dependency}
             pending={release.isPending}
             onRelease={(blocker) => {
-              if (!release.isPending) release.mutate(blocker);
+              if (releasing.current) return;
+              releasing.current = true;
+              release.mutate(blocker);
             }}
           />
         ))}

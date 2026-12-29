@@ -230,6 +230,47 @@ test("Release posts once and the panel drops the released blocker", async ({ pag
   expect(releases).toEqual([{ token: expect.any(String), blocker: "DEMO-1" }]);
 });
 
+test("Release sends one request when the button is clicked twice", async ({ page }) => {
+  // Arrange
+  const { panel, releases } = await openWaitingTicket(page);
+  let finishRelease: () => void = () => undefined;
+  const finished = new Promise<void>((resolve) => {
+    finishRelease = resolve;
+  });
+  await page.route("**/api/tickets/DEMO-3/release", async (route) => {
+    releases.push(route.request().postDataJSON());
+    await finished;
+    await route.fulfill({ status: 200, json: {} });
+  });
+  const response = page.waitForResponse((r) => r.url().endsWith("/release"));
+
+  // Act
+  await panel.getByRole("button", { name: "Release DEMO-1" }).dblclick();
+  finishRelease();
+  await response;
+
+  // Assert
+  expect(releases).toEqual([{ token: expect.any(String), blocker: "DEMO-1" }]);
+});
+
+test("a release the server refuses shows its message and keeps the blocker", async ({ page }) => {
+  // Arrange
+  const { panel } = await openWaitingTicket(page);
+  await page.route("**/api/tickets/DEMO-3/release", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: "DEMO-1 is not a live blocker of DEMO-3" },
+    }),
+  );
+
+  // Act
+  await panel.getByRole("button", { name: "Release DEMO-1" }).click();
+
+  // Assert
+  await expect(panel.getByRole("alert")).toContainText("not a live blocker of DEMO-3");
+  await expect(panel.getByRole("button", { name: "Release DEMO-1" })).toHaveCount(1);
+});
+
 test("Release is reachable and operable by keyboard", async ({ page }) => {
   // Arrange
   const { panel, releases } = await openWaitingTicket(page);

@@ -877,22 +877,34 @@ test("releasing a live blocker answers 200 and records the release", async (t) =
   assert.equal(res.status, 200);
   assert.deepEqual(store.control("CLIP-2").released, ["CLIP-1"]);
 });
-test("releasing a key that is not a live blocker answers 400", async (t) => {
+test("releasing a key that is not a live blocker answers 409", async (t) => {
   // Arrange
   const { release } = await dependencyDashboard(t);
   // Act
   const res = await release("CLIP-2", { token: crypto.randomUUID(), blocker: "CLIP-3" });
   // Assert
-  assert.equal(res.status, 400);
+  assert.equal(res.status, 409);
 });
-test("releasing a blocker that left the active peers answers 400", async (t) => {
+test("releasing a blocker that left the active peers answers 409", async (t) => {
   // Arrange
   const { release, store, job } = await dependencyDashboard(t);
   store.save(job("CLIP-1", { terminal: "merged" }), "closed");
   // Act
   const res = await release("CLIP-2", { token: crypto.randomUUID(), blocker: "CLIP-1" });
   // Assert
-  assert.equal(res.status, 400);
+  assert.equal(res.status, 409);
+});
+test("a second release of a blocker that is already released answers 409", async (t) => {
+  // Arrange
+  const { release } = await dependencyDashboard(t);
+  assert.equal(
+    (await release("CLIP-2", { token: crypto.randomUUID(), blocker: "CLIP-1" })).status,
+    200,
+  );
+  // Act
+  const res = await release("CLIP-2", { token: crypto.randomUUID(), blocker: "CLIP-1" });
+  // Assert
+  assert.equal(res.status, 409);
 });
 test("a release retried with the same token after the edge cleared replays with 200", async (t) => {
   // Arrange
@@ -985,7 +997,7 @@ test("a corrupt stored dependency fails the detail request with a message naming
   const res = await fetch(origin + "/api/tickets/CLIP-2");
   const text = await res.text();
   // Assert
-  assert.ok(res.status >= 400);
+  assert.equal(res.status, 500);
   assert.match(text, /CLIP-2/);
   assert.match(text, /CLIP-1/);
   assert.match(text, /corrupt/);
