@@ -1,7 +1,8 @@
 # Copies the ae Codex agents into Codex's agent folder. It keeps a copy of each file it installs, so
 # on the next run it can tell an older shipped version (replaced) from a user's edit (kept unless
 # -Force). Agents that no longer ship are removed when the user has not edited them.
-# Runs on Windows PowerShell 5.1 and PowerShell 7.
+# Runs on Windows PowerShell 5.1 and PowerShell 7. Start it with -ExecutionPolicy Bypass, because 5.1
+# blocks script files by default on desktop Windows. The flag lasts for that one process.
 [CmdletBinding()]
 param([switch]$Force)
 
@@ -21,8 +22,14 @@ $dest = Join-Path $codexHome 'agents'
 $recordDir = Join-Path $codexHome 'ae-agents-installed'
 New-Item -ItemType Directory -Force -Path $dest, $recordDir | Out-Null
 
+function Get-Content64([string]$path) {
+    [Convert]::ToBase64String([IO.File]::ReadAllBytes($path))
+}
+
+# Get-FileHash is missing when PowerShell 7 starts 5.1, because 5.1 inherits the module path of 7.
+# Base64 needs -ceq, because -eq ignores case.
 function Test-SameFile([string]$a, [string]$b) {
-    (Test-Path $a) -and (Test-Path $b) -and ((Get-FileHash $a).Hash -eq (Get-FileHash $b).Hash)
+    (Test-Path $a) -and (Test-Path $b) -and ((Get-Content64 $a) -ceq (Get-Content64 $b))
 }
 
 # True when the user changed the installed file since this script last wrote it.

@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Execute an approved plan or spec in a repository, including focused verification, architecture compliance and implementation handover. Use when an approved document is ready to implement.
+description: Execute an approved plan or spec in a repository, including focused verification, architecture compliance and implementation handover. Use when an approved plan or spec is ready, or when the user says "implement this", "build it" or "go ahead".
 model: sonnet
 effort: high
 ---
@@ -45,7 +45,7 @@ Call the research skill when information is missing.
 | Handover | workflows/implementation-handover.md |
 
 ## Process
-Confirm objective, scope and acceptance criteria; inspect project guidance and implementation; identify affected components and risks; plan small increments; implement; review the diff; verify; update necessary documentation; report outcomes and limitations.
+Confirm objective, scope and acceptance criteria; inspect project guidance and implementation; identify affected components and risks; open or create the ledger; build its items one at a time and mark each one when it is done; deliver each Segment on its own branch with its own draft pull request; review the diff; verify; update necessary documentation; report outcomes and limitations.
 
 ## Supporting files
 - references/change-principles.md
@@ -53,7 +53,7 @@ Confirm objective, scope and acceptance criteria; inspect project guidance and i
 - references/verification.md
 - references/change-safety.md
 - references/document-storage.md
-- templates/execution-plan.md (save the filled plan in `.ae/`)
+- references/ledger.md
 - templates/implementation-report.md
 
 ## Writing and code standards

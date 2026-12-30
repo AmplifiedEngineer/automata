@@ -1,6 +1,6 @@
 ---
 name: fix
-description: Fixes one small, well-understood bug with a failing test first, the smallest change, focused tests and project checks. Use when the user says "fix this", "fix #123", "this is broken, the cause is X" or reports a bug whose cause is known or easy to find. If the cause is unknown, find it before you change code. For a bigger change use the plan skill.
+description: Fixes one small, well-understood bug with a failing test first, the smallest change, focused tests and project checks. Use when the user says "fix this", "fix issue 123", "this is broken, the cause is X" or reports a bug whose cause is known or easy to find. If the cause is unknown, find it before you change code. For a bigger change use the plan skill.
 model: sonnet
 effort: medium
 ---
@@ -26,7 +26,7 @@ Fix one small bug: a failing test, the smallest change that makes it pass, and a
 5. **Make the fix.** Change the least code that removes the cause. Check the size of the change as it grows against the stop rules.
 6. **Run the focused tests.** The new test must pass. The tests around it must stay green. Run the project checks that apply to the files you touched: the linter, the type check and the build, as the repo defines them. Fix failures that your change caused. Report failures that were there before.
 7. **Review the diff.** Run `git diff --stat` and read the diff. Confirm it holds only the test and the fix. Remove stray edits and debug output.
-8. **Report.** Use the format below. Commit only if the user asked, and use the commit skill: `ae:commit` in Claude Code when installed as a plugin, `commit` when copied in by hand, or `$commit` in Codex. If you are on the default branch, create `fix/<short-slug>` first. Offer the pull-request skill only when the user wants a pull request.
+8. **Report.** Use the format below. Commit only if the user asked, and use the commit skill: `ae:commit` in Claude Code when installed as a plugin, `commit` when copied in by hand, or `$commit` in Codex. If you are on the default branch, create `fix/<short-slug>` first. Offer the pr skill only when the user wants a pull request.
 
 ## Stop rules
 
