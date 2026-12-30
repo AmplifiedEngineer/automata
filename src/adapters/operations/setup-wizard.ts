@@ -18,6 +18,7 @@ import {
   repo,
   spec,
   tenantId,
+  toolOutput,
   trackerConfig,
 } from "#/src/adapters/configuration/schema.ts";
 import type { Stages } from "#/src/application/ports/workflow.ts";
@@ -176,6 +177,7 @@ const wizardInput = z.strictObject({
     .optional(),
   maxParallelWorkstreams: z.coerce.number().int().min(1).max(32).optional(),
   maxConcurrentChecks: z.coerce.number().int().min(1).max(32).default(1),
+  toolOutput: toolOutput.default("short"),
   workStartedGate: z.enum(["manual", "automatic"]).default("manual"),
   needsInputGate: z.enum(["manual", "automatic"]).default("manual"),
   readyForReviewGate: z.enum(["manual", "automatic"]).default("manual"),
@@ -262,6 +264,7 @@ function definitions(input: z.infer<typeof wizardInput>) {
       ),
       maxParallelWorkstreams: input.maxParallelWorkstreams ?? 1,
       maxConcurrentChecks: input.maxConcurrentChecks,
+      toolOutput: input.toolOutput,
       trackerUpdateGates: {
         workStarted: input.workStartedGate,
         needsInput: input.needsInputGate,
@@ -450,6 +453,7 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
       askProvider: provider("ask"),
       maxParallelWorkstreams: config.maxParallelWorkstreams,
       maxConcurrentChecks: config.maxConcurrentChecks,
+      toolOutput: config.toolOutput,
       workStartedGate: config.trackerUpdateGates.workStarted,
       needsInputGate: config.trackerUpdateGates.needsInput,
       readyForReviewGate: config.trackerUpdateGates.readyForReview,
@@ -466,6 +470,7 @@ async function previousSetup(path: string): Promise<SetupDefaults> {
         intervalSeconds: config.intervalSeconds,
         repairAttempts: config.repairAttempts,
         repeatedFailureLimit: config.repeatedFailureLimit,
+        toolOutput: config.toolOutput,
         trackerUpdateGates: config.trackerUpdateGates,
         projects: config.projects,
       },
@@ -590,6 +595,7 @@ const setupFields = [
   "claudeAuthMethod",
   "maxParallelWorkstreams",
   "maxConcurrentChecks",
+  "toolOutput",
   "workStartedGate",
   "needsInputGate",
   "readyForReviewGate",

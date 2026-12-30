@@ -63,10 +63,19 @@ const groups: { title: string; fields: readonly Field[] }[] = [
       ["stateDir", "State directory"],
       ["liamBinary", "Liam executable"],
       ["dashboardPort", "Dashboard port"],
+      ["toolOutput", "Agent tool output", ["short", "full"]],
     ],
   },
 ] as const;
+const FILE_PATH_HELP = "File paths support ~, $HOME, and ${HOME} home-directory forms.";
+const fieldHelp: Record<string, string> = {
+  stateDir: FILE_PATH_HELP,
+  registryUrl: FILE_PATH_HELP,
+  toolOutput:
+    "Short keeps the last 4,000 characters of each tool's output for 30 days. Full keeps all output for good. Automata masks known secret formats in both, but it can miss one.",
+};
 const selectFields = new Set([
+  "toolOutput",
   "tracker",
   "planProvider",
   "implementProvider",
@@ -217,10 +226,8 @@ export function ConfigurationScreen({ onClose }: { onClose: () => void }) {
                   {group.fields.map(([key, label, options]) => (
                     <label className="grid gap-2 text-sm" key={key}>
                       <span>{label}</span>
-                      {key === "stateDir" || key === "registryUrl" ? (
-                        <span className="text-xs text-muted-foreground">
-                          {"File paths support ~, $HOME, and ${HOME} home-directory forms."}
-                        </span>
+                      {fieldHelp[key] ? (
+                        <span className="text-xs text-muted-foreground">{fieldHelp[key]}</span>
                       ) : null}
                       {selectFields.has(key) ? (
                         <select

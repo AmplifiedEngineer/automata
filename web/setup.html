@@ -919,6 +919,13 @@
                     required
                   />
                 </div>
+                <div class="field">
+                  <label for="toolOutput">Agent tool output</label
+                  ><select id="toolOutput" name="toolOutput">
+                    <option value="short">Short: last 4,000 characters, 30 days</option>
+                    <option value="full">Full: all output, kept for good</option></select
+                  ><small>Automata masks known secret formats in both, but it can miss one.</small>
+                </div>
               </div>
             </details>
             <div class="callout">
@@ -1202,6 +1209,7 @@
               "claudeAuthMethod",
               "maxParallelWorkstreams",
               "maxConcurrentChecks",
+              "toolOutput",
             ]) {
               const field = form.elements.namedItem(name);
               if (field && saved[name] !== undefined && saved[name] !== null)
