@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { backlogTicket, detailFor, overviewWith, queuedTicket } from "./fixtures";
+
+const ticketCard = (page: Page, key: string) =>
+  page.getByRole("button", { name: new RegExp(`^${key}\\s`) });
 
 test("search keeps summary counts and offers a clear filter", async ({ page }) => {
   const overview = overviewWith([backlogTicket(), queuedTicket()]);
@@ -12,9 +16,7 @@ test("search keeps summary counts and offers a clear filter", async ({ page }) =
   await expect(page.getByRole("heading", { name: "No matching tickets" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Backlog: 1" })).toBeVisible();
   await page.getByRole("button", { name: "Clear filters" }).click();
-  await expect(
-    page.getByRole("button", { name: "DEMO-1: Make the dashboard easier to scan, Queued" }),
-  ).toBeVisible();
+  await expect(ticketCard(page, "DEMO-1")).toBeVisible();
   await expect(page.locator('[aria-label="Backlog"]')).toBeVisible();
   for (const width of [320, 375, 720, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: width < 768 ? 812 : 900 });
@@ -109,13 +111,11 @@ test("the ticket panel stays open when polling moves the ticket out of the board
   );
   await page.route("**/api/tickets/DEMO-1", (route) => route.fulfill({ json: detailFor(ticket) }));
   await page.goto("/");
-  await page
-    .getByRole("button", { name: "DEMO-1: Make the dashboard easier to scan, Queued" })
-    .click();
+  await ticketCard(page, "DEMO-1").click();
   const dialog = page.getByRole("dialog", { name: "Ticket details: DEMO-1" });
   await expect(dialog).toBeVisible();
   removed = true;
-  await expect(page.locator('button[aria-label^="DEMO-1:"]')).toHaveCount(0, { timeout: 3000 });
+  await expect(ticketCard(page, "DEMO-1")).toHaveCount(0, { timeout: 3000 });
   await expect(dialog).toBeVisible();
   await page.getByRole("button", { name: "Close ticket details" }).click();
   await expect(page.locator("#ticket-flow-heading")).toBeFocused();
@@ -141,9 +141,7 @@ test("menus and ticket dialog support keyboard focus and reduced motion", async 
   await page.keyboard.press("Escape");
   await expect(menuTrigger).toBeFocused();
 
-  const opener = page.getByRole("button", {
-    name: "DEMO-1: Make the dashboard easier to scan, Queued",
-  });
+  const opener = ticketCard(page, "DEMO-1");
   await opener.click();
   const dialog = page.getByRole("dialog", { name: "Ticket details: DEMO-1" });
   await expect(dialog).toBeVisible();
@@ -158,4 +156,30 @@ test("menus and ticket dialog support keyboard focus and reduced motion", async 
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(opener).toBeFocused();
+});
+
+test("tabs name a real panel and cards are named by their visible text", async ({ page }) => {
+  const ticket = backlogTicket();
+  await page.route("**/api/overview", (route) => route.fulfill({ json: overviewWith([ticket]) }));
+  await page.route("**/api/tickets/DEMO-1", (route) => route.fulfill({ json: detailFor(ticket) }));
+  await page.goto("/");
+  const panelOfSelectedTab = (list: Locator) =>
+    list.getByRole("tab", { selected: true }).evaluate((tab) => {
+      const id = tab.getAttribute("aria-controls") ?? "";
+      return document.getElementById(id)?.getAttribute("role");
+    });
+
+  await expect(page.getByRole("tab", { name: "All", exact: true })).toBeVisible();
+  expect(await panelOfSelectedTab(page.locator("body"))).toBe("tabpanel");
+
+  const card = ticketCard(page, "DEMO-1");
+  await expect(card).toHaveAccessibleName(
+    /Make the dashboard easier to scan.*Current step: Queued/,
+  );
+  await card.click();
+  const dialog = page.getByRole("dialog", { name: "Ticket details: DEMO-1" });
+  for (const name of ["Activity", "Conversation", "Agent output"]) {
+    await dialog.getByRole("tab", { name }).click();
+    expect(await panelOfSelectedTab(dialog), `${name} should control a panel`).toBe("tabpanel");
+  }
 });

@@ -66,7 +66,7 @@ export function WorkbenchHeader({
           AE
         </span>
         <strong className="hidden sm:inline">
-          AMPLIFIED ENGINEER <span className="font-normal text-muted-foreground">/ WORKBENCH</span>
+          AUTOMATA <span className="font-normal text-muted-foreground">/ WORKBENCH</span>
         </strong>
       </div>
       <div className="ml-auto flex items-center gap-2">
