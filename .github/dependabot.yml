@@ -2,6 +2,9 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    ignore:
+      # Called at v1, which release moves.
+      - dependency-name: "AmplifiedEngineer/workflows*"
     schedule:
       interval: weekly
     cooldown:
