@@ -1,0 +1,7 @@
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # The shared workflows of this org move by the v1 tag, so a fix reaches every repo at once.
+        "AmplifiedEngineer/*": ref-pin
+        "*": hash-pin
