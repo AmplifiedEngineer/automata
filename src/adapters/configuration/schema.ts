@@ -19,6 +19,8 @@ export const trackerConfig = z.discriminatedUnion("type", [
 ]);
 const names = z.array(text);
 export const provider = z.enum(["codex", "claude"]);
+/** `short` stores the end of each tool's output for a limited time. `full` stores all of it for good. */
+export const toolOutput = z.enum(["short", "full"]);
 export const trackerUpdateGates = z
   .strictObject({
     workStarted: z.enum(["manual", "automatic"]).default("manual"),
@@ -74,6 +76,7 @@ export const settings = z.strictObject({
   repairAttempts: z.int().positive().default(3),
   repeatedFailureLimit: z.int().positive().max(10).default(2),
   trackerUpdateGates,
+  toolOutput: toolOutput.default("short"),
 });
 // Stored tenant settings and exported tenant files may still hold these removed keys.
 const retiredSettings = new Set(["stageBudgetSeconds", "runBudgetSeconds"]);

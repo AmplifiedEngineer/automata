@@ -53,6 +53,8 @@ export async function runDaemon({
     lock.close();
     throw Error("Another daemon or polling cycle owns this state directory", { cause: error });
   }
+  store.interruptOpenRuns();
+  store.expireToolOutput(c.toolOutput);
   const controller = new AbortController();
   const consoleLevels = ["log", "info", "warn", "error", "debug"] as const;
   const originalConsole: Pick<Console, (typeof consoleLevels)[number]> = {

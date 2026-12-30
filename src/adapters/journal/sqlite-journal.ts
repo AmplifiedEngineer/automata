@@ -13,6 +13,15 @@ import type {
 } from "#/src/application/ports/workflow.ts";
 import { DEPENDENCY_WAIT_EVENT } from "#/src/application/ports/workflow.ts";
 import { isReleased } from "#/src/domain/dependency.ts";
+import {
+  SHORT_OUTPUT_DAYS,
+  TARGET_LIMIT,
+  storedOutput,
+  type TokenUsage,
+  type ToolOutputMode,
+} from "#/src/domain/agent-event.ts";
+import { maskSecrets } from "#/src/domain/mask-secrets.ts";
+import { timedPhase } from "#/src/domain/timed-phase.ts";
 import type { Config } from "#/src/adapters/configuration/schema.ts";
 type JournalEvent = { id: number; at: string; body: string; kind: string };
 import { DatabaseSync } from "node:sqlite";
@@ -102,6 +111,18 @@ const snapshot = z.looseObject({
 export const notLiveBlocker = (blocker: string, ticket: string) =>
   `${blocker} is not a live blocker of ${ticket}`;
 const NOTIFICATION_LIMIT = 40;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// A question can run in the dashboard's own process while the worker restarts.
+const LONGEST_QUESTION_MS = 30 * 60 * 1000;
+const RUN_COLUMNS = {
+  manifest: "TEXT",
+  output: "TEXT",
+  attempt: "INTEGER",
+  recorded: "INTEGER NOT NULL DEFAULT 0",
+  input_tokens: "INTEGER",
+  cached_tokens: "INTEGER",
+  output_tokens: "INTEGER",
+};
 const QUEUE_NOTIFICATION_KINDS = [
   "question",
   "approval-requested",
@@ -128,6 +149,9 @@ const dependencyRow = z.object({
   paths: storedPaths,
   since: z.number().int(),
 });
+function storedTarget(target: string): string {
+  return maskSecrets(target).slice(0, TARGET_LIMIT);
+}
 function restore(body: unknown): WorkstreamState {
   return snapshot.parse(JSON.parse(z.string().parse(body))) as WorkstreamState;
 }
@@ -154,6 +178,12 @@ export class Store {
       CREATE TABLE IF NOT EXISTS agent_runs(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,stage TEXT NOT NULL,provider TEXT NOT NULL,started INTEGER NOT NULL,ended INTEGER,outcome TEXT,manifest TEXT,output TEXT);
       CREATE TABLE IF NOT EXISTS agent_streams(run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id) ON DELETE CASCADE, text TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS runs_by_ticket ON agent_runs(ticket,id);
+      CREATE TABLE IF NOT EXISTS run_steps(id INTEGER PRIMARY KEY,run_id INTEGER NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,text TEXT,call TEXT,tool TEXT,target TEXT,started INTEGER NOT NULL,ended INTEGER,failed INTEGER,output TEXT);
+      CREATE INDEX IF NOT EXISTS steps_by_run ON run_steps(run_id,id);
+      CREATE INDEX IF NOT EXISTS steps_with_output ON run_steps(ended) WHERE output IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS phase_changes(id INTEGER PRIMARY KEY,ticket TEXT NOT NULL,phase TEXT NOT NULL,at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS phases_by_ticket ON phase_changes(ticket,id);
+      CREATE INDEX IF NOT EXISTS phases_by_time ON phase_changes(at);
       CREATE TABLE IF NOT EXISTS runtime (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS worker_output (id INTEGER PRIMARY KEY CHECK(id=1), text TEXT NOT NULL, updated INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS work_control (id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL DEFAULT 'running');
@@ -173,10 +203,9 @@ export class Store {
       .prepare("PRAGMA table_info(agent_runs)")
       .all()
       .map((c) => z.string().parse(c.name));
-    if (!runColumns.includes("manifest"))
-      this.db.exec("ALTER TABLE agent_runs ADD COLUMN manifest TEXT");
-    if (!runColumns.includes("output"))
-      this.db.exec("ALTER TABLE agent_runs ADD COLUMN output TEXT");
+    for (const [column, definition] of Object.entries(RUN_COLUMNS))
+      if (!runColumns.includes(column))
+        this.db.exec(`ALTER TABLE agent_runs ADD COLUMN ${column} ${definition}`);
     this.db.prepare("INSERT OR IGNORE INTO liam_export VALUES (1,?,0)").run(randomUUID());
     const originRow = this.db.prepare("SELECT origin FROM liam_export").get();
     this.memoryOrigin = z.string().parse(originRow?.origin);
@@ -455,15 +484,97 @@ export class Store {
   startRun(ticket: string, stage: string, provider: string, manifest?: unknown) {
     return Number(
       this.db
-        .prepare("INSERT INTO agent_runs(ticket,stage,provider,started,manifest) VALUES(?,?,?,?,?)")
-        .run(ticket, stage, provider, Date.now(), manifest ? JSON.stringify(manifest) : null)
-        .lastInsertRowid,
+        .prepare(
+          "INSERT INTO agent_runs(ticket,stage,provider,started,manifest,attempt) VALUES(?,?,?,?,?,?)",
+        )
+        .run(
+          ticket,
+          stage,
+          provider,
+          this.clock(),
+          manifest ? JSON.stringify(manifest) : null,
+          this.job(ticket)?.op?.attempt ?? 0,
+        ).lastInsertRowid,
     );
   }
   endRun(id: number, outcome: string, output?: unknown) {
     this.db
       .prepare("UPDATE agent_runs SET ended=?,outcome=?,output=? WHERE id=?")
-      .run(Date.now(), outcome, output === undefined ? null : JSON.stringify(output), id);
+      .run(this.clock(), outcome, output === undefined ? null : JSON.stringify(output), id);
+  }
+  /** Closes runs left open by a worker that stopped. Only the owner of the daemon lock may call this. */
+  interruptOpenRuns() {
+    const now = this.clock();
+    this.db
+      .prepare(
+        "UPDATE agent_runs SET ended=?,outcome='interrupted' WHERE ended IS NULL AND (stage<>'ask' OR started<?)",
+      )
+      .run(now, now - LONGEST_QUESTION_MS);
+  }
+  /** Marks a run whose CLI reports its steps, so that no tool calls means none were made. */
+  markRunRecorded(id: number) {
+    this.db.prepare("UPDATE agent_runs SET recorded=1 WHERE id=?").run(id);
+  }
+  recordRunText(id: number, text: string) {
+    this.db
+      .prepare("INSERT INTO run_steps(run_id,text,started) VALUES(?,?,?)")
+      .run(id, maskSecrets(text), this.clock());
+  }
+  startToolCall(id: number, step: { call: string; tool: string; target: string }) {
+    this.db
+      .prepare("INSERT INTO run_steps(run_id,call,tool,target,started) VALUES(?,?,?,?,?)")
+      .run(id, step.call, step.tool, storedTarget(step.target), this.clock());
+  }
+  /** Ends a call. A call that was never reported as started is stored when its tool is known. */
+  endToolCall(
+    id: number,
+    step: { call: string; failed: boolean; output: string; tool?: string; target?: string },
+    mode: ToolOutputMode,
+  ) {
+    const now = this.clock();
+    const output = storedOutput(maskSecrets(step.output), mode);
+    const target = step.target === undefined ? null : storedTarget(step.target);
+    const updated = this.db
+      .prepare(
+        "UPDATE run_steps SET ended=?,failed=?,output=?,target=coalesce(?,target) WHERE id=(SELECT id FROM run_steps WHERE run_id=? AND call=? AND ended IS NULL ORDER BY id DESC LIMIT 1)",
+      )
+      .run(now, Number(step.failed), output, target, id, step.call);
+    if (updated.changes || step.tool === undefined) return;
+    this.db
+      .prepare(
+        "INSERT INTO run_steps(run_id,call,tool,target,started,ended,failed,output) VALUES(?,?,?,?,?,?,?,?)",
+      )
+      .run(id, step.call, step.tool, target ?? "", now, now, Number(step.failed), output);
+  }
+  recordUsage(id: number, usage: TokenUsage) {
+    this.db
+      .prepare(
+        "UPDATE agent_runs SET input_tokens=coalesce(input_tokens,0)+?,cached_tokens=coalesce(cached_tokens,0)+?,output_tokens=coalesce(output_tokens,0)+? WHERE id=?",
+      )
+      .run(usage.input, usage.cached, usage.output, id);
+  }
+  /** Deletes old tool output and keeps the calls. Full mode keeps all output. */
+  expireToolOutput(mode: ToolOutputMode) {
+    if (mode === "full") return;
+    this.db
+      .prepare("UPDATE run_steps SET output=NULL WHERE output IS NOT NULL AND ended<?")
+      .run(this.clock() - SHORT_OUTPUT_DAYS * DAY_MS);
+  }
+  phaseChanges(ticket: string): { phase: string; at: number }[] {
+    return this.db
+      .prepare("SELECT phase,at FROM phase_changes WHERE ticket=? ORDER BY id")
+      .all(ticket)
+      .map((row) => ({ phase: String(row.phase), at: Number(row.at) }));
+  }
+  private recordPhase(job: WorkstreamState) {
+    const phase = timedPhase(job);
+    const last = this.db
+      .prepare("SELECT phase FROM phase_changes WHERE ticket=? ORDER BY id DESC LIMIT 1")
+      .get(job.key);
+    if (last?.phase === phase) return;
+    this.db
+      .prepare("INSERT INTO phase_changes(ticket,phase,at) VALUES(?,?,?)")
+      .run(job.key, phase, this.clock());
   }
   appendRunOutput(id: number, chunk: string) {
     this.db
@@ -475,7 +586,7 @@ export class Store {
   runs(ticket: string) {
     return this.db
       .prepare(
-        "SELECT r.id,r.stage,r.provider,r.started,r.ended,r.outcome,r.manifest,r.output,s.text AS stream,s.updated AS stream_updated FROM agent_runs r LEFT JOIN agent_streams s ON s.run_id=r.id WHERE r.ticket=? ORDER BY r.id DESC LIMIT 100",
+        "SELECT r.id,r.stage,r.provider,r.started,r.ended,r.outcome,r.manifest,r.output,coalesce(s.text,(SELECT substr(group_concat(text,char(10,10)),-200000) FROM (SELECT text FROM run_steps WHERE run_id=r.id AND text IS NOT NULL ORDER BY id))) AS stream,coalesce(s.updated,(SELECT max(started) FROM run_steps WHERE run_id=r.id)) AS stream_updated FROM agent_runs r LEFT JOIN agent_streams s ON s.run_id=r.id WHERE r.ticket=? ORDER BY r.id DESC LIMIT 100",
       )
       .all(ticket)
       .map((row) => {
@@ -712,6 +823,7 @@ export class Store {
       this.db
         .prepare("INSERT OR IGNORE INTO events(key,repo,kind,body) VALUES (?,?,?,?)")
         .run(job.key, job.repo, kind, JSON.stringify(data));
+      this.recordPhase(job);
       this.db.exec("COMMIT");
     } catch (e) {
       this.db.exec("ROLLBACK");
