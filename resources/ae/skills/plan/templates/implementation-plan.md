@@ -18,11 +18,6 @@ Status: draft
 |---|---|---|
 | | | |
 
-## Expected paths
-List each repository-relative file, or folder ending in `/`, that the change edits, one per bullet.
-Another ticket that touches the same path waits for this one, so list every path the change edits.
-Leave the list empty only when the paths are unknown.
-
 ## Implementation increments
 1. **<Increment>**
    - Work (files, interfaces, data shapes, steps, edge cases):
