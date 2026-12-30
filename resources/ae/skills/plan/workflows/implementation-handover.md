@@ -7,13 +7,15 @@ Translate architectural decisions into actionable implementation instructions.
 - `../references/document-storage.md`
 - `../references/knowledge-model.md`
 - `../references/evidence.md`
+- `../references/quality-gate.md`
+- `../references/ledger.md`
 
 ## Procedure
 1. Confirm scope and acceptance criteria.
 2. Summarise relevant architecture and decisions.
 3. Identify affected components and interfaces.
 4. Define implementation increments.
-5. Identify dependencies and sequencing.
+5. Identify dependencies and sequencing, and group the increments into Segments.
 6. Define expected behaviour and edge cases.
 7. Specify security and quality requirements.
 8. Define testing and validation requirements.
@@ -21,16 +23,17 @@ Translate architectural decisions into actionable implementation instructions.
 10. Identify unresolved decisions and risks.
 
 ## Output
-A traceable implementation plan, saved in the plans folder of the document root (default `docs/ae/plans/<slug>.md`) with `Status: draft` as the storage contract says. Ask the user to approve it. Set `Status: approved` only on their confirmation, and hand the plan to the implement skill only after that. The plan contains:
+A traceable implementation plan, saved in the plans folder of the document root (default `docs/ae/plans/<slug>.md`) with `Status: draft` as the storage contract says. Ask the user to approve it. Set `Status: approved` only on their confirmation, then create the implementation ledger as `../references/ledger.md` says, and hand both to the implement skill only after that. The plan contains:
 - Objective and scope
 - Requirements
 - Design decisions
 - Components and files to investigate
-- Implementation steps
+- Segments and implementation steps
 - Interface and data changes
 - Tests and acceptance criteria
 - Risks and dependencies
 - Documentation updates
+- Quality gate result
 
 Design the how, not only the what. The implement skill executes the plan and fills only small code-level gaps. For each increment name the files, the interfaces and data shapes, the order of steps, the edge cases and the tests.
 
@@ -50,3 +53,20 @@ A good plan has no open decisions and no gap that could block the implement skil
 - Every fact the plan relies on is verified in the repository or by the research skill.
 
 Close each gap with evidence or the user's answer, and write the result into the plan. Do not ask for approval while a gap remains. If one cannot be closed, say so, keep `Status: draft` and name what is missing.
+
+## Segments
+
+A Segment is a group of increments that becomes one pull request. The implement skill opens one pull request per Segment.
+
+- One concern per Segment, as the engineering-standards skill says. A refactor, a feature and its docs are separate Segments.
+- Keep each Segment as small as possible and self-contained by area or feature. Prefer one Segment that stands alone over several that each add little. Never plan a Segment too big to review. Tests do not count toward size.
+- Every increment is in exactly one Segment.
+- A Segment may depend only on an earlier Segment. Never plan a dependency on a later one. A linear chain (S1, S2, S3) is the default.
+- Mark two Segments as independent only when their files do not overlap and neither depends on the other.
+- A small plan can be one Segment.
+
+The Segments settle the pull requests before the work starts, and the ledger copies them: one row per Segment, stacked or independent, with its branch and base.
+
+## Quality gate
+
+Before you ask for approval, run the gate in `../references/quality-gate.md` on the plan. Write its result in the plan. Ask for approval only when every phase is PASS or WARN. On STUCK or a FAIL at the round limit, keep `Status: draft` and follow that file.
