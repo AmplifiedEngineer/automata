@@ -9,9 +9,19 @@ import { TrackerUpdateApproval } from "./tracker-update-approval";
 import { clock, elapsed, title } from "#/web/features/helpers";
 import { detail } from "#/web/features/schemas";
 
+// Tab values become element ids, so they cannot contain spaces.
+const TICKET_VIEWS = [
+  { value: "activity", label: "Activity" },
+  { value: "conversation", label: "Conversation" },
+  { value: "agent-output", label: "Agent output" },
+] as const;
+type TicketView = (typeof TICKET_VIEWS)[number]["value"];
+const isTicketView = (value: string): value is TicketView =>
+  TICKET_VIEWS.some((view) => view.value === value);
+
 export function Inspector({ ticket, expanded }: { ticket: string; expanded: boolean }) {
   const { data: d, error } = usePoll("/api/tickets/" + ticket, detail);
-  const [tab, setTab] = useState("Activity");
+  const [tab, setTab] = useState<TicketView>("activity");
   if (!d)
     return (
       <aside
@@ -32,7 +42,7 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
       <div className="flex flex-wrap gap-3 text-sm font-medium">
         {d.issueUrl && (
           <a
-            className="text-primary underline-offset-4 hover:underline"
+            className="inline-flex min-h-6 items-center text-primary underline-offset-4 hover:underline"
             href={d.issueUrl}
             target="_blank"
             rel="noreferrer"
@@ -42,7 +52,7 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
         )}
         {d.pr && (
           <a
-            className="text-primary underline-offset-4 hover:underline"
+            className="inline-flex min-h-6 items-center text-primary underline-offset-4 hover:underline"
             href={d.pr.url}
             target="_blank"
             rel="noreferrer"
@@ -99,17 +109,17 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
           </p>
         </section>
       )}
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs value={tab} onValueChange={(value) => isTicketView(value) && setTab(value)}>
         <TabsList aria-label="Ticket views" className="grid w-full grid-cols-3">
-          {["Activity", "Conversation", "Agent output"].map((t) => (
-            <TabsTrigger key={t} value={t}>
-              {t}
+          {TICKET_VIEWS.map(({ value, label }) => (
+            <TabsTrigger key={value} value={value}>
+              {label}
             </TabsTrigger>
           ))}
         </TabsList>
         <TabsContent key={tab} value={tab}>
           {error && <p role="alert">{error}</p>}
-          {tab === "Activity" ? (
+          {tab === "activity" ? (
             <ol className="max-h-[500px] list-none space-y-0 overflow-auto p-0">
               {[
                 ...d.events.map((e) => ({
@@ -194,7 +204,7 @@ export function Inspector({ ticket, expanded }: { ticket: string; expanded: bool
                   </li>
                 ))}
             </ol>
-          ) : tab === "Conversation" ? (
+          ) : tab === "conversation" ? (
             <>
               <p>
                 Checkpoint · {title(d.checkpoint ?? "watching")}
