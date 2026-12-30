@@ -61,7 +61,6 @@ export function WorkCard({
       <button
         className="grid w-full min-w-0 gap-2 border-0 bg-transparent p-0 text-left text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         onClick={onSelect}
-        aria-label={item.key + ": " + item.summary + ", " + current}
         aria-pressed={selected}
       >
         <span className="flex w-full min-w-0 items-center justify-between gap-2">

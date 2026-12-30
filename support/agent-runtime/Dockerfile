@@ -5,6 +5,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certifi
     && npm install --global @openai/codex@${CODEX_VERSION} @anthropic-ai/claude-code \
     && npm cache clean --force
 
+COPY run-claude.mjs /opt/ae-automata/run-claude.mjs
+
 ENV PATH=/usr/local/bin:/usr/bin:/bin
 WORKDIR /workspace
 USER node

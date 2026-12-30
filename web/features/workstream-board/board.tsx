@@ -11,6 +11,8 @@ import { WorkCard } from "./card";
 import { WorkstreamSummary } from "./summary";
 import { workstreamColumns } from "./columns";
 
+const FILTERED_TICKETS_ID = "filtered-tickets";
+
 type WorkstreamBoardProps = {
   jobs: WorkItem[];
   list: WorkItem[];
@@ -160,9 +162,14 @@ export function WorkstreamBoard({
               />
             </div>
             <Tabs value={filter} onValueChange={onFilterChange}>
-              <TabsList className="flex h-auto w-full flex-wrap">
+              <TabsList aria-label="Ticket filter" className="flex h-auto w-full flex-wrap">
                 {filterNames.map((name) => (
-                  <TabsTrigger key={name} value={name} className="min-h-9 min-w-[7rem] flex-1">
+                  <TabsTrigger
+                    key={name}
+                    value={name}
+                    aria-controls={FILTERED_TICKETS_ID}
+                    className="min-h-9 min-w-[7rem] flex-1"
+                  >
                     {name}
                   </TabsTrigger>
                 ))}
@@ -211,7 +218,12 @@ export function WorkstreamBoard({
             </Button>
           </div>
         )}
-        <div className="pb-3">
+        <div
+          id={FILTERED_TICKETS_ID}
+          role="tabpanel"
+          aria-label={filter + " tickets"}
+          className="pb-3"
+        >
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-[repeat(2,minmax(0,1fr))] xl:grid-cols-[repeat(4,minmax(0,1fr))]">
             {columns.map(({ id, label, hint, accepts }) => {
               const items = list
