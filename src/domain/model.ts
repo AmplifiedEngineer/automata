@@ -48,6 +48,7 @@ export interface Plan {
   requirements?: string[];
   decisions?: Array<{ decision: string; rationale: string; evidence: string }>;
   components?: Array<{ component: string; change: string; contractImpact: string }>;
+  expectedPaths?: string[];
   interfaceChanges?: string[];
   acceptanceCriteria?: Array<{
     id: string;
@@ -90,6 +91,8 @@ export interface Operation {
   repeatedFailures?: Record<string, number>;
   priorQuestion?: string;
   directionRevision?: number;
+  /** Operator commands recorded up to this id belong to earlier operations. */
+  commandFloor?: number;
   w?: Checkout;
   memory?: Recollection;
   plan?: Plan;
@@ -137,6 +140,8 @@ export interface WorkstreamState {
   branch: string;
   workingPaths?: string[];
   changedPaths?: string[];
+  claimedPaths?: string[];
+  waitingOn?: string[];
   summary?: string;
   assignedToMe?: boolean;
   trackedBy?: string;

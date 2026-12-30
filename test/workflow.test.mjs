@@ -397,6 +397,14 @@ test(
     }
     assert.equal(peak, 2);
     assert.equal(dirs.size, 2);
+    // Neither plan listed paths, so the clash is found at review and the newer ticket waits.
+    assert.deepEqual(f.job("DEMO-2").waitingOn, ["DEMO-1"]);
+    assert.ok(f.job("DEMO-1").pr);
+    assert.equal(f.job("DEMO-2").pr, null);
+    f.setPullRequestState("DEMO-1", "MERGED");
+    await f.tick();
+    await f.tick();
+    assert.equal(f.job("DEMO-2").waitingOn, undefined);
     const db = new Store(f.state);
     try {
       for (const job of db.jobs()) {
@@ -506,4 +514,294 @@ test("steering an idle PR without reviewer comments creates one follow-up on tha
   assert.equal(f.gh.openCount, 1);
   assert.equal(f.general.at(-1).body, "Updated value.");
   assert.ok(f.job().directionThrough > 0);
+});
+
+test("a crash right after a review wait is refreshed never leaves a stale candidate", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  f.addTicket({ key: "DEMO-2", files: ["src/a.ts"], expectedPaths: [] });
+  await f.tick();
+  assert.equal(f.job("DEMO-2").op.phase, "review");
+  assert.ok(f.job("DEMO-2").waitingOn?.length);
+  await f.moveBase();
+  f.setPullRequestState("DEMO-1", "MERGED");
+  const journal = f.engine.journal,
+    save = journal.save.bind(journal);
+  journal.save = (job, kind, detail) => {
+    const result = save(job, kind, detail);
+    if (kind === "dependency-cleared") throw Error("simulated crash after the refresh was saved");
+    return result;
+  };
+  // Act
+  await f.tick().catch(() => {});
+  journal.save = save;
+  const stored = f.job("DEMO-2");
+  // Assert
+  assert.equal(stored.op.sha, undefined);
+  assert.equal(stored.op.phase, "build");
+  stored.retryAfter = 0;
+  f.engine.journal.save(stored, "test-clock");
+  await f.tick();
+  await f.tick();
+  assert.ok(f.job("DEMO-2").pr);
+  assert.ok(!f.events("DEMO-2").some((e) => /Verified candidate changed/.test(e.body ?? "")));
+});
+
+test("an operation records the command history it starts after", async (t) => {
+  // Arrange
+  const f = await fixture(t);
+  await f.tick();
+  f.control("start");
+  const expected = f.engine.journal.control(f.key).commandRevision;
+  f.reply("thread", "Fix the parser.");
+  const journal = f.engine.journal,
+    save = journal.save.bind(journal),
+    floors = [];
+  journal.save = (job, kind, detail) => {
+    if (kind === "received") floors.push(job.op.commandFloor);
+    return save(job, kind, detail);
+  };
+  // Act
+  await f.tick();
+  // Assert
+  assert.ok(expected > 0);
+  assert.deepEqual(floors, [expected]);
+});
+
+test("a renamed file claims both its old and its new path", async (t) => {
+  // Arrange
+  const f = await fixture(t);
+  const dir = await mkdtemp(join(tmpdir(), "ae-rename-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await git(dir, "init", "-b", "main");
+  await writeFile(join(dir, "old.txt"), "one\ntwo\nthree\nfour\nfive\n");
+  await git(dir, "add", "old.txt");
+  await git(dir, "commit", "-m", "add");
+  const base = await git(dir, "rev-parse", "HEAD");
+  await git(dir, "mv", "old.txt", "new.txt");
+  await git(dir, "commit", "-m", "rename");
+  const sha = await git(dir, "rev-parse", "HEAD");
+  // Act
+  const paths = await f.w.changedPaths({ dir, base }, sha);
+  // Assert
+  assert.deepEqual(paths.sort(), ["new.txt", "old.txt"]);
+});
+
+test("the stored dependency rows follow the shared paths while the blockers stay the same", async (t) => {
+  // Arrange
+  const f = await fixture(t);
+  const journal = f.engine.journal;
+  const op = (expectedPaths) => ({
+    phase: "build",
+    target: "x",
+    version: "1",
+    prior: null,
+    attempt: 0,
+    plan: { expectedPaths },
+  });
+  const job = (key, extra) => ({
+    key,
+    project: "DEMO",
+    repo: "example/repo",
+    base: "main",
+    branch: `agent/${key.toLowerCase()}`,
+    seen: {},
+    pr: null,
+    ...extra,
+  });
+  journal.save(job("DEMO-1", { op: op([]), changedPaths: ["src/a.ts"] }), "started");
+  const waiter = job("DEMO-2", { op: op(["src/a.ts"]) });
+  journal.save(waiter, "started");
+  assert.equal(await f.engine.gate(waiter, waiter.op, "build"), "blocked");
+  assert.deepEqual(
+    journal.dependencies("DEMO-2").map((d) => d.paths),
+    [["src/a.ts"]],
+  );
+  journal.save(job("DEMO-1", { op: op([]), changedPaths: ["src/a.ts", "src/b.ts"] }), "changed");
+  waiter.op = op(["src/a.ts", "src/b.ts"]);
+  // Act
+  const outcome = await f.engine.gate(waiter, waiter.op, "build");
+  // Assert
+  assert.equal(outcome, "blocked");
+  assert.deepEqual(
+    journal.dependencies("DEMO-2").map((d) => d.paths),
+    [["src/a.ts", "src/b.ts"]],
+  );
+});
+
+test("prior work leaves out the bookkeeping events the agent has no use for", async (t) => {
+  // Arrange
+  const f = await fixture(t);
+  await f.tick();
+  const job = f.job(f.key);
+  const hidden = [
+    "dependency-wait",
+    "dependency-cleared",
+    "claims-released",
+    "rebuild-on-new-base",
+  ];
+  for (const kind of hidden) f.engine.journal.save(job, kind);
+  f.engine.journal.save(job, "test-visible");
+  // Act
+  const kinds = f.engine.priorWork(job).map((entry) => entry.kind);
+  // Assert
+  assert.ok(kinds.includes("test-visible"));
+  assert.deepEqual(
+    kinds.filter((kind) => hidden.includes(kind)),
+    [],
+  );
+});
+
+test("stopping a waiting ticket clears its wait and its dependency rows", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  f.addTicket({ key: "DEMO-2", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  const waiting = f.job("DEMO-2");
+  assert.deepEqual(waiting.waitingOn, ["DEMO-1"]);
+  assert.equal(f.engine.journal.dependencies("DEMO-2").length, 1);
+  // Act
+  f.controlFor("DEMO-2", "stop");
+  await f.tick();
+  // Assert
+  const stopped = f.job("DEMO-2");
+  assert.equal(stopped.waitingOn, undefined);
+  assert.equal(stopped.claimedPaths, undefined);
+  assert.deepEqual(f.engine.journal.dependencies("DEMO-2"), []);
+  assert.equal(f.events("DEMO-2").filter((e) => e.kind === "dependency-cleared").length, 1);
+});
+
+test("stopping a ticket that holds claims but waits on nobody releases the claims", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  const holding = f.job("DEMO-1");
+  assert.ok(holding.claimedPaths?.length);
+  assert.equal(holding.waitingOn, undefined);
+  // Act
+  f.controlFor("DEMO-1", "stop");
+  await f.tick();
+  // Assert
+  assert.equal(f.job("DEMO-1").claimedPaths, undefined);
+  assert.equal(f.events("DEMO-1").filter((e) => e.kind === "claims-released").length, 1);
+});
+
+test("stopping a ticket whose edges outlived its waitingOn clears the edges", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  f.addTicket({ key: "DEMO-2", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  assert.equal(f.engine.journal.dependencies("DEMO-2").length, 1);
+  const interrupted = f.job("DEMO-2");
+  delete interrupted.waitingOn;
+  f.engine.journal.save(interrupted, "test-clock");
+  // Act
+  f.controlFor("DEMO-2", "stop");
+  await f.tick();
+  // Assert
+  assert.deepEqual(f.engine.journal.dependencies("DEMO-2"), []);
+});
+
+test("a checkout that fails during a refresh keeps the wait and the next tick refreshes", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  f.addTicket({ key: "DEMO-2", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  assert.deepEqual(f.job("DEMO-2").waitingOn, ["DEMO-1"]);
+  await f.moveBase();
+  f.setPullRequestState("DEMO-1", "MERGED");
+  const checkout = f.w.checkout.bind(f.w);
+  let failures = 1;
+  f.w.checkout = async (...args) => {
+    if (failures-- > 0) throw Error("simulated checkout failure");
+    return checkout(...args);
+  };
+  // Act
+  await f.tick();
+  // Assert
+  const kept = f.job("DEMO-2");
+  assert.deepEqual(kept.waitingOn, ["DEMO-1"]);
+  assert.ok(kept.op);
+  assert.ok(!kept.terminal);
+  assert.equal(f.w.runs.filter((r) => r.stage === "implement" && r.key === "DEMO-2").length, 0);
+  // Act again
+  kept.retryAfter = 0;
+  f.engine.journal.save(kept, "test-clock");
+  await f.tick();
+  await f.tick();
+  // Assert the refresh happened
+  const [run] = f.w.runs.filter((r) => r.stage === "implement" && r.key === "DEMO-2");
+  assert.equal(run.base, f.movedBase);
+  assert.ok(f.job("DEMO-2").pr);
+});
+
+test("a blocker whose pull request head is missing surfaces the adapter parse error and the waiter stays held", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  f.addTicket({ key: "DEMO-2", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  assert.deepEqual(f.job("DEMO-2").waitingOn, ["DEMO-1"]);
+  await git(f.upstream, "branch", "-D", f.job("DEMO-1").branch);
+  const waiter = f.job("DEMO-2");
+  waiter.retryAfter = 0;
+  f.engine.journal.save(waiter, "test-clock");
+  // Act
+  await f.tick();
+  // Assert
+  const failure = f.events("DEMO-2").find((e) => e.kind === "error");
+  assert.match(failure?.body ?? "", /expected string/i);
+  assert.deepEqual(f.job("DEMO-2").waitingOn, ["DEMO-1"]);
+  assert.ok(!f.job("DEMO-2").pr);
+});
+
+test("a corrupt stored dependency fails the gate instead of letting the ticket proceed", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  f.addTicket({ key: "DEMO-2", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  assert.deepEqual(f.job("DEMO-2").waitingOn, ["DEMO-1"]);
+  f.engine.journal.db
+    .prepare("UPDATE ticket_dependencies SET paths=? WHERE waiter=?")
+    .run("not json", "DEMO-2");
+  const waiter = f.job("DEMO-2");
+  waiter.retryAfter = 0;
+  f.engine.journal.save(waiter, "test-clock");
+  // Act
+  await f.tick();
+  // Assert
+  const failure = f.events("DEMO-2").find((e) => e.kind === "error");
+  assert.match(failure?.body ?? "", /DEMO-2 on DEMO-1 is corrupt/);
+  assert.equal(f.w.runs.filter((r) => r.stage === "implement" && r.key === "DEMO-2").length, 0);
+  assert.ok(!f.job("DEMO-2").pr);
+});
+
+test("edges left behind by an interrupted wait are cleared when the ticket proceeds", async (t) => {
+  // Arrange
+  const f = await fixture(t, "standing", { queue: true });
+  f.addTicket({ key: "DEMO-1", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  f.addTicket({ key: "DEMO-2", files: ["src/a.ts"], expectedPaths: ["src/a.ts"] });
+  await f.tick();
+  assert.equal(f.engine.journal.dependencies("DEMO-2").length, 1);
+  const interrupted = f.job("DEMO-2");
+  delete interrupted.waitingOn;
+  f.engine.journal.save(interrupted, "test-clock");
+  f.controlFor("DEMO-1", "stop");
+  // Act
+  await f.tick();
+  // Assert
+  assert.deepEqual(f.engine.journal.dependencies("DEMO-2"), []);
 });

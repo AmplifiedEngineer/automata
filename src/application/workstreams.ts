@@ -1,4 +1,19 @@
-import type { Journal, PullRequests, Workspace, Memory, WorkflowPorts } from "./ports/workflow.ts";
+import type {
+  Journal,
+  PullRequests,
+  Workspace,
+  Memory,
+  WorkflowPorts,
+  DependencyEdge,
+  DependencyGate,
+  Peer,
+} from "./ports/workflow.ts";
+import {
+  CLAIMS_RELEASED_EVENT,
+  DEPENDENCY_CLEARED_EVENT,
+  DEPENDENCY_WAIT_EVENT,
+  REBUILD_ON_NEW_BASE_EVENT,
+} from "./ports/workflow.ts";
 import type { IssueTracker, TrackerIssue } from "./ports/issue-tracker.ts";
 import type {
   Policy,
@@ -9,12 +24,14 @@ import type {
 } from "#/src/domain/model.ts";
 import type { Phase } from "#/src/domain/workflow-state.ts";
 import type { DiscoveredIssue } from "./ports/issue-tracker.ts";
+import { blockersFor, type Blocker, type DependencyTicket } from "#/src/domain/dependency.ts";
 import { transition } from "#/src/domain/workflow-state.ts";
 import { Workstream } from "#/src/domain/workstream.ts";
 import { checkProse } from "#/src/domain/public-text.ts";
 import { digest, limited } from "#/src/domain/identity.ts";
 import { inputs, event } from "#/src/domain/discussion.ts";
 import { needsOperatorAction, retryAfterMs, retryDelayMs } from "#/src/domain/retry-policy.ts";
+import { match } from "ts-pattern";
 import { z } from "zod";
 
 const approvalLine = /^approve plan (?:[a-f0-9]{16}|[1-9]\d*)$/i;
@@ -28,6 +45,23 @@ const commentReceipt = z.looseObject({
 });
 const isIssue = (target: string) => target === "issue" || target === "jira"; // Existing Jira journals use the earlier channel.
 const receiptChannel = (target: string) => (["ci", "conflict"].includes(target) ? "pr" : target);
+// Bookkeeping events the agent has no use for.
+const NON_AGENT_EVENTS = [
+  DEPENDENCY_WAIT_EVENT,
+  DEPENDENCY_CLEARED_EVENT,
+  CLAIMS_RELEASED_EVENT,
+  REBUILD_ON_NEW_BASE_EVENT,
+];
+const NO_EDGES: DependencyEdge[] = [];
+type GateOutcome = "proceed" | "refreshed" | "blocked";
+const uniquePaths = (...lists: Array<readonly string[]>) => [...new Set(lists.flat())];
+const asDependencyTicket = (peer: Peer): DependencyTicket => ({
+  key: peer.key,
+  queuePriority: peer.queuePriority,
+  firstEventId: peer.firstEventId,
+  expectedPaths: uniquePaths(peer.expectedPaths, peer.claimedPaths),
+  changedPaths: peer.changedPaths,
+});
 const heldTargets = (j: WorkstreamState): string[] => Object.keys(j.waiting ?? {});
 const waitingForInput = (j: WorkstreamState) => heldTargets(j).length > 0;
 type WorkflowEvent = ReturnType<typeof event>;
@@ -362,9 +396,122 @@ export class Engine {
   async finish(j: WorkstreamState, kind: string, detail: Record<string, unknown> = {}) {
     // Retain the worktree descriptor across an interrupted cleanup.
     j.cleanup = j.op?.w ?? j.cleanup;
+    this.clearWait(j);
     j.op = null;
     this.save(j, kind, detail);
     await this.cleanup(j);
+  }
+  clearWait(j: WorkstreamState) {
+    // Edges are cleared even when waitingOn is unset: a crash between the two
+    // writes in gate() leaves stored edges without a waitingOn to clear them.
+    this.journal.replaceDependencies(j.key, "build", NO_EDGES);
+    if (!j.waitingOn) return;
+    delete j.waitingOn;
+    this.save(j, DEPENDENCY_CLEARED_EVENT);
+  }
+  async liveBlockers(candidates: Blocker[]): Promise<Blocker[]> {
+    // Only an overlapping blocker's pull request is read, so an unrelated broken
+    // one cannot fail the gate. Lookups run one at a time, so a large overlap cannot
+    // flood the GitHub API.
+    const live: Blocker[] = [];
+    for (const candidate of candidates) {
+      if (await this.isOpenBlocker(candidate)) live.push(candidate);
+    }
+    return live;
+  }
+  private async isOpenBlocker(candidate: Blocker): Promise<boolean> {
+    const blocker = this.journal.job(candidate.blocker);
+    if (!blocker?.pr) return true;
+    return (await this.pullRequests.pr(blocker)).state === "OPEN";
+  }
+  /**
+   * Decides whether the ticket may proceed. A ticket that waited and finds the base moved
+   * gets a fresh worktree on the new base, reported as "refreshed" so the caller rebuilds from it.
+   */
+  async gate(j: WorkstreamState, o: Operation, stage: DependencyGate): Promise<GateOutcome> {
+    if (j.pr) return "proceed";
+    const expectedPaths = o.plan?.expectedPaths ?? [];
+    const changedPaths = j.changedPaths ?? [];
+    const self: DependencyTicket = {
+      key: j.key,
+      queuePriority: j.queuePriority,
+      firstEventId: this.journal.firstEventId(j.key),
+      expectedPaths,
+      changedPaths,
+    };
+    const peers = this.journal.peers(j.repo, j.base, j.key).map(asDependencyTicket);
+    const blockers = await this.liveBlockers(
+      blockersFor(self, peers, this.journal.control(j.key).released),
+    );
+    if (!blockers.length) {
+      j.claimedPaths = uniquePaths(expectedPaths, changedPaths);
+      const stale = j.waitingOn ? o.w : undefined;
+      if (!stale || (await this.workspace.remote(j, j.base)) === stale.base) {
+        this.clearWait(j);
+        return "proceed";
+      }
+      // The checkout comes first so a failure leaves the wait in place and the refresh is retried.
+      const fresh = await this.workspace.checkout(j);
+      j.cleanup = stale;
+      o.w = fresh;
+      // The candidate was built on the old base, so it is dropped in the same save that stores the new checkout.
+      if (stage === "review") {
+        o.sha = undefined;
+        o.checks = undefined;
+        o.review = undefined;
+        transition(o, "build");
+      }
+      this.clearWait(j);
+      await this.cleanup(j);
+      return "refreshed";
+    }
+    const waitingOn = blockers.map((b) => b.blocker).sort();
+    const edges = blockers.map(({ blocker, sharedPaths }) => ({ blocker, paths: sharedPaths }));
+    if (!this.storedEdgesMatch(j.key, stage, edges))
+      this.journal.replaceDependencies(j.key, stage, edges);
+    if (waitingOn.join() !== (j.waitingOn ?? []).join()) {
+      j.waitingOn = waitingOn;
+      this.save(j, DEPENDENCY_WAIT_EVENT, { stage, blockers });
+    }
+    return "blocked";
+  }
+  storedEdgesMatch(waiter: string, gate: DependencyGate, edges: DependencyEdge[]) {
+    const stored = this.journal.dependencies(waiter);
+    return (
+      stored.length === edges.length &&
+      edges.every((edge) =>
+        stored.some(
+          (row) =>
+            row.blocker === edge.blocker &&
+            row.gate === gate &&
+            row.paths.join("\0") === edge.paths.join("\0"),
+        ),
+      )
+    );
+  }
+  priorWork(j: WorkstreamState) {
+    return this.journal.events(j.key, 16).filter((entry) => !NON_AGENT_EVENTS.includes(entry.kind));
+  }
+  worktreeContext(j: WorkstreamState, o: Operation) {
+    return {
+      base: o.w?.base,
+      head: o.w?.head,
+      priorWork: this.priorWork(j),
+      dependencies: this.journal.dependencies(j.key),
+    };
+  }
+  releaseStopped(j: WorkstreamState) {
+    if (j.waitingOn) {
+      delete j.claimedPaths;
+      this.clearWait(j);
+      return;
+    }
+    // A crash in gate() can leave stored edges without waitingOn, so the rows are checked too.
+    if (this.journal.hasDependencies(j.key))
+      this.journal.replaceDependencies(j.key, "build", NO_EDGES);
+    if (!j.claimedPaths) return;
+    delete j.claimedPaths;
+    this.save(j, CLAIMS_RELEASED_EVENT);
   }
   async cleanup(j: WorkstreamState) {
     if (!j.cleanup) return;
@@ -421,6 +568,7 @@ export class Engine {
     }
     if (ss.closed) {
       j.terminal = ss.closed;
+      delete j.claimedPaths;
       await this.finish(j, "closed", {
         state: ss.closed,
       });
@@ -488,6 +636,7 @@ export class Engine {
       const begun = new Workstream(j).begin(input, control.revision);
       if (begun.isErr()) return;
       o = begun.value;
+      o.commandFloor = control.commandRevision;
       this.save(j, "received", {
         target: input.target,
         version: input.version,
@@ -538,26 +687,13 @@ export class Engine {
       operatorDirection: control.notes,
       reviewFeedback: o.feedback,
       directionAlreadyHandledThrough: j.directionThrough ?? 0,
-      priorWork: this.journal.events(j.key, 16),
+      priorWork: this.priorWork(j),
       memory: o.memory,
       base: o.w?.base,
       head: o.w?.head,
-      overlappingWorkstreams: this.journal.overlapping(j.repo, j.base, j.key),
+      dependencies: this.journal.dependencies(j.key),
       previousLesson: this.journal.latestLesson(j.key),
     };
-    const overlaps = this.journal.overlapping(j.repo, j.base, j.key);
-    const ownPaths = j.changedPaths ?? [];
-    if (
-      overlaps.some(
-        (other) =>
-          other.phase === "publish" ||
-          other.phase === "receipt" ||
-          other.paths.some((path) => ownPaths.includes(path)),
-      )
-    ) {
-      this.save(j, "dependency-wait", { workstreams: overlaps.map((other) => other.key) });
-      return;
-    }
     if ((o.phase === "plan" || o.phase === "build") && !o.memory) {
       await this.memory.sync(this.journal);
       o.memory = await this.memory.recall(
@@ -707,6 +843,17 @@ export class Engine {
     while (["build", "checks", "review"].includes(o.phase)) {
       if (this.interrupted(j)) return;
       if (o.phase === "build") {
+        if (!o.started && !o.sha) {
+          const waiting = match(await this.gate(j, o, "build"))
+            .with("blocked", () => true)
+            .with("refreshed", () => {
+              Object.assign(context, this.worktreeContext(j, o));
+              return false;
+            })
+            .with("proceed", () => false)
+            .exhaustive();
+          if (waiting) return;
+        }
         const plan = required(o.plan, "implementation plan");
         let work = required(o.w, "implementation checkout");
         if (o.started) {
@@ -738,9 +885,6 @@ export class Engine {
           planFile,
           observedFailure: o.failure ?? null,
         });
-        const paths = await this.workspace.changedPaths(work);
-        j.changedPaths = paths;
-        this.journal.recordChangedPaths(j.key, paths);
         if (result.decision === "question") {
           this.setMessage(j, o, result.report, "question", result.lesson);
           break;
@@ -751,6 +895,9 @@ export class Engine {
             { ...work, head: o.sha ?? work.head },
             result.title,
           );
+          const paths = await this.workspace.changedPaths(work, o.sha);
+          j.changedPaths = paths;
+          this.journal.recordChangedPaths(j.key, paths);
           o.result = result;
           o.started = false;
           transition(o, "checks");
@@ -771,6 +918,17 @@ export class Engine {
           this.repair(j, o, error);
         }
       } else {
+        const next = match(await this.gate(j, o, "review"))
+          .with("blocked", () => "stop" as const)
+          .with("refreshed", () => {
+            Object.assign(context, this.worktreeContext(j, o));
+            this.save(j, REBUILD_ON_NEW_BASE_EVENT, { base: o.w?.base });
+            return "rebuild" as const;
+          })
+          .with("proceed", () => "review" as const)
+          .exhaustive();
+        if (next === "stop") return;
+        if (next === "rebuild") continue;
         const work = required(o.w, "review checkout");
         const plan = required(o.plan, "review plan");
         const checks = required(o.checks, "completed checks");
@@ -1005,6 +1163,7 @@ export class Engine {
       });
       if (kind === "answer" && o.target !== "pr" && !j.pr) {
         j.completed = true;
+        delete j.claimedPaths;
         this.save(j, "work-satisfied", {
           reason: "Issue already satisfied; no code change required",
         });
@@ -1044,6 +1203,7 @@ export class Engine {
                 )
               ) {
                 j.completed = true;
+                delete j.claimedPaths;
                 this.save(j, "work-satisfied-migrated", {
                   reason: "Existing agent answer confirms no code change is needed",
                 });
@@ -1093,6 +1253,7 @@ export class Engine {
         this.save(j, "queue-state-initialized", { queueState: j.queueState });
       }
       const control = this.journal.control(j.key);
+      if (control.stopped) this.releaseStopped(j);
       if (j.blocked && control.retryRevision > (j.retryThrough ?? 0)) {
         j.blocked = false;
         j.blockedReason = undefined;

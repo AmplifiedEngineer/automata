@@ -10,15 +10,36 @@ import type {
   Recollection,
   PullDiscussion,
 } from "#/src/domain/model.ts";
+export const DEPENDENCY_WAIT_EVENT = "dependency-wait";
+export const DEPENDENCY_CLEARED_EVENT = "dependency-cleared";
+export const CLAIMS_RELEASED_EVENT = "claims-released";
+export const REBUILD_ON_NEW_BASE_EVENT = "rebuild-on-new-base";
+export type DependencyGate = "build" | "review";
+export type DependencyEdge = { blocker: string; paths: string[] };
+export type StoredDependency = DependencyEdge & {
+  gate: DependencyGate;
+  since: number;
+};
+/** A ticket that holds, or may hold, paths on the same repository and base. */
+export type Peer = {
+  key: string;
+  pr: number | null;
+  queuePriority: number | undefined;
+  firstEventId: number | undefined;
+  /** Paths the peer's current plan expects to touch. */
+  expectedPaths: string[];
+  claimedPaths: string[];
+  changedPaths: string[];
+};
 export interface Journal extends CommandJournal {
   startRun(ticket: string, stage: string, provider: string, manifest?: unknown): number;
   endRun(id: number, outcome: string, output?: unknown): void;
   runs(ticket: string): unknown[];
-  overlapping(
-    repo: string,
-    base: string,
-    except: string,
-  ): Array<{ key: string; phase: string; paths: string[] }>;
+  peers(repo: string, base: string, except: string): Peer[];
+  firstEventId(ticket: string): number | undefined;
+  replaceDependencies(waiter: string, gate: DependencyGate, edges: DependencyEdge[]): void;
+  dependencies(ticket: string): StoredDependency[];
+  hasDependencies(waiter: string): boolean;
   recordOutcome(ticket: string, kind: "lesson" | "correction", data: unknown): void;
   latestLesson(
     ticket: string,
@@ -88,7 +109,7 @@ export interface Workspace {
   merge(work: Checkout): Promise<void>;
   commit(job: WorkstreamState, work: Checkout, title: string): Promise<string>;
   checks(job: WorkstreamState, work: Checkout, head: string): Promise<Checks>;
-  changedPaths(work: Checkout): Promise<string[]>;
+  changedPaths(work: Checkout, sha: string): Promise<string[]>;
   push(job: WorkstreamState, work: Checkout, head: string): Promise<void>;
 }
 export interface Memory {

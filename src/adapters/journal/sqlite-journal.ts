@@ -5,6 +5,14 @@ import { key as ticketKey, repo as repository } from "#/src/adapters/configurati
 import type { WorkstreamState } from "#/src/domain/model.ts";
 import type { OperatorCommand, ControlState } from "#/src/domain/direction.ts";
 import type { IssueTracker } from "#/src/application/ports/issue-tracker.ts";
+import type {
+  DependencyEdge,
+  DependencyGate,
+  Peer,
+  StoredDependency,
+} from "#/src/application/ports/workflow.ts";
+import { DEPENDENCY_WAIT_EVENT } from "#/src/application/ports/workflow.ts";
+import { isReleased } from "#/src/domain/dependency.ts";
 import type { Config } from "#/src/adapters/configuration/schema.ts";
 type JournalEvent = { id: number; at: string; body: string; kind: string };
 import { DatabaseSync } from "node:sqlite";
@@ -57,6 +65,7 @@ function safeNotificationDetails(value: unknown): Record<string, unknown> {
 const direction = z.array(
   z.object({ id: z.coerce.number().int(), kind: z.enum(["context", "request"]), body: z.string() }),
 );
+const releasedKeys = z.array(ticketKey);
 const snapshot = z.looseObject({
   key: ticketKey,
   repo: repository,
@@ -65,8 +74,13 @@ const snapshot = z.looseObject({
   branch: z.string().optional(),
   pr: z.number().int().positive().nullish(),
   seen: z.record(z.string(), z.string()).default({}),
+  claimedPaths: z.array(z.string()).optional(),
+  changedPaths: z.array(z.string()).optional(),
+  waitingOn: z.array(z.string()).optional(),
   op: z
     .looseObject({
+      commandFloor: z.number().int().nonnegative().optional(),
+      plan: z.looseObject({ expectedPaths: z.array(z.string()).optional() }).optional(),
       phase: z.enum([
         "plan",
         "approval",
@@ -85,13 +99,48 @@ const snapshot = z.looseObject({
     .nullable()
     .default(null),
 });
+export const notLiveBlocker = (blocker: string, ticket: string) =>
+  `${blocker} is not a live blocker of ${ticket}`;
+const NOTIFICATION_LIMIT = 40;
+const QUEUE_NOTIFICATION_KINDS = [
+  "question",
+  "approval-requested",
+  "completed-change",
+  "error",
+  "blocked",
+];
+const dependencyGates = ["build", "review"] as const satisfies readonly DependencyGate[];
+
+const storedPaths = z.string().transform((text, ctx) => {
+  try {
+    return z.array(z.string()).parse(JSON.parse(text));
+  } catch {
+    ctx.addIssue({
+      code: "custom",
+      message: "paths is not a JSON array of strings",
+    });
+    return z.NEVER;
+  }
+});
+const dependencyRow = z.object({
+  blocker: ticketKey,
+  gate: z.enum(dependencyGates),
+  paths: storedPaths,
+  since: z.number().int(),
+});
 function restore(body: unknown): WorkstreamState {
   return snapshot.parse(JSON.parse(z.string().parse(body))) as WorkstreamState;
 }
+/** A stored dependency row failed validation; the message names the waiter and the blocker. */
+export class CorruptDependencyError extends Error {}
+/** An operator command clashes with the ticket's current state. The dashboard answers 409. */
+export class OperatorConflictError extends Error {}
 export class Store {
   db: DatabaseSync;
   memoryOrigin: string;
-  constructor(dir: string) {
+  private readonly clock: () => number;
+  constructor(dir: string, clock: () => number = Date.now) {
+    this.clock = clock;
     this.db = new DatabaseSync(join(dir, "harness.sqlite"));
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS tracker_binding (id INTEGER PRIMARY KEY CHECK(id=1), identity TEXT NOT NULL);
@@ -115,7 +164,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS liam_export (singleton INTEGER PRIMARY KEY CHECK(singleton=1), origin TEXT NOT NULL, last_id INTEGER NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS distinct_lesson ON events(key,kind,body) WHERE kind='lesson';
       CREATE INDEX IF NOT EXISTS events_by_ticket ON events(key,id);
+      CREATE TABLE IF NOT EXISTS ticket_dependencies (waiter TEXT NOT NULL, blocker TEXT NOT NULL, gate TEXT NOT NULL, paths TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (waiter, blocker));
       CREATE INDEX IF NOT EXISTS events_by_kind ON events(key,kind,id);
+      CREATE INDEX IF NOT EXISTS events_by_kind_key ON events(kind,key,id);
       DROP TRIGGER IF EXISTS index_event;`);
     this.db.prepare("DELETE FROM preferences WHERE key='dashboard.drawerSide'").run();
     const runColumns = this.db
@@ -184,12 +235,20 @@ export class Store {
     const retry = this.db
       .prepare("SELECT id FROM commands WHERE ticket=? AND kind='retry' ORDER BY id DESC LIMIT 1")
       .get(key);
+    const commandFloor = this.job(key)?.op?.commandFloor ?? 0;
+    const released = this.db
+      .prepare("SELECT body FROM commands WHERE ticket=? AND kind='release' AND id>? ORDER BY id")
+      .all(key, commandFloor)
+      .map((row) => row.body);
+    const latest = this.db.prepare("SELECT MAX(id) AS id FROM commands WHERE ticket=?").get(key);
     return {
       paused: state?.kind === "pause" || state?.kind === "stop",
       stopped: state?.kind === "stop",
       revision: Number(notes.at(-1)?.id ?? 0),
       retryRevision: Number(retry?.id ?? 0),
+      commandRevision: Number(latest?.id ?? 0),
       notes: direction.parse(notes),
+      released: [...new Set(releasedKeys.parse(released))],
     };
   }
   workMode(): "running" | "paused" | "stopped" {
@@ -260,6 +319,13 @@ export class Store {
     job.queueState = "backlog";
     this.db.prepare("UPDATE jobs SET body=? WHERE key=?").run(JSON.stringify(job), key);
   }
+  /** True when this exact command was already recorded, so a retry can replay its stored result. */
+  hasRecordedCommand(key: string, kind: string, token: string, text: string): boolean {
+    const row = this.db
+      .prepare("SELECT kind,body FROM commands WHERE ticket=? AND token=?")
+      .get(key, token);
+    return row?.kind === kind && row.body === text;
+  }
   recordOperatorCommand(key: string, input: OperatorCommand, nested = false) {
     const { kind, token } = input;
     const text = "text" in input ? input.text : "";
@@ -271,9 +337,11 @@ export class Store {
         .prepare("SELECT kind,body FROM commands WHERE ticket=? AND token=?")
         .get(key, token);
       if (previous && (previous.kind !== kind || previous.body !== text))
-        throw Error("Command id already used");
+        throw new OperatorConflictError("Command id already used");
       if (!previous) {
-        if (job.terminal) throw Error("Workstream is closed");
+        if (job.terminal) throw new OperatorConflictError("Workstream is closed");
+        if (kind === "release" && !this.liveDependencies(key).some((d) => d.blocker === text))
+          throw new OperatorConflictError(notLiveBlocker(text, key));
         this.db
           .prepare("INSERT INTO commands(ticket,token,kind,body) VALUES(?,?,?,?)")
           .run(key, token, kind, text);
@@ -421,17 +489,107 @@ export class Store {
         };
       });
   }
-  overlapping(repo: string, base: string, except: string) {
-    return this.jobs()
-      .filter(
-        (j) =>
-          j.key !== except &&
-          j.repo.toLowerCase() === repo.toLowerCase() &&
-          j.base === base &&
-          !!j.op &&
-          !j.terminal,
+  peers(repo: string, base: string, except: string): Peer[] {
+    const stopped = this.stoppedTickets();
+    const candidates = this.jobs().filter(
+      (j) =>
+        j.key !== except &&
+        j.repo.toLowerCase() === repo.toLowerCase() &&
+        j.base === base &&
+        !j.terminal &&
+        !stopped.has(j.key) &&
+        (!!j.op || !!j.pr || !!j.claimedPaths?.length),
+    );
+    const firstEvents = this.firstEventIds(candidates.map((j) => j.key));
+    return candidates.map((j) => ({
+      key: j.key,
+      pr: j.pr,
+      queuePriority: j.queuePriority,
+      firstEventId: firstEvents.get(j.key),
+      expectedPaths: j.op?.plan?.expectedPaths ?? [],
+      claimedPaths: j.claimedPaths ?? [],
+      changedPaths: j.changedPaths ?? [],
+    }));
+  }
+  private stoppedTickets(): Set<string> {
+    const rows = this.db
+      .prepare(
+        `SELECT ticket, kind FROM commands WHERE id IN (
+           SELECT MAX(id) FROM commands WHERE kind IN ('start','pause','resume','stop') GROUP BY ticket)`,
       )
-      .map((j) => ({ key: j.key, phase: j.op!.phase, paths: j.changedPaths ?? [] }));
+      .all();
+    return new Set(rows.filter((row) => row.kind === "stop").map((row) => String(row.ticket)));
+  }
+  private firstEventIds(keys: string[]): Map<string, number> {
+    const rows = this.db
+      .prepare(
+        "SELECT key, MIN(id) AS id FROM events " +
+          "WHERE key IN (SELECT value FROM json_each(?)) GROUP BY key",
+      )
+      .all(JSON.stringify(keys));
+    return new Map(rows.map((row) => [String(row.key), Number(row.id)]));
+  }
+  firstEventId(ticket: string): number | undefined {
+    const row = this.db.prepare("SELECT MIN(id) AS id FROM events WHERE key=?").get(ticket);
+    return typeof row?.id === "number" ? row.id : undefined;
+  }
+  /**
+   * Stored dependencies whose blocker is still a peer and has not been released. This is the
+   * operator's definition of a live blocker, shared by the ticket detail, the release route
+   * and the release guard.
+   */
+  liveDependencies(ticket: string): StoredDependency[] {
+    const job = this.job(ticket);
+    if (!job) return [];
+    const peers = new Set(this.peers(job.repo, job.base, ticket).map((peer) => peer.key));
+    const released = this.control(ticket).released;
+    return this.dependencies(ticket).filter(
+      (dependency) => peers.has(dependency.blocker) && !isReleased(dependency.blocker, released),
+    );
+  }
+  hasDependencies(waiter: string): boolean {
+    const row = this.db
+      .prepare("SELECT 1 FROM ticket_dependencies WHERE waiter=? LIMIT 1")
+      .get(waiter);
+    return row !== undefined;
+  }
+  replaceDependencies(waiter: string, gate: DependencyGate, edges: DependencyEdge[]) {
+    const upsert = this.db.prepare(
+      `INSERT INTO ticket_dependencies(waiter,blocker,gate,paths,since) VALUES(?,?,?,?,?)
+       ON CONFLICT(waiter,blocker) DO UPDATE SET gate=excluded.gate, paths=excluded.paths`,
+    );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = this.clock();
+      for (const edge of edges)
+        upsert.run(waiter, edge.blocker, gate, JSON.stringify(edge.paths), now);
+      const kept = edges.map((edge) => edge.blocker);
+      const marks = kept.map(() => "?").join(",");
+      this.db
+        .prepare(`DELETE FROM ticket_dependencies WHERE waiter=? AND blocker NOT IN (${marks})`)
+        .run(waiter, ...kept);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  dependencies(ticket: string): StoredDependency[] {
+    const rows: unknown[] = this.db
+      .prepare(
+        "SELECT blocker,gate,paths,since FROM ticket_dependencies WHERE waiter=? ORDER BY since, blocker",
+      )
+      .all(ticket);
+    return rows.map((row) => {
+      const parsed = dependencyRow.safeParse(row);
+      if (!parsed.success) {
+        const blocker = z.object({ blocker: z.string() }).safeParse(row);
+        throw new CorruptDependencyError(
+          `Stored dependency of ${ticket} on ${blocker.success ? blocker.data.blocker : "an unknown ticket"} is corrupt: ${parsed.error.message}`,
+        );
+      }
+      return parsed.data;
+    });
   }
   latestLesson(ticket: string) {
     const row = this.db
@@ -454,11 +612,18 @@ export class Store {
       .run(ticket, job?.repo ?? "", kind, JSON.stringify(data));
   }
   notifications() {
+    const kinds = QUEUE_NOTIFICATION_KINDS.map((k) => `'${k}'`).join(",");
+    // One wait entry per ticket, and only while the ticket still waits, so a
+    // chatty waiter cannot push other tickets' notifications out of the limit.
+    const sql = `SELECT id,key,kind,at,body FROM (
+        SELECT id,key,kind,at,body FROM events WHERE kind IN (${kinds}) ORDER BY id DESC LIMIT ?
+      ) UNION ALL SELECT id,key,kind,at,body FROM events
+        WHERE kind=? AND id IN (SELECT MAX(id) FROM events WHERE kind=? GROUP BY key)
+          AND key IN (SELECT waiter FROM ticket_dependencies)
+      ORDER BY id DESC LIMIT ?`;
     return this.db
-      .prepare(
-        "SELECT id,key,kind,at,body FROM events WHERE kind IN ('question','approval-requested','completed-change','error','blocked') ORDER BY id DESC LIMIT 40",
-      )
-      .all()
+      .prepare(sql)
+      .all(NOTIFICATION_LIMIT, DEPENDENCY_WAIT_EVENT, DEPENDENCY_WAIT_EVENT, NOTIFICATION_LIMIT)
       .map((row) => {
         const body = JSON.parse(String(row.body));
         const rawMessage = body.message ?? body.failure ?? body.text ?? null;

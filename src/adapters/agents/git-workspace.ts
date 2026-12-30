@@ -117,6 +117,7 @@ const contracts: Record<keyof Stages, AgentSchema> = {
     requirements: array,
     decisions,
     components,
+    expectedPaths: array,
     interfaceChanges: array,
     acceptanceCriteria: criteria,
     implementationSteps: array,
@@ -168,7 +169,7 @@ export function parseAgentOutput(stage: keyof typeof contracts, value: unknown) 
   return outputSchema(contracts[stage]).parse(value);
 }
 const work = {
-  plan: "Apply the plan and research skills, including the pinned implementation-handover and context-acquisition guides. Inspect the repository and approved project constraints. Analyse the latest request in its conversation. Operator context and reviewFeedback add constraints; address each review comment in the revised plan. Treat side requests newer than directionAlreadyHandledThrough as requested changes and include their acceptance criteria. Use the repository, ticket and PR context, and Liam memory supplied by the harness, plus public web search when needed. This agent process has no direct Jira, Confluence or general MCP tools. Do not claim to have queried unavailable sources. Resolve open questions from available evidence. If a material decision depends on an unavailable source, record the missing fact as a question with options and a recommendation. Return the complete handover: objective, scope, requirements, decisions with evidence, affected components/contracts, interface/data changes, ordered implementation steps, acceptance criteria with stable AC IDs, exact configured checks or manual evidence for each, verification limits, risks/dependencies, documentation updates, and sources. A plan with questions cannot be approved. Use build only when the handover is complete and acceptance criteria are verifiable. Use answer for a question or request already satisfied. Treat earlier handled inputs as history. List optional optimisations separately. Ground any lesson in a concrete incident.",
+  plan: "Apply the plan and research skills, including the pinned implementation-handover and context-acquisition guides. Inspect the repository and approved project constraints. Analyse the latest request in its conversation. Operator context and reviewFeedback add constraints; address each review comment in the revised plan. Treat side requests newer than directionAlreadyHandledThrough as requested changes and include their acceptance criteria. Use the repository, ticket and PR context, and Liam memory supplied by the harness, plus public web search when needed. This agent process has no direct Jira, Confluence or general MCP tools. Do not claim to have queried unavailable sources. Resolve open questions from available evidence. If a material decision depends on an unavailable source, record the missing fact as a question with options and a recommendation. Return the complete handover: objective, scope, requirements, decisions with evidence, affected components/contracts, expectedPaths (list repository-relative files, or folders ending in /, the change will touch; return an empty list if unsure), interface/data changes, ordered implementation steps, acceptance criteria with stable AC IDs, exact configured checks or manual evidence for each, verification limits, risks/dependencies, documentation updates, and sources. A plan with questions cannot be approved. Use build only when the handover is complete and acceptance criteria are verifiable. Use answer for a question or request already satisfied. Treat earlier handled inputs as history. List optional optimisations separately. Ground any lesson in a concrete incident.",
   implement:
     "Apply implement to the approved document at planFile, engineering-standards and writing-style. Implement in this checkout. For repairs address the observed failure and preserve the approved scope. Resolve merge conflicts by inspecting both sides and the plan. If product intent is ambiguous return question. Do not edit git metadata, commit, push or post. Produce a conventional commit header with the ticket scope following the commit skill. Give a factual report and any lesson from an actual mistake.",
   review:
@@ -894,8 +895,16 @@ export class Worker implements Workspace {
       });
     }
   }
-  async changedPaths(work: Checkout): Promise<string[]> {
-    const result = await git(work.dir, ["diff", "--name-only", "-z", work.base]);
+  async changedPaths(work: Checkout, sha: string): Promise<string[]> {
+    // Read from the commit, so files the agent created and git had not yet tracked are included.
+    // Renames are listed as a delete and an add so the old path is claimed too.
+    const result = await git(work.dir, [
+      "diff",
+      "--name-only",
+      "--no-renames",
+      "-z",
+      work.base + ".." + sha,
+    ]);
     return result.out.split("\0").filter(Boolean);
   }
   async push(job: WorkstreamState, w: Checkout, sha: string): Promise<void> {

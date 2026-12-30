@@ -1,6 +1,6 @@
 export type OperatorCommand =
   | { kind: "start" | "pause" | "resume" | "stop" | "retry"; token: string }
-  | { kind: "context" | "request"; token: string; text: string };
+  | { kind: "context" | "request" | "release"; token: string; text: string };
 export interface Direction {
   id: number;
   kind: "context" | "request";
@@ -11,6 +11,10 @@ export interface ControlState {
   stopped: boolean;
   revision: number;
   retryRevision: number;
+  /** Id of the newest command for the ticket, or 0 when there is none. */
+  commandRevision: number;
+  /** Blocker keys released since the current operation started. */
+  released: string[];
   notes: Direction[];
 }
 export interface CommandJournal {

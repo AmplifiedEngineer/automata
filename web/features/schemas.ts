@@ -68,6 +68,15 @@ const operatorState = z.object({
     z.object({ id: z.number(), kind: z.enum(["context", "request"]), body: z.string() }),
   ),
 });
+export const dependency = z.object({
+  blocker: z.string(),
+  stage: z.string().nullable(),
+  sharedPaths: z.array(z.string()),
+  since: z.number(),
+  waitingMs: z.number(),
+  stalled: z.enum(["no-operation", "unassigned"]).nullable(),
+});
+export type Dependency = z.infer<typeof dependency>;
 const queuedMessage = z.object({
   id: z.number(),
   at: z.string(),
@@ -91,6 +100,7 @@ export const detail = job.extend({
     }),
   ),
   blockedReason: z.string().nullable(),
+  dependencies: z.array(dependency),
   conversation: z.array(
     z.object({ id: z.number(), at: z.string(), question: z.string(), answer: z.string() }),
   ),
