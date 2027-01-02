@@ -58,7 +58,8 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
 
-  # No crate here, so only the secrets, license and zizmor checks run.
+  # No crate here, so rust is off and only betterleaks and zizmor run. A separate zizmor job would
+  # cancel the one inside, because both use the same concurrency group.
   fast-checks:
     name: fast checks
     permissions:
@@ -67,18 +68,12 @@ jobs:
     with:
       rust: false
 
-  zizmor:
-    name: zizmor
-    permissions:
-      contents: read
-    uses: AmplifiedEngineer/workflows/.github/workflows/zizmor.yml@v1
-
   # Both gates need always(): a failed job would skip them, and GitHub counts a skipped check as
   # passed.
   pr-gate:
     name: pr-gate
     if: always()
-    needs: [verify, fast-checks, zizmor]
+    needs: [verify, fast-checks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -90,7 +85,7 @@ jobs:
   release-gate:
     name: ${{ github.ref == 'refs/heads/main' && 'release-gate' || 'release-gate (preview)' }}
     if: always()
-    needs: [verify, fast-checks, zizmor]
+    needs: [verify, fast-checks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
