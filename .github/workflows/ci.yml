@@ -58,6 +58,15 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
 
+  # No crate here, so only the secrets, license and zizmor checks run.
+  fast-checks:
+    name: fast checks
+    permissions:
+      contents: read
+    uses: AmplifiedEngineer/workflows/.github/workflows/fast-checks.yml@v1
+    with:
+      rust: false
+
   zizmor:
     name: zizmor
     permissions:
@@ -69,7 +78,7 @@ jobs:
   pr-gate:
     name: pr-gate
     if: always()
-    needs: [verify, zizmor]
+    needs: [verify, fast-checks, zizmor]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -81,7 +90,7 @@ jobs:
   release-gate:
     name: ${{ github.ref == 'refs/heads/main' && 'release-gate' || 'release-gate (preview)' }}
     if: always()
-    needs: [verify, zizmor]
+    needs: [verify, fast-checks, zizmor]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
